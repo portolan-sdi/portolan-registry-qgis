@@ -1577,6 +1577,10 @@ msgstr "La liste s'est arrêtée à sa limite de documents."
 msgid "The map moved to show it."
 msgstr "La carte s'est déplacée pour l'afficher."
 
+#: portolan_registry_qgis/core/mirror.py
+msgid "The mirror gives no item URL for its relative file hrefs"
+msgstr "Le miroir ne donne pas l'URL des items pour ses href de fichier relatifs"
+
 #: portolan_registry_qgis/qgis_io/mosaic.py
 #, python-brace-format
 msgid "The mosaic left out {url}: {reason}"

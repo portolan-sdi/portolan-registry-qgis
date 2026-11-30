@@ -217,6 +217,17 @@ def served(tmp_path_factory, con):
         yield base_url(server)
 
 
+def _linking(served, *links):
+    """Return a collection at the served folder with the given links."""
+    raw = {"type": "Collection", "id": "c", "links": [dict(link) for link in links]}
+    return read_document(raw, f"{served}/collection.json")
+
+
+ITEM_A = {"rel": "item", "href": "./a/a.json"}
+ITEM_B = {"rel": "item", "href": "./b/b.json"}
+YEAR_CATALOG = {"rel": "child", "href": "./2020/catalog.json"}
+
+
 class _QuietHandler(SimpleHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
@@ -233,8 +244,8 @@ class _QuietHandler(SimpleHTTPRequestHandler):
     ],
 )
 def test_mirror_files(con, served, scope, keys):
-    items = {"a": f"{served}/a/a.json", "b": f"{served}/b/b.json"}
-    files = mirror.mirror_files(con, f"{served}/items.parquet", Wanted(scope), items=items)
+    collection = _linking(served, ITEM_A, ITEM_B)
+    files = mirror.mirror_files(con, f"{served}/items.parquet", Wanted(scope), document=collection)
     assert [file.href for file in files] == [f"{served}/{key}/{key}.tif" for key in keys]
     # The fixture items have no dates.
     assert all(file.start is None and file.end is None for file in files)
@@ -245,6 +256,31 @@ def test_a_mirror_without_self_links_resolves_against_the_items(con, served):
     # link. Resolved against the mirror file, the href gave HTTP 404.
     wrong = mirror.mirror_files(con, f"{served}/items.parquet", Wanted(Everything()))
     assert [file.href for file in wrong] == [f"{served}/a.tif", f"{served}/b/b.tif"]
+
+
+def test_a_nested_mirror_needs_an_item_url_for_a_relative_href(con, served):
+    # Item a has no self link and "./a.tif". Below a sub-catalog, the mirror
+    # file is no base for it, so the caller walks the items instead.
+    url = f"{served}/items.parquet"
+    with pytest.raises(ValueError, match="no item URL"):
+        mirror.mirror_files(con, url, Wanted(Everything()), document=_linking(served, YEAR_CATALOG))
+    # An item link gives item a its URL. Item b has a self link.
+    linked = _linking(served, YEAR_CATALOG, ITEM_A)
+    files = mirror.mirror_files(con, url, Wanted(Everything()), document=linked)
+    assert [file.href for file in files] == [f"{served}/a/a.tif", f"{served}/b/b.tif"]
+
+
+def test_row_file_of_a_nested_item_with_an_absolute_href():
+    assets = json.dumps({"image": {"href": "https://y.test/a.tif", "type": COG, "roles": ["data"]}})
+    row = (11.0, 44.0, 11.64, 44.64, None, None, assets, "[]", "a")
+    found = mirror.row_file(row, f"{BASE}/items.parquet", Everything(), {}, nested=True)
+    assert found is not None
+    assert found.href == "https://y.test/a.tif"
+
+
+def test_nested_items():
+    assert not mirror.nested_items(_linking(BASE, ITEM_A, ITEM_B))
+    assert mirror.nested_items(_linking(BASE, YEAR_CATALOG))
 
 
 def test_a_file_that_is_not_stac_geoparquet(con, served):
@@ -405,6 +441,34 @@ def test_latest_period_leaves_tiles_with_their_own_dates():
     assert period.files == tuple(files)
     assert period.dates == 1
     assert period.label == ""
+
+
+def test_latest_period_keeps_the_tiles_that_do_not_repeat():
+    # Tile 0 repeats in 2020 and 2022. Tiles 1 and 2 have one date each.
+    files = [
+        _file("0-2020", TILES[0], *_year(2020)),
+        _file("0-2022", TILES[0], *_year(2022)),
+        _file("1-2015", TILES[1], *_year(2015)),
+        _file("2-2024", TILES[2], *_year(2024)),
+        _file("boxless", None, *_year(2010)),
+    ]
+    period = mirror.latest_period(files)
+    assert period.files == (files[1], files[2], files[3], files[4])
+    assert period.dates == 2
+    assert period.label == "2022"
+
+
+def test_latest_period_takes_the_latest_date_of_each_footprint():
+    files = [
+        _file("0-2020", TILES[0], *_year(2020)),
+        _file("0-2021", TILES[0], *_year(2021)),
+        _file("1-2019", TILES[1], *_year(2019)),
+        _file("1-2022", TILES[1], *_year(2022)),
+    ]
+    period = mirror.latest_period(files)
+    assert period.files == (files[1], files[3])
+    assert period.dates == 4
+    assert period.label == f"2021{DASH}2022"
 
 
 def test_latest_period_of_scenes_on_two_days():

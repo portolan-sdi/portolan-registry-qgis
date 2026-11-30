@@ -74,8 +74,7 @@ def item_files_in(
 
         try:
             con = parquet_query.connection(parquet_layer.extension_directory())
-            items = mirrors.item_documents(collection)
-            return mirrors.mirror_files(con, mirror, wanted, cancelled, items)
+            return mirrors.mirror_files(con, mirror, wanted, cancelled, collection)
         except (duckdb.Error, OSError, ValueError) as error:
             if cancelled is not None and cancelled():
                 return []

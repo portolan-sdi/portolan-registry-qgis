@@ -6,7 +6,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 from portolan_registry_qgis.core import parquet_query
 from portolan_registry_qgis.core import scope as scopes
@@ -68,9 +68,9 @@ class ItemFile:
 
 @dataclass(frozen=True)
 class Period:
-    """The item files of one date, and the number of dates the files had before the choice.
+    """The item files that "Add as one layer" keeps, and the dates of the repeated footprints.
 
-    ``dates`` is 1 when no footprint repeats across dates. ``label`` names the kept date.
+    ``dates`` is 1 when no footprint repeats across dates. ``label`` names the kept dates.
     """
 
     files: tuple[ItemFile, ...]
@@ -252,18 +252,26 @@ def mirror_query(
     return f"{sql} WHERE {' AND '.join(where)}", params
 
 
+def nested_items(document: Document) -> bool:
+    """Return whether the document links a catalog or collection, whose items a mirror can list."""
+    return any(node.kind in ("catalog", "collection") for node in document.children)
+
+
 def mirror_files(
     con: parquet_query.Connection,
     url: str,
     wanted: Wanted,
     cancelled: Callable[[], bool] | None = None,
-    items: dict[str, str] | None = None,
+    document: Document | None = None,
 ) -> list[ItemFile]:
     """Return the files of the ``wanted`` items of a stac-geoparquet file, once each.
 
-    A relative href resolves against the item's ``self`` link, else its URL
-    in ``items``, else the file.
+    A relative href resolves against the item's ``self`` link, else the item
+    link of ``document``, else the file. Below a sub-catalog of ``document``,
+    a relative href without an item URL raises ValueError instead.
     """
+    items = item_documents(document) if document is not None else {}
+    nested = document is not None and nested_items(document)
     plan = parquet_query.read_plan(con, url, cancelled)
     sql, params = mirror_query(plan, wanted.scope, wanted.dates)
     # The cursor stops the running query when ``cancelled`` returns True.
@@ -271,16 +279,20 @@ def mirror_files(
         rows = cursor.execute(sql, [url, *params]).fetchall()
     found: dict[str, ItemFile] = {}
     for row in rows:
-        file = row_file(row, url, wanted.scope, items or {})
+        file = row_file(row, url, wanted.scope, items, nested=nested)
         if file is not None:
             found.setdefault(file.href, file)
     return list(found.values())
 
 
 def row_file(
-    row: tuple[Any, ...], url: str, scope: Scope, items: dict[str, str]
+    row: tuple[Any, ...], url: str, scope: Scope, items: dict[str, str], *, nested: bool = False
 ) -> ItemFile | None:
-    """Return the file of one row of ``mirror_query``, or None to skip the row."""
+    """Return the file of one row of ``mirror_query``, or None to skip the row.
+
+    Raises:
+        ValueError: ``nested`` is set, and a relative href has no item URL.
+    """
     xmin, ymin, xmax, ymax, start, end, assets, links, item_id = row
     corners = (xmin, ymin, xmax, ymax)
     box: Bbox | None = None
@@ -289,11 +301,15 @@ def row_file(
     if not scopes.intersects(box, scope):
         return None
     base = self_href(parse_json(links), url)
-    if base is None:
-        base = items.get(str(item_id), url) if item_id is not None else url
-    href = item_href(assets_of({"assets": parse_json(assets)}, base))
+    if base is None and item_id is not None:
+        base = items.get(str(item_id))
+    raw = {"assets": parse_json(assets)}
+    href = item_href(assets_of(raw, base or url))
     if href is None:
         return None
+    # A nested item can sit in any folder, so the mirror file is no safe base.
+    if base is None and nested and item_href(assets_of(raw, urljoin(url, "nested/"))) != href:
+        raise ValueError(_("The mirror gives no item URL for its relative file hrefs"))
     return ItemFile(href, box, from_epoch(start), from_epoch(end))
 
 
@@ -315,21 +331,32 @@ def _newness(period: tuple[datetime | None, datetime | None]) -> tuple[int, floa
 
 
 def latest_period(files: list[ItemFile]) -> Period:
-    """Keep the files of the latest date when the same footprint repeats across dates.
+    """Keep the latest date of each footprint that repeats across dates.
 
-    A footprint is a bbox. Files with a unique footprint, such as the tiles of
-    one elevation model with different dates, stay as they are.
+    A footprint is a bbox. Files whose footprint has one date only, such as the
+    tiles of one elevation model, and files without a bbox all stay.
     """
     by_footprint: defaultdict[tuple[float, ...], set[tuple[Any, Any]]] = defaultdict(set)
     for file in files:
         if file.bbox is not None:
             by_footprint[_footprint(file.bbox)].add(_period(file))
-    if not any(len(periods) > 1 for periods in by_footprint.values()):
+    latest = {
+        footprint: max(periods, key=_newness)
+        for footprint, periods in by_footprint.items()
+        if len(periods) > 1
+    }
+    if not latest:
         return Period(tuple(files), 1, "")
-    periods = {_period(file) for file in files}
-    latest = max(periods, key=_newness)
-    kept = tuple(file for file in files if _period(file) == latest)
-    return Period(kept, len(periods), period_label(*latest))
+    kept = tuple(
+        file
+        for file in files
+        if file.bbox is None or latest.get(_footprint(file.bbox), _period(file)) == _period(file)
+    )
+    dates = set().union(*(by_footprint[footprint] for footprint in latest))
+    chosen = set(latest.values())
+    first = min(start for start, _end in chosen)
+    last = max(end for _start, end in chosen)
+    return Period(kept, len(dates), period_label(first, last))
 
 
 def _at_new_year(moment: datetime) -> bool:

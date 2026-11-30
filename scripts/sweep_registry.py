@@ -33,7 +33,6 @@ from portolan_registry_qgis.core import parquet_query, registry, style  # noqa: 
 from portolan_registry_qgis.core.download import files_of  # noqa: E402
 from portolan_registry_qgis.core.loadable import pick_targets, reads_items  # noqa: E402
 from portolan_registry_qgis.core.mirror import (  # noqa: E402
-    item_documents,
     item_href,
     latest_period,
     mirror_files,
@@ -177,7 +176,7 @@ class Sweep:
                 cast("parquet_query.Connection", self.con),
                 mirror,
                 Wanted(Everything()),
-                items=item_documents(document),
+                document=document,
             )
         except duckdb.Error as error:
             raise ValueError(str(error)) from error

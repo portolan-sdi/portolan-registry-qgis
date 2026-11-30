@@ -1495,6 +1495,10 @@ msgstr ""
 msgid "The map moved to show it."
 msgstr ""
 
+#: portolan_registry_qgis/core/mirror.py
+msgid "The mirror gives no item URL for its relative file hrefs"
+msgstr ""
+
 #: portolan_registry_qgis/qgis_io/mosaic.py
 #, python-brace-format
 msgid "The mosaic left out {url}: {reason}"

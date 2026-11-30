@@ -1,5 +1,5 @@
 ---
-source_sha256: 98791496fe6097bde10d5167abe19c34d24d13483c40c83718bd92fc90a6ef06
+source_sha256: 5686e5afddf16c0e356815d29d12c4c33fa290886976b343dfd56db2ad0c8329
 ---
 
 <!-- vale off -->
@@ -148,7 +148,7 @@ Mientras GDAL abre los COG, la barra muestra la parte de los archivos abiertos y
 
 Cuando la colección tiene un espejo stac-geoparquet, DuckDB lee de él las extensiones y las fechas de los ítems en una sola consulta. Sin él, o sin DuckDB, el complemento lee el documento de cada ítem, también dentro de los subcatálogos. Por encima de 500 archivos, la ventana pregunta primero, porque GDAL abre cada archivo para crear el VRT.
 
-Algunas colecciones tienen las mismas teselas en muchas fechas, como un mapa del mundo por año. Una capa solo puede mostrar una fecha en cada lugar. Cuando la huella de un ítem se repite en fechas distintas, **Añadir como una capa** conserva la fecha más reciente del rango de **Fechas de los ítems**. La barra de mensajes indica esa fecha y el número de fechas. Para añadir otro año, ponga ese año en **Desde** y **Hasta** de **Fechas de los ítems**. Las teselas que cubren cada una su propia área, con fechas distintas, se quedan todas en el mosaico.
+Algunas colecciones tienen las mismas teselas en muchas fechas, como un mapa del mundo por año. Una capa solo puede mostrar una fecha en cada lugar. Cuando la huella de un ítem se repite en fechas distintas, **Añadir como una capa** conserva la fecha más reciente de esa huella en el rango de **Fechas de los ítems**. La barra de mensajes indica esa fecha y el número de fechas. Para añadir otro año, ponga ese año en **Desde** y **Hasta** de **Fechas de los ítems**. Las teselas que cubren cada una su propia área, con fechas distintas, se quedan todas en el mosaico.
 
 El VRT va a la misma carpeta temporal que los GeoPackages, y el complemento lo elimina con la última capa que lo lee. Un proyecto guardado conserva las URL de los COG y el recorte, y el complemento vuelve a crear el VRT al abrir el proyecto.
 

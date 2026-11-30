@@ -1565,6 +1565,10 @@ msgstr "El listado se detuvo en su límite de documentos."
 msgid "The map moved to show it."
 msgstr "El mapa se movió para mostrarlo."
 
+#: portolan_registry_qgis/core/mirror.py
+msgid "The mirror gives no item URL for its relative file hrefs"
+msgstr "El espejo no da la URL de los ítems para sus href de archivo relativos"
+
 #: portolan_registry_qgis/qgis_io/mosaic.py
 #, python-brace-format
 msgid "The mosaic left out {url}: {reason}"

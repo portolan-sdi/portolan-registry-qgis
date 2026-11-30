@@ -295,8 +295,8 @@ def _yearly(root: Path) -> None:
     """Write a collection of year catalogs, each with the two tiles, and its mirror.
 
     The collection links the year catalogs, not the items, as in GLC-FCS30D.
-    The mirror rows have no ``self`` link, so each COG href is relative to the
-    mirror file.
+    Each mirror row has a ``self`` link relative to the mirror file, and a COG
+    href relative to the item.
     """
     import duckdb
 
@@ -327,8 +327,9 @@ def _yearly(root: Path) -> None:
                 f"SELECT '{year}-{key}' AS id, "
                 f"{{'xmin': {bbox[0]}::DOUBLE, 'ymin': {bbox[1]}::DOUBLE, "
                 f"'xmax': {bbox[2]}::DOUBLE, 'ymax': {bbox[3]}::DOUBLE}} AS bbox, "
-                f"{{'data': {{'href': './{year}/{key}/{key}.tif', "
+                f"{{'data': {{'href': './{key}.tif', "
                 "'type': 'image/tiff; application=geotiff', 'roles': ['data']}} AS assets, "
+                f"[{{'rel': 'self', 'href': './{year}/{key}/{key}.json'}}] AS links, "
                 f"TIMESTAMPTZ '{start}' AS start_datetime, TIMESTAMPTZ '{end}' AS end_datetime"
             )
         year_catalog = make_catalog(

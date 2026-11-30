@@ -142,7 +142,7 @@ While GDAL opens the COGs, the bar shows the share of files opened and the time 
 
 When the collection has a stac-geoparquet mirror, DuckDB reads the item extents and dates from it in one query. Without it, or without DuckDB, the plugin reads each item document, down through the sub-catalogs. Above 500 files, the window asks first, because GDAL opens each file to build the VRT.
 
-Some collections repeat the same tiles at many dates, such as one world map for each year. One layer can show only one date at each place. When an item footprint repeats at different dates, **Add as one layer** keeps the latest date in the **Item dates** range. The message bar names that date and the number of dates. To add another year, set **From** and **To** in **Item dates** to that year. Tiles that each cover their own area, with different dates, all stay in the mosaic.
+Some collections repeat the same tiles at many dates, such as one world map for each year. One layer can show only one date at each place. When an item footprint repeats at different dates, **Add as one layer** keeps the latest date of that footprint in the **Item dates** range. The message bar names that date and the number of dates. To add another year, set **From** and **To** in **Item dates** to that year. Tiles that each cover their own area, with different dates, all stay in the mosaic.
 
 The VRT goes into the same scratch folder as the GeoPackages, and the plugin deletes it with the last layer that reads it. A saved project keeps the COG URLs and the clip, and the plugin builds the VRT again when the project opens.
 

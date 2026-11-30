@@ -1128,6 +1128,29 @@ def test_a_read_for_another_document_ends_the_wait(iface, server, catalog, held_
     window.disconnect_canvas()
 
 
+def test_a_download_saves_a_read_table_whole(iface, server, catalog, monkeypatch):
+    planned = []
+    monkeypatch.setattr(
+        downloads_module.Downloads,
+        "download_all",
+        lambda _self, document, _root, wanted, _limits: planned.append((document, wanted.scope)),
+    )
+    window, census = _show_census(iface, server, catalog)
+    wait_for(lambda: window.details.targets.load.title == "radios")
+    iface.canvas.setExtent(QgsRectangle(11.0, 44.0, 13.0, 45.0))
+    window.details.scope_picker.choose(MAP_VIEW)
+    window.start_download()
+    [(document, scope)] = planned
+    # The table downloads whole. Only the GeoParquet file clips to the map view.
+    clipped = [asset.href for asset in loadable.parquet_to_clip(document, scope)]
+    assert clipped == [f"{catalog['base']}/points.parquet"]
+    assert [asset.href for asset in loadable.parquet_to_clip(census, scope)] == [
+        f"{catalog['base']}/table/plain.parquet",
+        f"{catalog['base']}/points.parquet",
+    ]
+    window.disconnect_canvas()
+
+
 def test_an_https_glob_disables_load_full_data(iface, server, catalog):
     # Partitions that only HTTPS serves cannot be listed, so the button says why.
     window = open_window(iface, server, catalog)

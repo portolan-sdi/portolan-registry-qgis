@@ -33,6 +33,7 @@ from portolan_registry_qgis.core import parquet_query, registry, style  # noqa: 
 from portolan_registry_qgis.core.download import files_of  # noqa: E402
 from portolan_registry_qgis.core.loadable import pick_targets, reads_items  # noqa: E402
 from portolan_registry_qgis.core.mirror import (  # noqa: E402
+    UnresolvedHrefError,
     item_href,
     latest_period,
     mirror_files,
@@ -170,7 +171,7 @@ class Sweep:
     def one_layer(self, document: Document, mirror: str) -> str:
         """List the item files through the mirror as "Add as one layer" does, and probe one.
 
-        A mirror that the plugin cannot use, but reads without error, passes with a note.
+        A nested mirror without item URLs passes with a note, because the plugin walks the items.
         """
         import duckdb
 
@@ -183,7 +184,7 @@ class Sweep:
             )
         except duckdb.Error as error:
             raise ValueError(str(error)) from error
-        except ValueError as error:
+        except UnresolvedHrefError as error:
             return f"the plugin walks the items: {error}"
         if not files:
             msg = "the mirror lists no item file"

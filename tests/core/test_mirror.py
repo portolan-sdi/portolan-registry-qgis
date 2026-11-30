@@ -262,7 +262,7 @@ def test_a_nested_mirror_needs_an_item_url_for_a_relative_href(con, served):
     # Item a has no self link and "./a.tif". Below a sub-catalog, the mirror
     # file is no base for it, so the caller walks the items instead.
     url = f"{served}/items.parquet"
-    with pytest.raises(ValueError, match="no item URL"):
+    with pytest.raises(mirror.UnresolvedHrefError, match="no item URL"):
         mirror.mirror_files(con, url, Wanted(Everything()), document=_linking(served, YEAR_CATALOG))
     # An item link gives item a its URL. Item b has a self link.
     linked = _linking(served, YEAR_CATALOG, ITEM_A)

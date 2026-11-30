@@ -107,20 +107,29 @@ def test_one_layer_keeps_the_latest_date_and_probes_its_file(tmp_path, monkeypat
     assert probed == [("https://x.test/extent-2021.tif", "cog")]
 
 
-def test_one_layer_fails_for_a_mirror_without_files(tmp_path):
+@pytest.mark.parametrize(
+    ("select", "error"),
+    [
+        pytest.param(
+            "SELECT 'x' AS id, {'xmin': 0.0, 'ymin': 0.0, 'xmax': 1.0, 'ymax': 1.0} AS bbox, "
+            "{'a': {'href': 'README.md'}} AS assets",
+            "no item file",
+            id="no-files",
+        ),
+        pytest.param("SELECT 1 AS id", "no bbox or assets column", id="no-bbox"),
+    ],
+)
+def test_one_layer_fails_for_a_mirror_without_files(tmp_path, select, error):
     pytest.importorskip("duckdb")
     path = tmp_path / "items.parquet"
-    parquet_query.connection().execute(
-        "COPY (SELECT 'x' AS id, {'xmin': 0.0, 'ymin': 0.0, 'xmax': 1.0, 'ymax': 1.0} AS bbox, "
-        f"{{'a': {{'href': 'README.md'}}}} AS assets) TO '{path}' (FORMAT parquet)"
-    )
+    parquet_query.connection().execute(f"COPY ({select}) TO '{path}' (FORMAT parquet)")
     sweep = sweep_registry.Sweep("sample", 1, parquet_query.connection())
     document = _collection()
 
     sweep.record(document.href, "one layer", lambda: sweep.one_layer(document, str(path)))
 
     assert sweep.results[-1].ok is False
-    assert "no item file" in sweep.results[-1].detail
+    assert error in sweep.results[-1].detail
 
 
 def test_one_layer_notes_the_walk_for_nested_item_relative_hrefs(tmp_path):

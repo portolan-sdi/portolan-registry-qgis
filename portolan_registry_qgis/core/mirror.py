@@ -56,6 +56,10 @@ def skipped_path(message: str) -> str | None:
     return None
 
 
+class UnresolvedHrefError(ValueError):
+    """A nested mirror row gives a relative file href and no item URL to resolve it."""
+
+
 @dataclass(frozen=True)
 class ItemFile:
     """The file that "Add as one layer" reads from one item, with the item's extent and dates."""
@@ -268,7 +272,7 @@ def mirror_files(
 
     A relative href resolves against the item's ``self`` link, else the item
     link of ``document``, else the file. Below a sub-catalog of ``document``,
-    a relative href without an item URL raises ValueError instead.
+    a relative href without an item URL raises UnresolvedHrefError instead.
     """
     items = item_documents(document) if document is not None else {}
     nested = document is not None and nested_items(document)
@@ -291,7 +295,7 @@ def row_file(
     """Return the file of one row of ``mirror_query``, or None to skip the row.
 
     Raises:
-        ValueError: ``nested`` is set, and a relative href has no item URL.
+        UnresolvedHrefError: ``nested`` is set, and a relative href has no item URL.
     """
     xmin, ymin, xmax, ymax, start, end, assets, links, item_id = row
     corners = (xmin, ymin, xmax, ymax)
@@ -309,7 +313,7 @@ def row_file(
         return None
     # A nested item can sit in any folder, so the mirror file is no safe base.
     if base is None and nested and item_href(assets_of(raw, urljoin(url, "nested/"))) != href:
-        raise ValueError(_("The mirror gives no item URL for its relative file hrefs"))
+        raise UnresolvedHrefError(_("The mirror gives no item URL for its relative file hrefs"))
     return ItemFile(href, box, from_epoch(start), from_epoch(end))
 
 

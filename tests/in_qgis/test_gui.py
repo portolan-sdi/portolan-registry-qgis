@@ -989,6 +989,90 @@ def test_plain_parquet_is_a_table(iface, server, catalog):
     window.disconnect_canvas()
 
 
+def _census(catalog):
+    """A collection like the Argentine census: a lookup table first, then the tracts.
+
+    The collection's ``table:columns`` name a geometry column, so the catalog
+    alone does not tell the table from the GeoParquet file.
+    """
+    raw = {
+        "type": "Collection",
+        "id": "2022",
+        "links": [],
+        "table:columns": [
+            {"name": "id", "type": "int64"},
+            {"name": "geometry", "type": "binary"},
+        ],
+        "assets": {
+            "metadata": {"href": "plain.parquet", "type": "application/x-parquet"},
+            "radios": {"href": "../points.parquet", "type": "application/x-parquet"},
+        },
+    }
+    return read_document(raw, f"{catalog['base']}/table/collection.json")
+
+
+def _show_census(iface, server, catalog):
+    """Open a window and show the census-like collection. Return the window and the document."""
+    window = open_window(iface, server, catalog)
+    window.registry_list.catalogs.itemClicked.emit(window.registry_list.catalogs.item(0))
+    census = _census(catalog)
+    window.show_document(census)
+    return window, census
+
+
+def test_load_full_data_takes_the_file_with_geometry(iface, server, catalog):
+    window, census = _show_census(iface, server, catalog)
+    # The button waits while the window reads which file has geometry.
+    assert not window.details.load_button.isEnabled()
+    assert window.details.load_button.toolTip() == "Checking which file holds the geometry…"
+    wait_for(lambda: window.details.targets.load.title == "radios")
+    assert asset_row(window, "metadata").data(0, BADGE_ROLE)[0] == "Parquet"
+    assert asset_row(window, "radios").data(0, BADGE_ROLE)[0] == "GeoParquet"
+    assert "radios (GeoParquet)" in window.details.load_button.toolTip()
+    wait_for(window.details.load_button.isEnabled)
+    # The window keeps the answer, so the same document shows it at once.
+    window.show_document(census)
+    assert window.details.targets.load.title == "radios"
+    assert window.details.load_button.isEnabled()
+    window.details.load_button.click()
+    wait_for(lambda: len(QgsProject.instance().mapLayers()) == 1, timeout=60)
+    (layer,) = QgsProject.instance().mapLayers().values()
+    assert layer.isSpatial()
+    assert layer.featureCount() == 200
+    window.disconnect_canvas()
+
+
+def test_a_late_geometry_read_leaves_the_open_document_alone(iface, server, catalog):
+    window, _census_document = _show_census(iface, server, catalog)
+    other = read_document(
+        {"type": "Collection", "id": "other", "title": "Other", "links": [], "assets": {}},
+        f"{catalog['base']}/other/collection.json",
+    )
+    window.show_document(other)
+    wait_for(lambda: not window.reading_geometry())
+    assert window.document is other
+    assert window.details.title.text() == "Other"
+    window.disconnect_canvas()
+
+
+def test_an_unreadable_file_does_not_start_the_read_again(iface, server, catalog, monkeypatch):
+    reads = []
+
+    def fail(con, urls, cancelled=None):
+        reads.append(list(urls))
+        return {}
+
+    monkeypatch.setattr(parquet_query, "geometry_flags", fail)
+    window, _census_document = _show_census(iface, server, catalog)
+    wait_for(lambda: reads and not window.reading_geometry())
+    # The window shows the document again once. That shows no second read.
+    wait_for(window.details.load_button.isEnabled)
+    assert len(reads) == 1
+    # The catalog's own columns decide, so the first file loads.
+    assert window.details.targets.load.title == "metadata"
+    window.disconnect_canvas()
+
+
 def test_an_https_glob_disables_load_full_data(iface, server, catalog):
     # Partitions that only HTTPS serves cannot be listed, so the button says why.
     window = open_window(iface, server, catalog)

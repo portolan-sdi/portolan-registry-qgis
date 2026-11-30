@@ -25,13 +25,13 @@ from qgis.PyQt.QtWidgets import (
     QWidget,
 )
 
-from portolan_registry_qgis.core import mirror, registry
+from portolan_registry_qgis.core import mirror, parquet_query, registry
 from portolan_registry_qgis.core.bookmarks import Bookmark
 from portolan_registry_qgis.core.commands import mosaic_commands, ogr2ogr_command, translate_command
 from portolan_registry_qgis.core.facts import document_extent
 from portolan_registry_qgis.core.hrefs import BROWSER_URL, browser_url, same_href
 from portolan_registry_qgis.core.i18n import _, count
-from portolan_registry_qgis.core.loadable import only_items
+from portolan_registry_qgis.core.loadable import needs_probe, only_items, with_geometry
 from portolan_registry_qgis.core.scope import Area, Everything, MapView, Scope, Wanted, clip_wkt
 from portolan_registry_qgis.core.stac import Asset, Document
 from portolan_registry_qgis.core.style import archive_urls
@@ -55,8 +55,9 @@ from portolan_registry_qgis.gui.widgets import open_url, theme_icon
 from portolan_registry_qgis.qgis_io import parquet_layer
 from portolan_registry_qgis.qgis_io.canvas import CanvasError, zoom_to
 from portolan_registry_qgis.qgis_io.documents import DocumentCache
-from portolan_registry_qgis.qgis_io.log import Messages
+from portolan_registry_qgis.qgis_io.log import Messages, log
 from portolan_registry_qgis.qgis_io.mosaic import clip_geojson
+from portolan_registry_qgis.qgis_io.network import run_task
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -108,6 +109,11 @@ class RegistryWindow(QDialog):
         self._document: Document | None = None
         # The years that the collection search and the item lists keep.
         self._dates: DateRange | None = None
+        # Whether each GeoParquet URL that the window read has a geometry
+        # column. None marks a file that could not be read.
+        self._geometry: dict[str, bool | None] = {}
+        # The GeoParquet URLs that a background read checks now.
+        self._geometry_reads: set[str] = set()
         # The search result or bookmark that the window opens, until its document shows.
         self._target: IndexRow | Bookmark | None = None
         self.images = ImageCache(self)
@@ -138,6 +144,10 @@ class RegistryWindow(QDialog):
     def is_busy(self) -> bool:
         """Return whether a mosaic search, a download listing, or a download runs."""
         return self.tasks.is_busy()
+
+    def reading_geometry(self) -> bool:
+        """Return whether a background read checks which GeoParquet files have geometry."""
+        return bool(self._geometry_reads)
 
     # ---------- layout ----------
 
@@ -391,10 +401,22 @@ class RegistryWindow(QDialog):
         self._documents.open(href, opened)
 
     def show_document(self, document: Document) -> None:
-        """Show ``document`` in the details panel, with its files and actions."""
+        """Show ``document`` in the details panel, with its files and actions.
+
+        When the window does not know yet which GeoParquet files have
+        geometry, it reads them, and "Load full data" waits for the answer.
+        """
+        hrefs = needs_probe(document)
+        known = {href: flag for href in hrefs if (flag := self._geometry.get(href)) is not None}
+        if known:
+            document = with_geometry(document, known)
+        unknown = [href for href in hrefs if href not in self._geometry]
+        probing = bool(unknown) and parquet_query.duckdb_status()[0]
         self._document = document
         self._loader.dates = self._dates if only_items(document) else None
-        self.details.show_document(document, self._catalog, self.browser_link(document.href))
+        self.details.show_document(
+            document, self._catalog, self.browser_link(document.href), probing=probing
+        )
         bookmark = self._bookmark(document)
         self.details.show_favorite(
             visible=bookmark is not None,
@@ -402,7 +424,43 @@ class RegistryWindow(QDialog):
         )
         if bookmark is not None:
             self.registry_list.remember(bookmark)
+        if probing:
+            self._read_geometry(document.href, unknown)
         self._sync_buttons()
+
+    def _read_geometry(self, href: str, urls: list[str]) -> None:
+        """Read which of the GeoParquet files at ``urls`` have geometry, in the background.
+
+        When the read ends and the document at ``href`` is still open, the
+        window shows it again with the answer.
+        """
+        new = [url for url in urls if url not in self._geometry_reads]
+        if not new:
+            # A running read covers these files, and shows the document when it ends.
+            return
+        self._geometry_reads.update(new)
+
+        def read(task: Any) -> dict[str, bool]:
+            con = parquet_query.connection(parquet_layer.extension_directory())
+            return parquet_query.geometry_flags(con, new, task.isCanceled)
+
+        def done(result: object, error: BaseException | None) -> None:
+            flags = result if isinstance(result, dict) else {}
+            for url in new:
+                self._geometry_reads.discard(url)
+                # None marks a file that could not be read, so no read starts again.
+                self._geometry[url] = flags.get(url)
+            if error is not None:
+                log(
+                    _("Could not read which GeoParquet file has geometry: {error}").format(
+                        error=error
+                    )
+                )
+            current = self._document
+            if current is not None and current.href == href:
+                self.show_document(current)
+
+        run_task(_("Find the GeoParquet file with geometry"), read, done, hidden=True)
 
     def _extent(self) -> Bbox | None:
         document = self._document

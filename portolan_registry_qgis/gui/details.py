@@ -192,6 +192,9 @@ class DetailsPanel(QScrollArea):
         self._current = current
         # The files that "View on map" and "Load full data" add.
         self._targets = Targets(None, None)
+        # True while the window reads which GeoParquet file has geometry.
+        # "Load full data" waits for the answer.
+        self._probing = False
         # The years that the item rows keep. The window sets it.
         self._dates: DateRange | None = None
         # Counts the times the panel showed a document. An item read that
@@ -523,6 +526,7 @@ class DetailsPanel(QScrollArea):
     def show_reading(self, title: str, link: str | None) -> None:
         """Show ``title`` while its document is read. Call when the window has no document."""
         self._targets = Targets(None, None)
+        self._probing = False
         self.show_browser_link(link)
         self.report.hide()
         self._shown += 1
@@ -562,14 +566,21 @@ class DetailsPanel(QScrollArea):
         self.description.setVisible(bool(document.description))
 
     def show_document(
-        self, document: Document, catalog: CatalogEntry | None, link: str | None
+        self,
+        document: Document,
+        catalog: CatalogEntry | None,
+        link: str | None,
+        *,
+        probing: bool = False,
     ) -> None:
         """Show ``document``, the window's open document, with its files and actions.
 
-        ``catalog`` is the open publisher, and ``link`` is the browser page
-        of the document.
+        ``catalog`` is the open publisher, and ``link`` is the browser page of
+        the document. ``probing`` keeps "Load full data" off until the window
+        knows which GeoParquet file has geometry.
         """
         self._shown += 1
+        self._probing = probing
         self._show_about(document, catalog)
         self.columns.setText(
             columns_html(document.columns, self._muted()) if document.columns else ""
@@ -685,6 +696,9 @@ class DetailsPanel(QScrollArea):
         else:
             label = _("Load data") if active else _("Load full data")
         self.load_button.setText(label)
+        if self._probing:
+            self.load_button.setToolTip(_("Checking which file holds the geometry…"))
+            return
         tip = button_tip(load, view=False, document=self._current())
         self.load_button.setToolTip(f"{tip}\n{self._query_text(query)}" if active else tip)
 
@@ -825,9 +839,11 @@ class DetailsPanel(QScrollArea):
         self.scope_hint.setText(problem or "")
         self.scope_hint.setStyleSheet(f"color: {self._muted()};")
         self.scope_hint.setVisible(problem is not None)
+        # "Load full data" waits while the window reads which file has geometry.
+        targets = self._targets._replace(load=None) if self._probing else self._targets
         state = button_state(
             document,
-            self._targets,
+            targets,
             selected=bool(tiles or assets),
             ready=problem is None,
             busy=busy,

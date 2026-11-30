@@ -31,7 +31,12 @@ sys.path.insert(0, str(ROOT))
 
 from portolan_registry_qgis.core import parquet_query, registry, style  # noqa: E402
 from portolan_registry_qgis.core.download import files_of  # noqa: E402
-from portolan_registry_qgis.core.loadable import pick_targets, reads_items  # noqa: E402
+from portolan_registry_qgis.core.loadable import (  # noqa: E402
+    needs_probe,
+    pick_targets,
+    reads_items,
+    with_geometry,
+)
 from portolan_registry_qgis.core.mirror import item_href, mirror_href  # noqa: E402
 from portolan_registry_qgis.core.stac import Document, read_document  # noqa: E402
 
@@ -170,7 +175,13 @@ class Sweep:
             self.flag(document.href, "no data", "nothing to load and no items")
 
     def targets(self, document: Document) -> None:
-        """Probe the files behind "View on map" and "Load full data"."""
+        """Probe the files behind "View on map" and "Load full data".
+
+        As the window does, the sweep first reads which GeoParquet files have geometry.
+        """
+        hrefs = needs_probe(document)
+        if hrefs and self.con is not None:
+            document = with_geometry(document, parquet_query.geometry_flags(self.con, hrefs))
         view, load = pick_targets(document.loadable(), duckdb_ok=True)
         if view is not None:
             self.record(

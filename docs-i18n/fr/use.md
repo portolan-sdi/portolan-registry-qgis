@@ -1,5 +1,5 @@
 ---
-source_sha256: bbb9462ab0b3ec655caa3bf14aa3abf79af5249efe59266f11238bae26fefb49
+source_sha256: bded198b1d8cdcce53969ce02808611af259a37874a9faf1e0a12d03150e204e
 ---
 
 <!-- vale off -->
@@ -61,6 +61,8 @@ Sélectionnez l'en-tête du catalogue pour revoir les détails du catalogue lui-
 ## Ajouter des données à la carte
 
 **Ajouter à la carte** affiche les boutons qui conviennent au nœud. **Voir sur la carte** ajoute les PMTiles, ou un COG quand il n'y a pas de PMTiles. Utilisez-le pour regarder les données, car il ne lit que les tuiles à l'écran et dessine avec le style de l'éditeur. **Charger toutes les données** ajoute le GeoParquet, sinon le FlatGeobuf, le GeoJSON ou le CSV. Utilisez-le pour l'analyse, car il donne chaque entité avec tous ses attributs. Quand les `table:columns` de la collection ne nomment aucune colonne de géométrie, le badge indique **Parquet** au lieu de **GeoParquet**, et le bouton devient **Charger la table**. Placez le pointeur sur un bouton pour voir le format qu'il ajoute et le fichier.
+
+Une collection peut contenir plus d'un fichier Parquet, comme une table de chiffres du recensement et un fichier GeoParquet des secteurs de recensement. Quand une seule liste `table:columns` les couvre tous, le catalogue ne dit pas quel fichier contient la géométrie. L'extension lit alors les métadonnées de chaque fichier, jusqu'à 8 fichiers. Pendant cette lecture, **Charger toutes les données** est désactivé et son info-bulle indique **Recherche du fichier qui contient la géométrie…**. **Charger toutes les données** prend ensuite un fichier GeoParquet avant une table, et les badges de **Tous les fichiers** montrent quel fichier est lequel.
 
 Pour ajouter un autre fichier, ouvrez **Tous les fichiers**, sélectionnez une ou plusieurs lignes, puis sélectionnez **Ajouter la sélection**. Un double-clic sur une ligne l'ajoute aussi. **Ajouter la sélection** ajoute chaque fichier en entier, quelle que soit la zone d'intérêt. **Tous les fichiers** liste chaque fichier une seule fois, et laisse de côté les styles, les vignettes, les fichiers `source` amont, les extraits `archive` antérieurs et l'index `collection-mirror`.
 

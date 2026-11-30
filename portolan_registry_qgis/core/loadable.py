@@ -19,6 +19,8 @@ from portolan_registry_qgis.core.scope import Everything
 from portolan_registry_qgis.core.stac import PREFERRED_FORMATS
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from portolan_registry_qgis.core.download import Plan
     from portolan_registry_qgis.core.scope import Scope
     from portolan_registry_qgis.core.stac import Asset, Document, Loadable
@@ -40,6 +42,9 @@ LOAD_KINDS = {
 }
 VIEW_FORMATS = ("pmtiles", "cog")
 LOAD_FORMATS = ("parquet", "flatgeobuf", "geojson", "csv")
+# The most GeoParquet files of one document that the window reads for a
+# geometry column.
+MAX_PROBES = 8
 
 
 @dataclass(frozen=True)
@@ -148,8 +153,40 @@ def pick_targets(loadable: tuple[Loadable, ...], *, duckdb_ok: bool) -> Targets:
     install DuckDB.
     """
     formats = LOAD_FORMATS if duckdb_ok else LOAD_FORMATS[1:]
-    load = first(loadable, formats) or first(loadable, ("parquet",))
+    # A stable sort keeps the order of the files, with the tables last.
+    spatial_first = tuple(sorted(loadable, key=is_table))
+    load = first(spatial_first, formats) or first(spatial_first, ("parquet",))
     return Targets(first(loadable, VIEW_FORMATS), load)
+
+
+def needs_probe(document: Document) -> tuple[str, ...]:
+    """Return the GeoParquet files of ``document`` to read for a geometry column.
+
+    A document with two or more single GeoParquet files needs the read,
+    because a collection's ``table:columns`` can describe one file only.
+    """
+    hrefs = tuple(
+        dict.fromkeys(
+            item.asset.href
+            for item in document.loadable()
+            if item.asset is not None and item.format == "parquet" and item.asset.glob is None
+        )
+    )
+    return hrefs[:MAX_PROBES] if len(hrefs) > 1 else ()
+
+
+def with_geometry(document: Document, flags: Mapping[str, bool]) -> Document:
+    """Return ``document`` with each GeoParquet file in ``flags`` marked a table or not.
+
+    ``flags`` maps a file's href to whether the file has a geometry column.
+    """
+    assets = tuple(
+        replace(asset, tabular=not flags[asset.href])
+        if asset.format == "parquet" and asset.href in flags
+        else asset
+        for asset in document.assets
+    )
+    return replace(document, assets=assets)
 
 
 def button_tip(target: Loadable, *, view: bool, document: Document | None = None) -> str:

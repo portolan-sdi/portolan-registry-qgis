@@ -9,6 +9,7 @@ import pytest
 from portolan_registry_qgis.core import parquet_query, registry
 from scripts import sweep_registry
 from tests.loopback import base_url, serve
+from tests.points import write_points
 
 
 @pytest.mark.parametrize(
@@ -64,3 +65,35 @@ def test_unexpected_check_error_propagates():
 
     with pytest.raises(RuntimeError):
         sweep_registry.Sweep("sample", 1, None).record("catalog.json", "read", crash)
+
+
+class _QuietHandler(SimpleHTTPRequestHandler):
+    def log_message(self, format, *args):
+        pass
+
+
+def test_load_full_data_check_reads_the_file_with_geometry(tmp_path):
+    pytest.importorskip("duckdb")
+    con = parquet_query.connection()
+    labels = tmp_path / "metadata.parquet"
+    con.execute(f"COPY (SELECT 'P12' AS code, 'Edad' AS label) TO '{labels}' (FORMAT parquet)")
+    write_points(con, tmp_path / "radios.parquet", "'n' || i AS name")
+    raw = {
+        "type": "Collection",
+        "id": "2022",
+        "links": [],
+        "table:columns": [{"name": "geometry", "type": "binary"}],
+        "assets": {
+            name: {"href": f"./{name}.parquet", "type": "application/x-parquet"}
+            for name in ("metadata", "radios")
+        },
+    }
+    handler = partial(_QuietHandler, directory=str(tmp_path))
+    with serve(handler) as server:
+        url = f"{base_url(server)}/collection.json"
+        sweep = sweep_registry.Sweep("census", 1, con)
+        sweep.targets(sweep_registry.read_document(raw, url))
+    [result] = sweep.results
+    assert result.check == "load parquet"
+    assert result.ok
+    assert result.detail.startswith("geometry='geometry'")

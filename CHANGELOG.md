@@ -8,6 +8,7 @@
 - The star next to a collection name adds it to **Favorites**. **Recent** lists the last 10 collections you opened. Both lists show above the publishers, and QGIS keeps them between sessions.
 - **Columns** in the details lists the name, type, and description of each column from `table:columns`.
 - The default registry URL is `https://registry.portolan-sdi.org/v0.1/catalogs.json`. A saved `PortolanRegistry/registry_url` still applies.
+- **Load full data** loads the GeoParquet file with geometry when a collection also holds Parquet tables, as the Argentine census does. When one `table:columns` list covers several files, the plugin reads the metadata of each file first, and the button waits until it knows. The badges in **All files** say which file is a table.
 
 ## 0.3.1 - 2026-10-20
 

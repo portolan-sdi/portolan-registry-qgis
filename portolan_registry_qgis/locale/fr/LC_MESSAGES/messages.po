@@ -32,6 +32,10 @@ msgstr "Un filtre compare une colonne uniquement avec du texte ou un nombre"
 msgid "A layer in the project already reads this file."
 msgstr "Une couche du projet lit déjà ce fichier."
 
+#: portolan_registry_qgis/core/loadable.py
+msgid "A low-resolution preview of the whole dataset."
+msgstr "Un aperçu de tout le jeu de données, à basse résolution."
+
 #: portolan_registry_qgis/core/geoparquet.py
 msgid "A table has no geometry column"
 msgstr "Une table n'a pas de colonne de géométrie"

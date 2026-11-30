@@ -7,6 +7,7 @@
 - **Item dates** in a collection of items keeps only the items from a range of years. The item list, **Add as one layer**, and **Download** use the range.
 - The star next to a collection name adds it to **Favorites**. **Recent** lists the last 10 collections you opened. Both lists show above the publishers, and QGIS keeps them between sessions.
 - **Columns** in the details lists the name, type, and description of each column from `table:columns`.
+- **View on map** adds a collection's `overview` COG when the collection has no PMTiles and no data COG of its own. Copernicus DEM, GLC-FCS30D, and Global Surface Water show their whole-world preview in one click. **All files** lists the overview too.
 - The default registry URL is `https://registry.portolan-sdi.org/v0.1/catalogs.json`. A saved `PortolanRegistry/registry_url` still applies.
 - **Add as one layer** works for a catalog or collection with a stac-geoparquet mirror of its items, at any depth. The mirror is a `collection-mirror` asset or a `rel: items` link to a Parquet file. A collection of year catalogs, such as GLC-FCS30D, now adds as one layer.
 - When the same tiles repeat at many dates, **Add as one layer** and **Copy as GDAL command** keep the latest date in **Item dates**. The message bar names the date. Set **Item dates** to add another year.

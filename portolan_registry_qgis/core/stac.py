@@ -53,6 +53,9 @@ PREFERRED_FORMATS: tuple[AssetFormat, ...] = (
 _NOT_LOADABLE_ROLES = frozenset({"source", "collection-mirror", "archive"})
 # Asset roles that do not hold the data.
 _NOT_DATA_ROLES = frozenset({"thumbnail", "overview", "metadata"})
+# An ``overview`` COG previews the whole dataset in one file, so the plugin
+# adds it after the data. An overview with one of these roles stays out.
+_NOT_OVERVIEW_ROLES = _NOT_LOADABLE_ROLES | {"thumbnail", "metadata"}
 
 
 def is_image(href: str, media_type: str | None) -> bool:
@@ -118,6 +121,11 @@ class Asset:
     def label(self) -> str:
         """The asset's title, or its key when it has none."""
         return self.title or self.key
+
+    @property
+    def is_overview(self) -> bool:
+        """Whether the asset is a COG with the ``overview`` role."""
+        return self.format == "cog" and "overview" in self.roles
 
     @property
     def is_style(self) -> bool:
@@ -198,10 +206,22 @@ class Document:
         """Assets other than styles, thumbnails, and metadata sidecars."""
         return only_data(self.assets)
 
+    @property
+    def overviews(self) -> tuple[Asset, ...]:
+        """The COG assets with the ``overview`` role, which preview the whole dataset."""
+        return tuple(
+            asset
+            for asset in self.assets
+            if asset.is_overview
+            and not asset.is_style
+            and not _NOT_OVERVIEW_ROLES.intersection(asset.roles)
+        )
+
     def loadable(self) -> tuple[Loadable, ...]:
         """Return the files the plugin can add, with no duplicates.
 
-        PMTiles links come first, then the data assets with a known format.
+        PMTiles links come first, then the data assets with a known format,
+        then the overview COGs.
         """
         shared = self.pmtiles_duplicates
         found = [
@@ -216,6 +236,11 @@ class Document:
             and asset.href not in shared
             and not _NOT_LOADABLE_ROLES.intersection(asset.roles)
         ]
+        hrefs = {item.href for item in found}
+        for asset in self.overviews:
+            if asset.format is not None and asset.href not in hrefs:
+                hrefs.add(asset.href)
+                found.append(Loadable(asset.href, asset.label, asset.format, asset=asset))
         return tuple(found)
 
     @property
@@ -231,18 +256,19 @@ class Document:
         """Return the href of the asset to add when the user picks nothing else.
 
         The first PMTiles link wins, else the first data asset in
-        ``PREFERRED_FORMATS`` order.
+        ``PREFERRED_FORMATS`` order, else the first overview COG.
         """
         if self.pmtiles:
             return self.pmtiles[0].href
         candidates = self.loadable()
+        data = [item for item in candidates if item.asset is None or not item.asset.is_overview]
         for wanted in PREFERRED_FORMATS:
             if wanted == "parquet" and not parquet:
                 continue
-            for candidate in candidates:
+            for candidate in data:
                 if candidate.format == wanted:
                     return candidate.href
-        return None
+        return next((item.href for item in candidates if item not in data), None)
 
     @property
     def icon(self) -> str | None:

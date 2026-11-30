@@ -549,10 +549,18 @@ class RegistryWindow(QDialog):
         dates. A map away from the collection gets the preview, which moves the map to it.
         """
         title = document.title
+        in_dates = preview_in_dates(asset, self._dates)
         if not intersects(document_extent(document, self._catalog), self._screen()):
+            if not in_dates:
+                self.messages.info(
+                    _(
+                        "The preview of {title} does not cover the Item dates. Zoom in on "
+                        "the data, then use View on map again for full detail."
+                    ).format(title=title)
+                )
             self._loader.add_preview(document, asset, check=False)
             return
-        if not preview_in_dates(asset, self._dates):
+        if not in_dates:
             self._add_detail(
                 document,
                 _(

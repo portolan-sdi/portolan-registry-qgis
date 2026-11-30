@@ -1645,6 +1645,16 @@ msgstr ""
 
 #: portolan_registry_qgis/gui/window.py
 #, python-brace-format
+msgid ""
+"The preview of {title} does not cover the Item dates. Zoom in on the data, "
+"then use View on map again for full detail."
+msgstr ""
+"La vista previa de {title} no cubre las Fechas de los ítems. Amplíe el mapa "
+"sobre los datos y luego use Ver en el mapa de nuevo para el detalle "
+"completo."
+
+#: portolan_registry_qgis/gui/window.py
+#, python-brace-format
 msgid "The preview of {title} is coarse at this zoom."
 msgstr "La vista previa de {title} se ve tosca a este zoom."
 

@@ -591,12 +591,31 @@ def test_view_on_map_adds_full_detail_when_zoomed_in(iface, server, catalog):
 def test_view_on_map_away_from_the_collection_adds_the_preview(iface, server, catalog):
     # Zoomed in far from the tiles, full detail would find no file. The
     # preview comes instead, and the map moves to it.
-    window = show_preview(iface, server, catalog)
+    window = show_preview(
+        iface,
+        server,
+        catalog,
+        start_datetime="2022-01-01T00:00:00Z",
+        end_datetime="2022-12-31T23:59:59Z",
+    )
+    details = window.details
     iface.canvas.setExtent(QgsRectangle(100.0, 0.0, 100.4, 0.4))
-    window.details.view_button.click()
+    details.view_button.click()
     (layer,) = QgsProject.instance().mapLayers().values()
     assert layer.name() == "Yearly tiles (preview)"
     assert iface.canvas.extent().intersects(layer.extent())
+    assert not any("Item dates" in item.text() for item in iface.bar.items())
+    # Outside the Item dates, a note says how to get full detail.
+    QgsProject.instance().clear()
+    details.item_dates.start.setValue(2020)
+    details.item_dates.end.setValue(2020)
+    wait_for(details.mosaic_button.isEnabled)
+    iface.canvas.setExtent(QgsRectangle(100.0, 0.0, 100.4, 0.4))
+    details.view_button.click()
+    assert QgsProject.instance().mapLayersByName("Yearly tiles (preview)")
+    texts = [item.text() for item in iface.bar.items()]
+    assert any("Zoom in on the data, then use View on map again" in text for text in texts)
+    details.item_dates.clear.click()
     window.disconnect_canvas()
 
 

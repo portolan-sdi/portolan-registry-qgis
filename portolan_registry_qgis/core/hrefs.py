@@ -32,6 +32,26 @@ def is_http_url(value: object) -> bool:
     return parts.scheme in {"http", "https"} and bool(parts.netloc)
 
 
+def same_href(first: str, second: str) -> bool:
+    """Return whether two URLs name the same document.
+
+    The test ignores the case of the scheme and host, a default port, and percent-encoding.
+    """
+    return _href_key(first) == _href_key(second)
+
+
+def _href_key(href: str) -> tuple[str, str, str, str]:
+    try:
+        parts = urlsplit(href)
+        port = parts.port
+    except ValueError:
+        return (href, "", "", "")
+    default = {"http": 80, "https": 443}.get(parts.scheme.lower())
+    host = (parts.hostname or "").lower()
+    netloc = host if port in {None, default} else f"{host}:{port}"
+    return (parts.scheme.lower(), netloc, unquote(parts.path or "/"), parts.query)
+
+
 def catalog_href(href: str) -> str:
     """Rewrite an S3 website endpoint to the equivalent HTTPS REST endpoint.
 

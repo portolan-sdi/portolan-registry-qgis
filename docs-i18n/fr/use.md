@@ -1,5 +1,5 @@
 ---
-source_sha256: 2bbb614db290e57532439399fd9fda6d3e5415d08c4642828313d29fbc75fb9f
+source_sha256: bbb9462ab0b3ec655caa3bf14aa3abf79af5249efe59266f11238bae26fefb49
 ---
 
 <!-- vale off -->
@@ -10,9 +10,33 @@ Ouvrez la fenêtre depuis **Internet > Portolan Registry** ou le bouton de la ba
 
 Le bouton d'actualisation de l'en-tête relit le registre.
 
+## Trouver une collection
+
+Tapez dans la zone de recherche, en haut du volet de gauche, pour chercher dans les collections de tous les catalogues enregistrés. Une collection correspond quand chaque mot que vous tapez apparaît dans son titre, son ID, ses mots-clés ou sa description, ou dans le titre de son catalogue. La recherche ignore la casse et les accents, donc `historicos` trouve **Edificios históricos**. Une correspondance dans le titre vient en premier, puis dans un mot-clé, dans le titre du catalogue et dans la description.
+
+Chaque résultat a une petite carte de son emprise. Sous son titre, une deuxième ligne donne son catalogue et sa licence, et ses années quand la collection en a. Sélectionnez un résultat pour ouvrir son catalogue avec l'arbre déplié jusqu'à la collection. **Dans l'emprise de la carte** garde les collections qui recoupent la carte. Videz la zone pour revoir les éditeurs.
+
+La recherche lit `collections.parquet`, l'index des catalogues que publie le registre. L'extension lit avec DuckDB les colonnes de l'index dont la recherche a besoin, une fois par session, puis cherche sur votre ordinateur. Sans l'index, la zone filtre les éditeurs par nom ou licence :
+
+| Cas | La zone |
+|---|---|
+| DuckDB n'est pas installé | Filtre les éditeurs. Une note sous la zone renvoie aux étapes d'installation. |
+| L'index ne peut pas être lu | Filtre les éditeurs. Une note donne la raison et un lien **Réessayer**. |
+| Le registre ne lie aucun index | Filtre les éditeurs. |
+
+### Filtrer par date
+
+**Dates…**, à côté de **Dans l'emprise de la carte**, ouvre un choix d'années. Définissez **De**, **À** ou les deux. La recherche garde chaque collection dont l'emprise temporelle recoupe les années. Elle garde aussi une collection sans dates, sauf si vous décochez **Garder les données sans date**. Le bouton affiche alors la plage, comme **Dates : 2020–**, et **Effacer** la retire. Une plage d'années avec une zone vide liste toutes les collections de ces années.
+
+Les mêmes années s'appliquent dans une collection d'items. **Dates des items**, sous **Ajouter à la carte**, les affiche et les change aussi. **Tous les fichiers**, **Ajouter en une seule couche** et **Télécharger** gardent seulement les items dont le `datetime`, ou le `start_datetime` et le `end_datetime`, recoupe la plage.
+
+### Favoris et collections récentes
+
+L'étoile à côté du nom d'une collection l'ajoute aux **Favoris**. Sélectionnez de nouveau l'étoile pour la retirer. **Récentes** liste les 10 dernières collections que vous avez ouvertes. Avec une zone de recherche vide, les deux listes s'affichent au-dessus des éditeurs. Sélectionnez un titre pour ouvrir ou fermer sa liste, et sélectionnez une collection pour l'ouvrir dans son arbre. Faites un clic droit sur une collection de l'une ou l'autre liste pour la retirer. QGIS garde les deux listes d'une session à l'autre.
+
 ## Trouver un éditeur
 
-Le volet de gauche s'ouvre sur les éditeurs du registre. Chaque ligne affiche une petite carte avec l'emprise du catalogue, son nombre de collections, sa taille et ses licences, ainsi que son logo quand le registre en a un. Un catalogue dont l'emprise couvre la plus grande partie du monde colore les terres au lieu de dessiner un rectangle. Filtrez la liste par nom ou licence, ou cochez **Dans l'emprise de la carte** pour garder les catalogues qui recoupent la carte.
+Avec une zone de recherche vide, le volet de gauche liste les éditeurs du registre. Chaque ligne affiche une petite carte avec l'emprise du catalogue, son nombre de collections, sa taille et ses licences, ainsi que son logo quand le registre en a un. Un catalogue dont l'emprise couvre la plus grande partie du monde colore les terres au lieu de dessiner un rectangle. Cochez **Dans l'emprise de la carte** pour garder les catalogues qui recoupent la carte.
 
 La liste affiche 25 éditeurs à la fois. Sélectionnez **Afficher 25 de plus** à la fin de la liste pour voir les suivants. Faites un clic droit sur un éditeur et sélectionnez **Ouvrir dans le navigateur Portolan** pour voir son catalogue dans le [navigateur Portolan](https://browser.portolan-sdi.org/).
 
@@ -28,6 +52,7 @@ Sélectionnez le titre d'une section pour la fermer ou l'ouvrir. La fenêtre se 
 
 - **À propos** affiche la vignette, ou une carte de l'emprise quand il n'y a pas de vignette, et la description.
 - **Ajouter à la carte** contient la zone d'intérêt, puis les boutons qui ajoutent ou téléchargent les données qu'elle contient.
+- **Colonnes** liste le nom, le type et la description de chaque colonne que l'éditeur enregistre dans `table:columns`, avant tout chargement de données.
 - **Tous les fichiers** liste les fichiers que QGIS peut ouvrir, avec **Ajouter la sélection** et **Télécharger la sélection**. Un badge sur chaque fichier indique son format, et une coche indique qu'une couche du projet le lit déjà.
 - **Détails** est une seule liste : **Éditeur**, **Licence**, **Taille**, **Documentation**, **Source** et **Plus**, qui renvoie au navigateur. La licence, la documentation et la source renvoient aux pages de l'éditeur. **Source** est la page d'où viennent les données, comme le portail de données ouvertes d'une ville. Une valeur de licence `other` s'affiche comme **Conditions particulières**, et un lien que le catalogue répète s'affiche une seule fois.
 
@@ -115,7 +140,7 @@ Les couches PMTiles lisent par un serveur local que l'extension exécute sur `12
 
 ## Ajouter les fichiers de plusieurs items en une seule couche
 
-Pour une collection dont les enfants sont tous des items, **Ajouter à la carte** affiche **Ajouter en une seule couche**. L'extension trouve les items qui intersectent la zone d'intérêt et lit le premier COG de chaque item, sinon son fichier GeoParquet. DuckDB copie les items GeoParquet dans un seul GeoPackage, comme le fait **Charger toutes les données**. Pour les items COG, l'extension construit un VRT GDAL. Avec une emprise de la carte ou une zone, le VRT découpe la mosaïque selon celle-ci, donc la couche n'affiche que les pixels à l'intérieur. Le découpage conserve le SCR et les pixels des COG. QGIS ajoute le VRT comme une seule couche raster et ne lit que les tuiles à l'écran.
+Pour une collection dont les enfants sont tous des items, **Ajouter à la carte** affiche **Ajouter en une seule couche**. L'extension trouve les items qui intersectent la zone d'intérêt et se trouvent dans les **Dates des items**, et lit le premier COG de chaque item, sinon son fichier GeoParquet. DuckDB copie les items GeoParquet dans un seul GeoPackage, comme le fait **Charger toutes les données**. Pour les items COG, l'extension construit un VRT GDAL. Avec une emprise de la carte ou une zone, le VRT découpe la mosaïque selon celle-ci. La couche n'affiche alors que les pixels à l'intérieur. Le découpage conserve le SCR et les pixels des COG. QGIS ajoute le VRT comme une seule couche raster et ne lit que les tuiles à l'écran.
 
 Pendant que GDAL ouvre les COG, la barre montre la part des fichiers ouverts et le temps restant.
 
@@ -125,7 +150,7 @@ Le VRT va dans le même dossier temporaire que les GeoPackages, et l'extension l
 
 ## Télécharger
 
-**Télécharger** sous **Ajouter à la carte** enregistre le nœud choisi et tout ce qui se trouve en dessous dans la zone d'intérêt, après avoir affiché le nombre de fichiers et la taille connue. Il laisse de côté chaque item dont l'emprise se trouve hors de la zone, et indique combien il en a laissé de côté. Avec une emprise de la carte ou une zone, il enregistre chaque fichier GeoParquet en GeoPackage qui ne contient que les entités de la zone. Le GeoPackage prend le nom du fichier avec une extension `.gpkg`.
+**Télécharger** sous **Ajouter à la carte** enregistre le nœud choisi et tout ce qui se trouve en dessous dans la zone d'intérêt, après avoir affiché le nombre de fichiers et la taille connue. Il laisse de côté chaque item dont l'emprise se trouve hors de la zone, et chaque item hors des **Dates des items** d'une collection d'items. Il indique combien il en a laissé de côté. Avec une emprise de la carte ou une zone, il enregistre chaque fichier GeoParquet en GeoPackage qui ne contient que les entités de la zone. Le GeoPackage prend le nom du fichier avec une extension `.gpkg`.
 
 **Télécharger la sélection** sous **Tous les fichiers** enregistre en entier les fichiers que vous avez sélectionnés, quelle que soit la zone.
 
@@ -143,4 +168,6 @@ L'extension enregistre chaque fichier dans le dossier que vous choisissez, au m�
 
 ## Utiliser un autre registre ou navigateur
 
-L'extension lit l'export du registre Portolan à `exports/catalogs.json` et renvoie au navigateur à `https://browser.portolan-sdi.org/`. Pour diriger l'extension vers un miroir, ouvrez **Préférences > Options > Avancé**. Définissez `PortolanRegistry/registry_url` pour le registre ou `PortolanRegistry/browser_url` pour le navigateur, puis rouvrez la fenêtre.
+L'extension lit le registre Portolan à `https://registry.portolan-sdi.org/v0.1/catalogs.json` et renvoie au navigateur à `https://browser.portolan-sdi.org/`. Pour diriger l'extension vers un miroir, ouvrez **Préférences > Options > Avancé**. Définissez `PortolanRegistry/registry_url` pour le registre ou `PortolanRegistry/browser_url` pour le navigateur, puis rouvrez la fenêtre.
+
+La recherche de collections nécessite un lien dans le document du registre avec `rel: "data"` et `type: "application/vnd.apache.parquet"`. Le lien pointe vers un index des catalogues dans la structure de la [spécification Portolan en incubation](https://github.com/portolan-sdi/portolan-spec/blob/main/specs/incubating/stac-geoparquet.md). Un miroir sans ce lien fonctionne, et sa zone de recherche filtre les éditeurs.

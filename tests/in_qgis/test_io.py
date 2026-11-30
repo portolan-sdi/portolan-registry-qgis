@@ -42,7 +42,7 @@ from portolan_registry_qgis.core.download import (
 from portolan_registry_qgis.core.geoparquet import LAYER
 from portolan_registry_qgis.core.mirror import mirror_href
 from portolan_registry_qgis.core.multihash import file_matches
-from portolan_registry_qgis.core.scope import Everything
+from portolan_registry_qgis.core.scope import Everything, Wanted
 from portolan_registry_qgis.core.stac import Asset, read_document
 from portolan_registry_qgis.core.style import DEFAULT_STYLE_NAME, archive_urls
 from portolan_registry_qgis.qgis_io import downloader, layers, mosaic, network, parquet_layer
@@ -1132,30 +1132,32 @@ def test_item_hrefs_from_the_mirror(catalog, tiles, monkeypatch):
     monkeypatch.setattr(mosaic, "walk", no_walk)
     assert mirror_href(tiles) == f"{catalog['base']}/tiles/items.parquet"
     both = [_tile(catalog, "a"), _tile(catalog, "b")]
-    assert mosaic.item_hrefs_in(tiles, Everything(), fetch_json) == both
-    assert mosaic.item_hrefs_in(tiles, WEST_VIEW, fetch_json) == both[:1]
-    assert mosaic.item_hrefs_in(tiles, EAST_AREA, fetch_json) == both[1:]
+    assert mosaic.item_hrefs_in(tiles, Wanted(Everything()), fetch_json) == both
+    assert mosaic.item_hrefs_in(tiles, Wanted(WEST_VIEW), fetch_json) == both[:1]
+    assert mosaic.item_hrefs_in(tiles, Wanted(EAST_AREA), fetch_json) == both[1:]
     # DuckDB tests the item geometry against the polygon, not its envelope.
-    assert mosaic.item_hrefs_in(tiles, TRIANGLE, fetch_json) == both[:1]
+    assert mosaic.item_hrefs_in(tiles, Wanted(TRIANGLE), fetch_json) == both[:1]
 
 
 def test_item_hrefs_by_walk(catalog, tiles, monkeypatch):
     monkeypatch.setattr(parquet_query, "duckdb_status", lambda: (False, None))
     both = [_tile(catalog, "a"), _tile(catalog, "b")]
-    assert mosaic.item_hrefs_in(tiles, Everything(), fetch_json) == both
+    assert mosaic.item_hrefs_in(tiles, Wanted(Everything()), fetch_json) == both
     executor = QtExecutor(WALK_WORKERS)
     try:
-        assert mosaic.item_hrefs_in(tiles, WEST_VIEW, fetch_json, executor) == both[:1]
-        assert mosaic.item_hrefs_in(tiles, EAST_AREA, fetch_json, executor) == both[1:]
+        assert mosaic.item_hrefs_in(tiles, Wanted(WEST_VIEW), fetch_json, executor) == both[:1]
+        assert mosaic.item_hrefs_in(tiles, Wanted(EAST_AREA), fetch_json, executor) == both[1:]
     finally:
         executor.shutdown()
-    assert mosaic.item_hrefs_in(tiles, Everything(), fetch_json, cancelled=lambda: True) == []
+    assert (
+        mosaic.item_hrefs_in(tiles, Wanted(Everything()), fetch_json, cancelled=lambda: True) == []
+    )
 
 
 def test_item_hrefs_fall_back_to_the_walk(catalog, tiles):
     (mirror,) = tiles.assets
     broken = replace(tiles, assets=(replace(mirror, href=f"{catalog['base']}/tiles/gone.parquet"),))
-    assert mosaic.item_hrefs_in(broken, WEST_VIEW, fetch_json) == [_tile(catalog, "a")]
+    assert mosaic.item_hrefs_in(broken, Wanted(WEST_VIEW), fetch_json) == [_tile(catalog, "a")]
 
 
 def _sample(layer, x, y):

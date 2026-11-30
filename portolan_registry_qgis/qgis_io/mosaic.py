@@ -17,6 +17,7 @@ from qgis.core import QgsProviderRegistry, QgsRasterLayer
 from portolan_registry_qgis.core import mirror as mirrors
 from portolan_registry_qgis.core import parquet_query
 from portolan_registry_qgis.core import scope as scopes
+from portolan_registry_qgis.core.dates import in_range
 from portolan_registry_qgis.core.download import Walk, walk
 from portolan_registry_qgis.core.i18n import _, ngettext, number
 from portolan_registry_qgis.qgis_io import parquet_layer
@@ -38,7 +39,7 @@ if TYPE_CHECKING:
     from qgis.core import QgsTask
 
     from portolan_registry_qgis.core.download import FetchJson
-    from portolan_registry_qgis.core.scope import Scope
+    from portolan_registry_qgis.core.scope import Wanted
     from portolan_registry_qgis.core.stac import Document
 
 # The layer keeps the COG URLs here, one per line, so a saved project can
@@ -57,12 +58,12 @@ class MosaicCancelledError(LayerError):
 
 def item_hrefs_in(
     collection: Document,
-    scope: Scope,
+    wanted: Wanted,
     fetch_json: FetchJson,
     executor: Executor | None = None,
     cancelled: Callable[[], bool] | None = None,
 ) -> list[str]:
-    """Return the file of each item of ``collection`` in ``scope``: its COG, else its GeoParquet.
+    """Return the file of each ``wanted`` item of ``collection``: its COG, else its GeoParquet.
 
     A ``collection-mirror`` asset answers through DuckDB when it can. Else the
     function walks the items. Safe off the main thread.
@@ -74,7 +75,7 @@ def item_hrefs_in(
         try:
             con = parquet_query.connection(parquet_layer.extension_directory())
             items = mirrors.item_documents(collection)
-            return mirrors.mirror_hrefs(con, mirror, scope, cancelled, items)
+            return mirrors.mirror_hrefs(con, mirror, wanted, cancelled, items)
         except (duckdb.Error, OSError, ValueError) as error:
             if cancelled is not None and cancelled():
                 return []
@@ -83,21 +84,23 @@ def item_hrefs_in(
                     url=mirror, error=error
                 )
             )
-    return walked_hrefs(collection.href, scope, fetch_json, executor, cancelled)
+    return walked_hrefs(collection.href, wanted, fetch_json, executor, cancelled)
 
 
 def walked_hrefs(
     start: str,
-    scope: Scope,
+    wanted: Wanted,
     fetch_json: FetchJson,
     executor: Executor | None = None,
     cancelled: Callable[[], bool] | None = None,
 ) -> list[str]:
-    """Read every item below ``start`` and return the files of those in ``scope``."""
+    """Read every item below ``start`` and return the files of the ``wanted`` ones."""
     failures: list[tuple[str, str]] = []
     hrefs: list[str] = []
     for document in walk(fetch_json, start, failures, Walk(MAX_DOCUMENTS, cancelled, executor)):
-        if document.kind != "item" or not scopes.intersects(document.bbox, scope):
+        if document.kind != "item" or not scopes.intersects(document.bbox, wanted.scope):
+            continue
+        if not in_range(document.start, document.end, wanted.dates):
             continue
         href = mirrors.item_href(document.assets)
         if href is not None:

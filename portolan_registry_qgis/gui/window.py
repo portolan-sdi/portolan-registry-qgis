@@ -26,12 +26,13 @@ from qgis.PyQt.QtWidgets import (
 )
 
 from portolan_registry_qgis.core import mirror, registry
+from portolan_registry_qgis.core.bookmarks import Bookmark
 from portolan_registry_qgis.core.commands import mosaic_commands, ogr2ogr_command, translate_command
 from portolan_registry_qgis.core.facts import document_extent
-from portolan_registry_qgis.core.hrefs import BROWSER_URL, browser_url
+from portolan_registry_qgis.core.hrefs import BROWSER_URL, browser_url, same_href
 from portolan_registry_qgis.core.i18n import _, count
 from portolan_registry_qgis.core.loadable import only_items
-from portolan_registry_qgis.core.scope import Area, Everything, MapView, Scope, clip_wkt
+from portolan_registry_qgis.core.scope import Area, Everything, MapView, Scope, Wanted, clip_wkt
 from portolan_registry_qgis.core.stac import Asset, Document
 from portolan_registry_qgis.core.style import archive_urls
 from portolan_registry_qgis.gui.catalog_tree import CatalogTree
@@ -63,6 +64,8 @@ if TYPE_CHECKING:
 
     from qgis.PyQt.QtWidgets import QTreeWidgetItem
 
+    from portolan_registry_qgis.core.catalog_index import IndexRow
+    from portolan_registry_qgis.core.dates import DateRange
     from portolan_registry_qgis.core.registry import CatalogEntry
     from portolan_registry_qgis.core.stac import Bbox
     from portolan_registry_qgis.gui.pictures import Picture
@@ -103,6 +106,10 @@ class RegistryWindow(QDialog):
         self._browser_base = browser_base
         self._catalog: CatalogEntry | None = None
         self._document: Document | None = None
+        # The years that the collection search and the item lists keep.
+        self._dates: DateRange | None = None
+        # The search result or bookmark that the window opens, until its document shows.
+        self._target: IndexRow | Bookmark | None = None
         self.images = ImageCache(self)
         self.world = WorldMap(self)
         self.logomark_file: Path | None = None
@@ -225,6 +232,8 @@ class RegistryWindow(QDialog):
         self.refresh.clicked.connect(self.reload)
         self.report_bug.clicked.connect(open_bug_report)
         self.registry_list.catalog_chosen.connect(self._catalog_chosen)
+        self.registry_list.collection_chosen.connect(self._collection_chosen)
+        self.registry_list.dates_changed.connect(self._dates_changed)
         self.catalog_tree.back.clicked.connect(lambda: self.pages.setCurrentIndex(_REGISTRY_PAGE))
         self.catalog_tree.header.clicked.connect(self._show_catalog_details)
         self.catalog_tree.node_chosen.connect(self._choose)
@@ -241,6 +250,8 @@ class RegistryWindow(QDialog):
         details.mosaic_button.clicked.connect(self.add_mosaic)
         details.open_browser.clicked.connect(self._open_in_browser)
         details.report.clicked.connect(self._report_problem)
+        details.favorite_clicked.connect(self._toggle_favorite)
+        details.dates_changed.connect(self._dates_changed)
         details.sql_tab.files_needed.connect(self._list_sql_files)
         self._iface.mapCanvas().extentsChanged.connect(self._map_moved)
         details.copy_view_gdal.triggered.connect(self._copy_view_command)
@@ -298,6 +309,56 @@ class RegistryWindow(QDialog):
 
         self._documents.open(entry.url, opened)
 
+    def _collection_chosen(self, target: IndexRow | Bookmark) -> None:
+        """Open the catalog of ``target``, then open the tree down to the collection."""
+        entry = self.registry_list.entry_for(target.catalog_href)
+        if entry is None:
+            title = target.catalog_title if isinstance(target, Bookmark) else target.catalog_href
+            entry = registry.unregistered(target.catalog_href, title)
+        self._target = target
+        self._catalog_chosen(entry)
+
+        def revealed(found: bool) -> None:  # noqa: FBT001 - the tree passes one flag
+            if self._catalog is not entry or found:
+                return
+            # The tree has no row for the collection, so it shows on its own.
+            self.catalog_tree.tree.setCurrentItem(None)
+            self._choose(target.href, target.title)
+
+        self.catalog_tree.reveal(entry.url, target.path, revealed)
+
+    def _bookmark(self, document: Document) -> Bookmark | None:
+        """Return the bookmark of the open collection, or None for another kind of document."""
+        entry = self._catalog
+        if entry is None or document.kind != "collection":
+            return None
+        item = self.catalog_tree.tree.currentItem()
+        path = self.catalog_tree.path_of(item)
+        target = self._target
+        if not path or not same_href(path[-1], document.href):
+            matches = target is not None and same_href(target.href, document.href)
+            path = target.path if matches and target is not None else (document.href,)
+        return Bookmark(document.href, document.title, entry.url, entry.title, path)
+
+    def _toggle_favorite(self) -> None:
+        document = self._document
+        bookmark = self._bookmark(document) if document is not None else None
+        if bookmark is None:
+            return
+        self.registry_list.toggle_favorite(bookmark)
+        self.details.show_favorite(
+            visible=True, starred=self.registry_list.is_favorite(bookmark.href)
+        )
+
+    def _dates_changed(self, dates: DateRange | None) -> None:
+        """Use ``dates`` in the search, the item rows, mosaics, and downloads."""
+        self._dates = dates
+        self.registry_list.set_dates(dates)
+        self.details.set_dates(dates)
+        document = self._document
+        if document is not None and only_items(document):
+            self.show_document(document)
+
     def _catalog_logo(self, entry: CatalogEntry) -> Callable[[Picture | None], None]:
         def show(picture: Picture | None) -> None:
             if self._catalog is entry:
@@ -332,7 +393,15 @@ class RegistryWindow(QDialog):
     def show_document(self, document: Document) -> None:
         """Show ``document`` in the details panel, with its files and actions."""
         self._document = document
+        self._loader.dates = self._dates if only_items(document) else None
         self.details.show_document(document, self._catalog, self.browser_link(document.href))
+        bookmark = self._bookmark(document)
+        self.details.show_favorite(
+            visible=bookmark is not None,
+            starred=bookmark is not None and self.registry_list.is_favorite(bookmark.href),
+        )
+        if bookmark is not None:
+            self.registry_list.remember(bookmark)
         self._sync_buttons()
 
     def _extent(self) -> Bbox | None:
@@ -471,7 +540,9 @@ class RegistryWindow(QDialog):
         queried = self.details.sql_tab.asset()
         if queried is not None:
             limits = self._with_query(queried, limits)
-        self._downloads.download_all(document, self._root_url(document), scope, limits)
+        dates = self._dates if only_items(document) else None
+        wanted = Wanted(scope, dates)
+        self._downloads.download_all(document, self._root_url(document), wanted, limits)
 
     # ---------- SQL tab ----------
 

@@ -329,6 +329,14 @@ def plan_summary(plan: Plan, clipped: int = 0) -> str:
                 plan.outside,
             )
         )
+    if plan.other_dates:
+        lines.append(
+            count(
+                "{n} item outside the chosen dates is left out.",
+                "{n} items outside the chosen dates are left out.",
+                plan.other_dates,
+            )
+        )
     return "\n".join(lines)
 
 

@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from portolan_registry_qgis.core.dates import DateRange
 from portolan_registry_qgis.core.download import (
     PlannedFile,
     Walk,
@@ -16,7 +17,7 @@ from portolan_registry_qgis.core.download import (
     plan,
     split_collisions,
 )
-from portolan_registry_qgis.core.scope import Area, Everything, MapView
+from portolan_registry_qgis.core.scope import Area, Everything, MapView, Wanted
 from portolan_registry_qgis.core.stac import Fetched
 from tests.stac_builders import make_catalog, make_collection, make_item
 
@@ -121,16 +122,16 @@ def item_collection():
 
 def test_plan_keeps_the_items_in_the_scope():
     root, documents = item_collection()
-    every = plan(fake_fetch(documents), root, scope=Everything())
+    every = plan(fake_fetch(documents), root, wanted=Wanted(Everything()))
     assert len(every.files) == 7
     assert every.outside == 0
-    west = plan(fake_fetch(documents), root, scope=MapView((-1, -1, 2, 2)))
+    west = plan(fake_fetch(documents), root, wanted=Wanted(MapView((-1, -1, 2, 2))))
     # The collection stays. The item with no bbox stays, because the test
     # cannot rule it out.
     assert [f.path for f in west.files] == ["collection.json", "w.json", "w.tif", "n.json", "n.tif"]
     assert west.outside == 1
     east = Area("POLYGON((10 0, 12 0, 12 2, 10 0))", (10, 0, 12, 2))
-    assert [f.path for f in plan(fake_fetch(documents), root, scope=east).files][1:3] == [
+    assert [f.path for f in plan(fake_fetch(documents), root, wanted=Wanted(east)).files][1:3] == [
         "e.json",
         "e.tif",
     ]
@@ -409,3 +410,27 @@ def test_plan_resolves_against_the_url_after_a_redirect():
 
 def test_clipped_path_of_a_glob_names_the_partition_folder():
     assert clipped_path(f"{BASE}/col/zone=*/a*.parquet", ROOT) == "col/col.gpkg"
+
+
+def test_plan_keeps_the_items_in_the_dates():
+    root = "https://x.test/c/collection.json"
+    documents = {root: make_collection("c", [f"./{key}.json" for key in ("old", "new", "none")])}
+    moments = {"old": "2010-06-01T00:00:00Z", "new": "2022-06-01T00:00:00Z", "none": None}
+    for key, moment in moments.items():
+        documents[f"https://x.test/c/{key}.json"] = make_item(
+            key,
+            [0, 0, 1, 1],
+            properties={"datetime": moment},
+            assets={"data": {"href": f"./{key}.tif", "roles": ["data"]}},
+        )
+    recent = plan(fake_fetch(documents), root, wanted=Wanted(Everything(), DateRange(2020)))
+    assert [f.path for f in recent.files] == [
+        "collection.json",
+        "new.json",
+        "new.tif",
+        "none.json",
+        "none.tif",
+    ]
+    assert (recent.outside, recent.other_dates) == (0, 1)
+    dated = Wanted(Everything(), DateRange(2020, keep_undated=False))
+    assert plan(fake_fetch(documents), root, wanted=dated).other_dates == 2

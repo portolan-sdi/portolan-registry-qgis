@@ -11,6 +11,7 @@ from itertools import pairwise
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from portolan_registry_qgis.core.dates import DateRange
     from portolan_registry_qgis.core.stac import Bbox
 
 
@@ -38,6 +39,14 @@ class Area:
 
 
 Scope = Everything | MapView | Area
+
+
+@dataclass(frozen=True)
+class Wanted:
+    """The items to find: those in ``scope`` and in ``dates``."""
+
+    scope: Scope
+    dates: DateRange | None = None
 
 
 def bbox_of(scope: Scope) -> Bbox | None:

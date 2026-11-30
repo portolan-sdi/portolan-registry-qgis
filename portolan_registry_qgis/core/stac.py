@@ -10,6 +10,7 @@ import re
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal
 
+from portolan_registry_qgis.core.dates import temporal_extent
 from portolan_registry_qgis.core.geoparquet import GEOMETRY_NAMES
 from portolan_registry_qgis.core.hrefs import (
     absolute_href,
@@ -23,6 +24,7 @@ from portolan_registry_qgis.core.i18n import _
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
+    from datetime import datetime
 
 Bbox = tuple[float, float, float, float]
 NodeKind = Literal["catalog", "collection", "item"]
@@ -148,6 +150,15 @@ class Loadable:
 
 
 @dataclass(frozen=True)
+class Column:
+    """One ``table:columns`` entry: a column name, its type, and what it holds."""
+
+    name: str
+    type: str | None
+    description: str | None
+
+
+@dataclass(frozen=True)
 class Document:
     """What a catalog, collection, or item document holds."""
 
@@ -162,6 +173,9 @@ class Document:
     bbox: Bbox | None
     license: str | None
     links: tuple[Link, ...]
+    start: datetime | None = None
+    end: datetime | None = None
+    columns: tuple[Column, ...] = ()
 
     @property
     def styles(self) -> tuple[Asset, ...]:
@@ -535,6 +549,26 @@ def pmtiles_links(links: tuple[Link, ...]) -> tuple[PmtilesLink, ...]:
     return tuple(found)
 
 
+def columns_of(document: dict[str, Any]) -> tuple[Column, ...]:
+    """Return the ``table:columns`` of a collection, or of an item's properties."""
+    raw = document.get("table:columns")  # i18n: skip - a STAC key
+    if raw is None:
+        properties = document.get("properties")
+        if isinstance(properties, dict):
+            raw = properties.get("table:columns")  # i18n: skip - a STAC key
+    if not isinstance(raw, list):
+        return ()
+    return tuple(
+        Column(
+            name=column["name"],
+            type=str_or_none(column.get("type"), empty_ok=False),
+            description=str_or_none(column.get("description"), empty_ok=False),
+        )
+        for column in raw
+        if isinstance(column, dict) and isinstance(column.get("name"), str) and column["name"]
+    )
+
+
 def _kind_of(document: dict[str, Any]) -> NodeKind:
     kind = document.get("type")
     if kind == "Collection":
@@ -592,6 +626,7 @@ def read_document(document: object, href: str, base: str | None = None) -> Docum
     props = properties if isinstance(properties, dict) else {}
     doc_id = _text(document, "id") or folder_name(href)
     license_value = document.get("license", props.get("license"))
+    start, end = temporal_extent(document)
     return Document(
         href=href,
         kind=kind,
@@ -604,4 +639,7 @@ def read_document(document: object, href: str, base: str | None = None) -> Docum
         bbox=_bbox_of(document, kind),
         license=license_value if isinstance(license_value, str) else None,
         links=links,
+        start=start,
+        end=end,
+        columns=columns_of(document),
     )

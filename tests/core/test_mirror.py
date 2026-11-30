@@ -7,8 +7,9 @@ from http.server import SimpleHTTPRequestHandler
 import pytest
 
 from portolan_registry_qgis.core import mirror, parquet_query
+from portolan_registry_qgis.core.dates import DateRange
 from portolan_registry_qgis.core.geoparquet import plan_read
-from portolan_registry_qgis.core.scope import Everything, MapView
+from portolan_registry_qgis.core.scope import Everything, MapView, Wanted
 from portolan_registry_qgis.core.stac import Asset, read_document
 from tests.loopback import base_url, serve
 from tests.tiles import EAST_AREA, TRIANGLE, WEST_VIEW
@@ -202,20 +203,20 @@ class _QuietHandler(SimpleHTTPRequestHandler):
 )
 def test_mirror_hrefs(con, served, scope, keys):
     items = {"a": f"{served}/a/a.json", "b": f"{served}/b/b.json"}
-    hrefs = mirror.mirror_hrefs(con, f"{served}/items.parquet", scope, items=items)
+    hrefs = mirror.mirror_hrefs(con, f"{served}/items.parquet", Wanted(scope), items=items)
     assert hrefs == [f"{served}/{key}/{key}.tif" for key in keys]
 
 
 def test_a_mirror_without_self_links_resolves_against_the_items(con, served):
     # The GHSL mirror stores "./<file>.tif" relative to each item and no self
     # link. Resolved against the mirror file, the href gave HTTP 404.
-    wrong = mirror.mirror_hrefs(con, f"{served}/items.parquet", Everything())
+    wrong = mirror.mirror_hrefs(con, f"{served}/items.parquet", Wanted(Everything()))
     assert wrong == [f"{served}/a.tif", f"{served}/b/b.tif"]
 
 
 def test_a_file_that_is_not_stac_geoparquet(con, served):
     with pytest.raises(ValueError, match="no bbox or assets"):
-        mirror.mirror_hrefs(con, f"{served}/plain.parquet", Everything())
+        mirror.mirror_hrefs(con, f"{served}/plain.parquet", Wanted(Everything()))
 
 
 def test_skipped_path():
@@ -250,3 +251,60 @@ def test_split_files():
         [f"{BASE}/a.tif", f"{BASE}/c.tif?x=1"],
         [f"{BASE}/b.parquet"],
     )
+
+
+def test_mirror_query_without_date_columns_ignores_the_dates():
+    plan = _plan(bbox=STRUCT_BBOX, assets="JSON")
+    sql, params = mirror.mirror_query(plan, Everything(), DateRange(2020))
+    assert "WHERE" not in sql
+    assert params == []
+
+
+def test_mirror_query_with_an_inactive_range_adds_nothing():
+    plan = _plan(bbox=STRUCT_BBOX, assets="JSON", datetime="TIMESTAMP WITH TIME ZONE")
+    assert "WHERE" not in mirror.mirror_query(plan, Everything(), DateRange())[0]
+
+
+def _dated_items(tmp_path):
+    """Write items with a datetime, with a start and end, and with no date."""
+    duckdb = pytest.importorskip("duckdb")
+    con = duckdb.connect()
+    rows = [
+        ("old", "TIMESTAMPTZ '2010-06-01 00:00:00+00'", "NULL", "NULL"),
+        ("new", "TIMESTAMPTZ '2022-06-01 00:00:00+00'", "NULL", "NULL"),
+        (
+            "span",
+            "NULL",
+            "TIMESTAMPTZ '2015-01-01 00:00:00+00'",
+            "TIMESTAMPTZ '2021-01-01 00:00:00+00'",
+        ),
+        ("undated", "NULL", "NULL", "NULL"),
+    ]
+    selects = [
+        f"SELECT '{key}' AS id, {{'xmin': 0.0, 'ymin': 0.0, 'xmax': 1.0, 'ymax': 1.0}} AS bbox, "
+        f"{{'a': {{'href': './{key}.tif'}}}} AS assets, "
+        f"{moment}::TIMESTAMPTZ AS datetime, {start}::TIMESTAMPTZ AS start_datetime, "
+        f"{end}::TIMESTAMPTZ AS end_datetime"
+        for key, moment, start, end in rows
+    ]
+    path = tmp_path / "items.parquet"
+    con.execute(f"COPY ({' UNION ALL '.join(selects)}) TO '{path}' (FORMAT parquet)")
+    return con, str(path)
+
+
+@pytest.mark.parametrize(
+    ("dates", "keys"),
+    [
+        pytest.param(DateRange(2020), ["new", "span", "undated"], id="since-2020"),
+        pytest.param(DateRange(None, 2014), ["old", "undated"], id="until-2014"),
+        pytest.param(DateRange(2016, 2016, keep_undated=False), ["span"], id="inside-span"),
+        pytest.param(DateRange(keep_undated=False), ["old", "new", "span"], id="dated-only"),
+        pytest.param(None, ["old", "new", "span", "undated"], id="no-range"),
+    ],
+)
+def test_mirror_query_keeps_the_items_in_the_dates(tmp_path, dates, keys):
+    con, path = _dated_items(tmp_path)
+    plan = parquet_query.read_plan(con, path)
+    sql, params = mirror.mirror_query(plan, Everything(), dates)
+    found = [row[-1] for row in con.execute(sql, [path, *params]).fetchall()]
+    assert found == keys

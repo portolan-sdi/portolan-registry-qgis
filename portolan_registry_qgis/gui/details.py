@@ -31,6 +31,7 @@ from qgis.PyQt.QtWidgets import (
 )
 
 from portolan_registry_qgis.core import parquet_query
+from portolan_registry_qgis.core.dates import in_range
 from portolan_registry_qgis.core.facts import document_extent, document_size, facts_html
 from portolan_registry_qgis.core.format import format_label, human_size
 from portolan_registry_qgis.core.i18n import _, count, number
@@ -49,9 +50,10 @@ from portolan_registry_qgis.core.loadable import (
 )
 from portolan_registry_qgis.core.query import Query, load_text
 from portolan_registry_qgis.core.scope import Everything, Scope
-from portolan_registry_qgis.core.stac import Asset, Document, Loadable, Node
+from portolan_registry_qgis.core.stac import Asset, Column, Document, Loadable, Node
 from portolan_registry_qgis.core.style import archive_urls
 from portolan_registry_qgis.gui import widgets
+from portolan_registry_qgis.gui.dates import DatesButton
 from portolan_registry_qgis.gui.pictures import ACCENT, mix, muted
 from portolan_registry_qgis.gui.scope import ScopePicker
 from portolan_registry_qgis.gui.sql_tab import SqlTab
@@ -71,6 +73,7 @@ from portolan_registry_qgis.qgis_io.canvas import on_map
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from portolan_registry_qgis.core.dates import DateRange
     from portolan_registry_qgis.core.registry import CatalogEntry
     from portolan_registry_qgis.gui.pictures import ImageCache, Picture, WorldMap
     from portolan_registry_qgis.qgis_io.documents import DocumentCache
@@ -149,11 +152,28 @@ def _label(text_format: Qt.TextFormat) -> QLabel:
     return label
 
 
+def columns_html(columns: tuple[Column, ...], muted_color: str) -> str:
+    """Return the ``table:columns`` of a document as an HTML table of name, type, and description."""
+    rows = []
+    for column in columns:
+        kind = html.escape(column.type or "")
+        about = html.escape(column.description or "")
+        rows.append(
+            f"<tr><td><b>{html.escape(column.name)}</b></td>"  # i18n: skip - HTML
+            f'<td style="color: {muted_color};">{kind}</td><td>{about}</td></tr>'  # i18n: skip - HTML
+        )
+    return f'<table cellspacing="0" cellpadding="3">{"".join(rows)}</table>'  # i18n: skip - HTML
+
+
 class DetailsPanel(QScrollArea):
     """Show one document: its picture, its actions, its files, and its facts."""
 
     # Emits when the selected files, the area, or the file rows change.
     state_changed = pyqtSignal()
+    # Emits when the user stars or unstars the open collection.
+    favorite_clicked = pyqtSignal()
+    # Emits the new DateRange, or None, when the user changes the item dates.
+    dates_changed = pyqtSignal(object)
 
     def __init__(
         self,
@@ -172,6 +192,11 @@ class DetailsPanel(QScrollArea):
         self._current = current
         # The files that "View on map" and "Load full data" add.
         self._targets = Targets(None, None)
+        # The years that the item rows keep. The window sets it.
+        self._dates: DateRange | None = None
+        # Counts the times the panel showed a document. An item read that
+        # ends after the panel showed it again finds its row gone, and stops.
+        self._shown = 0
         body = QWidget()
         layout = QVBoxLayout(body)
         layout.setContentsMargins(8, 8, 8, 8)
@@ -185,6 +210,7 @@ class DetailsPanel(QScrollArea):
         layout.addWidget(self._about_section())
         layout.addWidget(self._add_section(iface))
         layout.addWidget(self._files_section())
+        layout.addWidget(self._columns_section())
         layout.addWidget(self._details_section())
         layout.addStretch(1)
         self.hide_actions()
@@ -212,6 +238,10 @@ class DetailsPanel(QScrollArea):
         title_layout.setContentsMargins(0, 0, 0, 0)
         title_layout.setSpacing(4)
         title_layout.addWidget(self.title, 1)
+        self.favorite = QToolButton()
+        self.favorite.setAutoRaise(True)
+        self.favorite.hide()
+        title_layout.addWidget(self.favorite, 0, Qt.AlignmentFlag.AlignTop)
         self.zoom = QToolButton()
         # Translators: a button that zooms the map to the dataset's extent.
         self.zoom.setText(_("Zoom to"))
@@ -257,6 +287,24 @@ class DetailsPanel(QScrollArea):
         scope_layout.addWidget(self.scope_hint)
         return self.scope_row
 
+    def _dates_row(self) -> QWidget:
+        self.dates_row = QWidget()
+        row = QHBoxLayout(self.dates_row)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(6)
+        label = QLabel(_("Item dates"))
+        tip = _(
+            "The item list, Add as one layer, and downloads keep only the items "
+            "from these years. Collection search uses the same years."
+        )
+        label.setToolTip(tip)
+        self.item_dates = DatesButton(self)
+        row.addWidget(label)
+        row.addWidget(self.item_dates)
+        row.addStretch(1)
+        self.dates_row.hide()
+        return self.dates_row
+
     def _add_section(self, iface: Any) -> QgsCollapsibleGroupBox:
         # Every action in this section reads only the data in the area, so
         # the area comes first.
@@ -272,6 +320,7 @@ class DetailsPanel(QScrollArea):
         add.setContentsMargins(0, 6, 0, 0)
         add.setSpacing(8)
         add.addWidget(self._scope_row(iface))
+        add.addWidget(self._dates_row())
         actions = QHBoxLayout()
         actions.setSpacing(6)
         self.view_button = _button(_("View on map"), "mActionAddLayer")
@@ -367,6 +416,15 @@ class DetailsPanel(QScrollArea):
         files.addLayout(file_actions)
         return self.files_box
 
+    def _columns_section(self) -> QgsCollapsibleGroupBox:
+        # Translators: the title of the section that lists the columns of a table.
+        self.columns_box, columns = section(_("Columns"), "columns")
+        self.columns = _label(Qt.TextFormat.RichText)
+        self.columns.setToolTip(_("The columns that the publisher lists for this data"))
+        columns.addWidget(self.columns)
+        self.columns_box.hide()
+        return self.columns_box
+
     def _details_section(self) -> QgsCollapsibleGroupBox:
         self.details_box, details = section(_("Details"), "details")
         self.facts = _label(Qt.TextFormat.RichText)
@@ -394,6 +452,8 @@ class DetailsPanel(QScrollArea):
         self.sql_tab.changed.connect(self.state_changed)
         self.scope_picker.changed.connect(self.sql_tab.scope_changed)
         self.add_tabs.currentChanged.connect(self._tab_changed)
+        self.favorite.clicked.connect(self.favorite_clicked)
+        self.item_dates.changed.connect(self.dates_changed)
         project = QgsProject.instance()
         project.layersAdded.connect(self.mark_on_map)
         project.layersRemoved.connect(self.mark_on_map)
@@ -421,15 +481,32 @@ class DetailsPanel(QScrollArea):
             self.view_gdal,
             self.load_gdal,
             self.mosaic_gdal,
+            self.dates_row,
         )
 
     # ---------- what shows ----------
+
+    def show_favorite(self, *, visible: bool, starred: bool) -> None:
+        """Show the star of a collection, filled when it is a favorite."""
+        self.favorite.setVisible(visible)
+        self.favorite.setText("\u2605" if starred else "\u2606")
+        self.favorite.setToolTip(
+            _("Remove this collection from Favorites")
+            if starred
+            else _("Add this collection to Favorites")
+        )
+
+    def set_dates(self, dates: DateRange | None) -> None:
+        """Keep only the item rows from ``dates``. The window shows the document again."""
+        self._dates = dates
+        self.item_dates.set_dates(dates)
 
     def show_sections(self, *, visible: bool) -> None:
         """Show the title and sections, or the hint when no node is chosen."""
         self.empty.setVisible(not visible)
         for widget in (self.title_row, self.about_box, self.files_box, self.details_box):
             widget.setVisible(visible)
+        self.columns_box.setVisible(visible and bool(self.columns.text()))
         self.add_box.setVisible(visible and not all(part.isHidden() for part in self._actions()))
 
     def hide_actions(self) -> None:
@@ -448,9 +525,12 @@ class DetailsPanel(QScrollArea):
         self._targets = Targets(None, None)
         self.show_browser_link(link)
         self.report.hide()
+        self._shown += 1
         self.title.setText(title)
         self.description.setText(_("Reading…"))
         self.facts.clear()
+        self.columns.clear()
+        self.favorite.hide()
         self.assets.clear()
         self.fit_assets()
         self.hero.show_extent(None)
@@ -489,7 +569,11 @@ class DetailsPanel(QScrollArea):
         ``catalog`` is the open publisher, and ``link`` is the browser page
         of the document.
         """
+        self._shown += 1
         self._show_about(document, catalog)
+        self.columns.setText(
+            columns_html(document.columns, self._muted()) if document.columns else ""
+        )
         publisher = catalog.title if catalog is not None else None
         size = document_size(document, catalog)
         self.facts.setText(facts_html(document, publisher, size, self._muted(), link))
@@ -552,6 +636,7 @@ class DetailsPanel(QScrollArea):
         self.tile_styles.setVisible(bool(styles and archive_urls(document)))
         # The scope limits GeoParquet reads, mosaics, and the walk of a download.
         self.scope_row.setVisible(has_parquet(loadable) or bool(document.children))
+        self.dates_row.setVisible(only_items(document))
 
     # ---------- rows and columns ----------
 
@@ -632,13 +717,15 @@ class DetailsPanel(QScrollArea):
         self, document: Document, row: QTreeWidgetItem
     ) -> Callable[[object, BaseException | None], None]:
         """Return a callback that shows the data file of a read item in ``row``."""
+        shown = self._shown
 
         def opened(item: object, _error: BaseException | None) -> None:
-            if self._current() is not document:
+            if self._current() is not document or shown != self._shown:
                 return
             read = item if isinstance(item, Document) else None
             found = item_file(read) if read is not None else None
-            if found is None or found.asset is None:
+            outside = read is not None and not in_range(read.start, read.end, self._dates)
+            if found is None or found.asset is None or outside:
                 # The item has no file to add, or it cannot be read.
                 index = self.assets.indexOfTopLevelItem(row)
                 if index >= 0:

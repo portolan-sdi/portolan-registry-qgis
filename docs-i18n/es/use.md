@@ -1,5 +1,5 @@
 ---
-source_sha256: 2bbb614db290e57532439399fd9fda6d3e5415d08c4642828313d29fbc75fb9f
+source_sha256: bbb9462ab0b3ec655caa3bf14aa3abf79af5249efe59266f11238bae26fefb49
 ---
 
 <!-- vale off -->
@@ -10,9 +10,33 @@ Abra la ventana desde **Web > Portolan Registry** o con el botón de la barra de
 
 El botón de actualizar del encabezado vuelve a leer el registro.
 
+## Buscar una colección
+
+Escriba en el cuadro de búsqueda, arriba del panel izquierdo, para buscar en las colecciones de todos los catálogos registrados. Una colección coincide cuando cada palabra que escribe aparece en su título, su ID, sus palabras clave o su descripción, o en el título de su catálogo. La búsqueda no distingue mayúsculas ni acentos, así que `historicos` encuentra **Edificios históricos**. Primero vienen las coincidencias en el título, luego en una palabra clave, en el título del catálogo y en la descripción.
+
+Cada resultado tiene un mapa pequeño de su extensión. Bajo su título, una segunda línea da su catálogo y su licencia, y sus años cuando la colección los tiene. Seleccione un resultado para abrir su catálogo con el árbol desplegado hasta la colección. **En la extensión del mapa** conserva las colecciones que se superponen con el mapa. Vacíe el cuadro para volver a ver los publicadores.
+
+La búsqueda lee `collections.parquet`, el índice de catálogos que publica el registro. El complemento lee con DuckDB las columnas del índice que la búsqueda necesita, una vez por sesión, y luego busca en su ordenador. Sin el índice, el cuadro filtra los publicadores por nombre o licencia:
+
+| Caso | El cuadro |
+|---|---|
+| DuckDB no está instalado | Filtra los publicadores. Una nota bajo el cuadro enlaza a los pasos de instalación. |
+| El índice no se puede leer | Filtra los publicadores. Una nota da el motivo y un enlace **Reintentar**. |
+| El registro no enlaza ningún índice | Filtra los publicadores. |
+
+### Filtrar por fecha
+
+**Fechas…**, junto a **En la extensión del mapa**, abre una elección de años. Defina **Desde**, **Hasta** o ambos. La búsqueda conserva cada colección cuya extensión temporal se superpone con los años. También conserva una colección sin fechas, salvo que desmarque **Conservar los datos sin fecha**. El botón muestra entonces el rango, como **Fechas: 2020–**, y **Borrar** lo quita. Un rango de años con el cuadro vacío lista todas las colecciones de esos años.
+
+Los mismos años se aplican dentro de una colección de ítems. **Fechas de los ítems**, en **Añadir al mapa**, los muestra y también los cambia. **Todos los archivos**, **Añadir como una capa** y **Descargar** conservan solo los ítems cuyo `datetime`, o `start_datetime` y `end_datetime`, se superpone con el rango.
+
+### Favoritos y colecciones recientes
+
+La estrella junto al nombre de una colección la añade a **Favoritos**. Seleccione la estrella otra vez para quitarla. **Recientes** lista las últimas 10 colecciones que abrió. Con el cuadro de búsqueda vacío, ambas listas aparecen encima de los publicadores. Seleccione un encabezado para abrir o cerrar su lista, y seleccione una colección para abrirla en su árbol. Haga clic derecho en una colección de cualquiera de las listas para quitarla. QGIS conserva ambas listas de una sesión a la siguiente.
+
 ## Buscar un publicador
 
-El panel izquierdo se abre con los publicadores del registro. Cada fila muestra un mapa pequeño con la extensión del catálogo, su número de colecciones, su tamaño y sus licencias, y su logotipo cuando el registro tiene uno. Un catálogo cuya extensión cubre la mayor parte del mundo colorea la tierra en lugar de dibujar un rectángulo. Filtre la lista por nombre o licencia, o seleccione **En la extensión del mapa** para conservar los catálogos que se superponen con el mapa.
+Con el cuadro de búsqueda vacío, el panel izquierdo lista los publicadores del registro. Cada fila muestra un mapa pequeño con la extensión del catálogo, su número de colecciones, su tamaño y sus licencias, y su logotipo cuando el registro tiene uno. Un catálogo cuya extensión cubre la mayor parte del mundo colorea la tierra en lugar de dibujar un rectángulo. Seleccione **En la extensión del mapa** para conservar los catálogos que se superponen con el mapa.
 
 La lista muestra 25 publicadores cada vez. Seleccione **Mostrar 25 más** al final de la lista para ver los siguientes. Haga clic derecho en un publicador y seleccione **Abrir en el navegador de Portolan** para ver su catálogo en el [navegador de Portolan](https://browser.portolan-sdi.org/).
 
@@ -28,6 +52,7 @@ Seleccione el título de una sección para cerrarla o abrirla. La ventana recuer
 
 - **Acerca de** muestra la miniatura, o un mapa de la extensión cuando no hay miniatura, y la descripción.
 - **Añadir al mapa** contiene el área de interés y luego los botones que añaden o descargan los datos que hay en ella.
+- **Columnas** lista el nombre, el tipo y la descripción de cada columna que el publicador registra en `table:columns`, antes de cargar ningún dato.
 - **Todos los archivos** lista los archivos que QGIS puede abrir, con **Añadir seleccionados** y **Descargar seleccionados**. Una etiqueta en cada archivo muestra su formato, y una marca de verificación indica que una capa del proyecto ya lo lee.
 - **Detalles** es una sola lista: **Publicador**, **Licencia**, **Tamaño**, **Documentación**, **Fuente** y **Más**, que enlaza al navegador. La licencia, la documentación y la fuente enlazan a las páginas del publicador. **Fuente** es la página de donde vienen los datos, como el portal de datos abiertos de una ciudad. Un valor de licencia `other` se muestra como **Términos personalizados**, y un enlace que el catálogo repite se muestra una sola vez.
 
@@ -115,7 +140,7 @@ Las capas PMTiles leen a través de un servidor local que el complemento ejecuta
 
 ## Añadir los archivos de muchos ítems como una capa
 
-Para una colección cuyos hijos son todos ítems, **Añadir al mapa** muestra **Añadir como una capa**. El complemento busca los ítems que intersecan el área de interés y lee el primer COG de cada ítem o, si no lo hay, su archivo GeoParquet. DuckDB copia los ítems GeoParquet en un solo GeoPackage, como hace **Cargar datos completos**. Para los ítems COG, el complemento crea un VRT de GDAL. Con una extensión del mapa o un área, el VRT recorta el mosaico a ella, así que la capa muestra solo los píxeles de dentro. El recorte conserva el SRC y los píxeles de los COG. QGIS añade el VRT como una capa ráster y lee solo las teselas en pantalla.
+Para una colección cuyos hijos son todos ítems, **Añadir al mapa** muestra **Añadir como una capa**. El complemento busca los ítems que intersecan el área de interés y están en las **Fechas de los ítems**, y lee el primer COG de cada ítem o, si no lo hay, su archivo GeoParquet. DuckDB copia los ítems GeoParquet en un solo GeoPackage, como hace **Cargar datos completos**. Para los ítems COG, el complemento crea un VRT de GDAL. Con una extensión del mapa o un área, el VRT recorta el mosaico a ella. La capa muestra entonces solo los píxeles de dentro. El recorte conserva el SRC y los píxeles de los COG. QGIS añade el VRT como una capa ráster y lee solo las teselas en pantalla.
 
 Mientras GDAL abre los COG, la barra muestra la parte de los archivos abiertos y el tiempo restante.
 
@@ -125,7 +150,7 @@ El VRT va a la misma carpeta temporal que los GeoPackages, y el complemento lo e
 
 ## Descargar
 
-**Descargar**, en **Añadir al mapa**, guarda el nodo elegido y todo lo que hay debajo de él en el área de interés, después de mostrar el número de archivos y el tamaño conocido. Omite cada ítem cuya extensión queda fuera del área, e indica cuántos omitió. Con una extensión del mapa o un área, guarda cada archivo GeoParquet como un GeoPackage que contiene solo los objetos espaciales del área. El GeoPackage toma el nombre del archivo con la extensión `.gpkg`.
+**Descargar**, en **Añadir al mapa**, guarda el nodo elegido y todo lo que hay debajo de él en el área de interés, después de mostrar el número de archivos y el tamaño conocido. Omite cada ítem cuya extensión queda fuera del área, y cada ítem fuera de las **Fechas de los ítems** de una colección de ítems. Indica cuántos omitió. Con una extensión del mapa o un área, guarda cada archivo GeoParquet como un GeoPackage que contiene solo los objetos espaciales del área. El GeoPackage toma el nombre del archivo con la extensión `.gpkg`.
 
 **Descargar seleccionados**, en **Todos los archivos**, guarda completos los archivos que usted seleccionó, sea cual sea el área.
 
@@ -143,4 +168,6 @@ El complemento guarda cada archivo en la carpeta que usted elige, en la misma ru
 
 ## Usar otro registro u otro navegador
 
-El complemento lee la exportación del registro de Portolan en `exports/catalogs.json` y enlaza al navegador en `https://browser.portolan-sdi.org/`. Para dirigir el complemento a una réplica, abra **Configuración > Opciones > Avanzado**. Defina `PortolanRegistry/registry_url` para el registro o `PortolanRegistry/browser_url` para el navegador, y luego vuelva a abrir la ventana.
+El complemento lee el registro de Portolan en `https://registry.portolan-sdi.org/v0.1/catalogs.json` y enlaza al navegador en `https://browser.portolan-sdi.org/`. Para dirigir el complemento a una réplica, abra **Configuración > Opciones > Avanzado**. Defina `PortolanRegistry/registry_url` para el registro o `PortolanRegistry/browser_url` para el navegador, y luego vuelva a abrir la ventana.
+
+La búsqueda de colecciones necesita un enlace en el documento del registro con `rel: "data"` y `type: "application/vnd.apache.parquet"`. El enlace apunta a un índice de catálogos con la estructura de la [especificación Portolan en incubación](https://github.com/portolan-sdi/portolan-spec/blob/main/specs/incubating/stac-geoparquet.md). Una réplica sin ese enlace funciona, y su cuadro de búsqueda filtra los publicadores.

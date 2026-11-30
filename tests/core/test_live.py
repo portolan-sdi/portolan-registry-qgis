@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from portolan_registry_qgis.core import parquet_query, style
+from portolan_registry_qgis.core import catalog_index, parquet_query, registry, style
 from portolan_registry_qgis.core.download import WALK_WORKERS, Walk, walk
 from portolan_registry_qgis.core.loadable import is_readable, pick_targets, reads_items
 from portolan_registry_qgis.core.mirror import item_href
@@ -68,3 +68,18 @@ def test_live_overture_tile_template_style_names_its_archive():
     archives = style.archive_urls(document)
     assert sources
     assert all(style.match_archive(source, archives) for source in sources.values())
+
+
+def test_live_collection_search_finds_the_bologna_buildings():
+    document = json.loads(_read(registry.REGISTRY_URL))
+    url = registry.parse_registry_index(document, registry.REGISTRY_URL)
+    assert url is not None
+    entries = registry.parse_registry(document, registry.REGISTRY_URL)
+    rows = catalog_index.read_index(parquet_query.connection(), url)
+    assert len(rows) > 1000
+    titles = {entry.url: entry.title for entry in entries}
+    found = catalog_index.search(rows, "edifici", titles)
+    bologna = [row for row in found if "bologna" in row.catalog_href]
+    assert any(row.id.startswith("carta-tecnica/edifici") for row in bologna)
+    # Every root of the index is a registered catalog.
+    assert {row.catalog_href for row in rows} <= set(titles)

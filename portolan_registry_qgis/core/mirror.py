@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
@@ -21,8 +22,9 @@ from portolan_registry_qgis.core.stac import asset_format, assets_of, only_data
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
+    from portolan_registry_qgis.core.dates import DateRange
     from portolan_registry_qgis.core.geoparquet import Covering, ReadPlan
-    from portolan_registry_qgis.core.scope import Scope
+    from portolan_registry_qgis.core.scope import Scope, Wanted
     from portolan_registry_qgis.core.stac import Asset, Bbox, Document
 
 # The role of a collection asset that holds every item as stac-geoparquet.
@@ -124,8 +126,65 @@ def _bbox_columns(plan: ReadPlan) -> tuple[str, str, str, str]:
     return ("bbox[1]", "bbox[2]", f"bbox[{half} + 1]", f"bbox[{half} + 2]")
 
 
-def mirror_query(plan: ReadPlan, scope: Scope) -> tuple[str, list[Any]]:
-    """Build the DuckDB query for the items of a stac-geoparquet file in ``scope``.
+def _date_columns(plan: ReadPlan) -> tuple[str, str] | None:
+    """Return the SQL for the start and end of each item, or None without dates."""
+    names = {column.name for column in plan.columns}
+    moment = quote("datetime") if "datetime" in names else None
+    ends = []
+    for name in ("start_datetime", "end_datetime"):
+        parts = [part for part in (quote(name) if name in names else None, moment) if part]
+        ends.append(f"COALESCE({', '.join(parts)})" if parts else None)
+    if ends[0] is None or ends[1] is None:
+        return None
+    return f"epoch({ends[0]})", f"epoch({ends[1]})"
+
+
+def date_filter(plan: ReadPlan, dates: DateRange | None) -> tuple[str, list[Any]] | None:
+    """Return the WHERE clause that keeps the items in ``dates``, or None for no clause.
+
+    The bounds are seconds since 1970, so the clause works for any time zone type.
+    """
+    columns = _date_columns(plan)
+    if dates is None or not dates.active or columns is None:
+        return None
+    start, end = columns
+    tests = ["TRUE"]
+    params: list[Any] = []
+    if dates.start_year is not None:
+        tests.append(f"({end} IS NULL OR {end} >= ?)")
+        params.append(datetime(dates.start_year, 1, 1, tzinfo=UTC).timestamp())
+    if dates.end_year is not None:
+        tests.append(f"({start} IS NULL OR {start} < ?)")
+        params.append(datetime(dates.end_year + 1, 1, 1, tzinfo=UTC).timestamp())
+    undated = f"{start} IS NULL AND {end} IS NULL"
+    keep = "TRUE" if dates.keep_undated else "FALSE"
+    dated = " AND ".join(tests)
+    return f"(({undated} AND {keep}) OR (NOT ({undated}) AND {dated}))", params
+
+
+def _scope_filter(plan: ReadPlan, scope: Scope) -> tuple[list[str], list[Any]]:
+    """Return the WHERE tests and parameters that keep the items in ``scope``."""
+    box = scopes.bbox_of(scope)
+    if box is None or box[0] > box[2]:
+        return [], []
+    xmin, ymin, xmax, ymax = _bbox_columns(plan)
+    west, south, east, north = box
+    where = [
+        f"({xmin} > {xmax} OR ({xmax} >= ? AND {xmin} <= ?))",
+        f"{ymax} >= ?",
+        f"{ymin} <= ?",
+    ]
+    params: list[Any] = [west, east, south, north]
+    if isinstance(scope, scopes.Area) and plan.has_geometry:
+        where.append(f"({xmin} > {xmax} OR ST_Intersects({shape(plan)}, ST_GeomFromText(?)))")
+        params.append(scope.wkt)
+    return where, params
+
+
+def mirror_query(
+    plan: ReadPlan, scope: Scope, dates: DateRange | None = None
+) -> tuple[str, list[Any]]:
+    """Build the DuckDB query for the items of a stac-geoparquet file in ``scope`` and ``dates``.
 
     The file URL is the first ``?``. Rows that cross the antimeridian stay for
     the caller to test.
@@ -138,41 +197,34 @@ def mirror_query(plan: ReadPlan, scope: Scope) -> tuple[str, list[Any]]:
         f"SELECT {xmin}, {ymin}, {xmax}, {ymax}, to_json(assets), {links}, {ids} "  # noqa: S608  # nosec B608 - the SQL holds column names only
         "FROM read_parquet(?)"
     )
-    params: list[Any] = []
-    box = scopes.bbox_of(scope)
-    if box is None or box[0] > box[2]:
+    where, params = _scope_filter(plan, scope)
+    in_dates = date_filter(plan, dates)
+    if in_dates is not None:
+        where.append(in_dates[0])
+        params += in_dates[1]
+    if not where:
         return sql, params
-    west, south, east, north = box
-    where = [
-        f"({xmin} > {xmax} OR ({xmax} >= ? AND {xmin} <= ?))",
-        f"{ymax} >= ?",
-        f"{ymin} <= ?",
-    ]
-    params += [west, east, south, north]
-    if isinstance(scope, scopes.Area) and plan.has_geometry:
-        where.append(f"({xmin} > {xmax} OR ST_Intersects({shape(plan)}, ST_GeomFromText(?)))")
-        params.append(scope.wkt)
     return f"{sql} WHERE {' AND '.join(where)}", params
 
 
 def mirror_hrefs(
     con: parquet_query.Connection,
     url: str,
-    scope: Scope,
+    wanted: Wanted,
     cancelled: Callable[[], bool] | None = None,
     items: dict[str, str] | None = None,
 ) -> list[str]:
-    """Return the item files of a stac-geoparquet file in ``scope``, as ``item_href`` picks them.
+    """Return the files of the ``wanted`` items of a stac-geoparquet file.
 
     A relative href resolves against the item's ``self`` link, else its URL
     in ``items``, else the file.
     """
     plan = parquet_query.read_plan(con, url, cancelled)
-    sql, params = mirror_query(plan, scope)
+    sql, params = mirror_query(plan, wanted.scope, wanted.dates)
     # The cursor stops the running query when ``cancelled`` returns True.
     with parquet_query.cursor(con, cancelled) as cursor:
         rows = cursor.execute(sql, [url, *params]).fetchall()
-    found = (row_href(row, url, scope, items or {}) for row in rows)
+    found = (row_href(row, url, wanted.scope, items or {}) for row in rows)
     return list(dict.fromkeys(href for href in found if href is not None))
 
 

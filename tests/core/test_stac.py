@@ -9,12 +9,14 @@ from __future__ import annotations
 
 import json
 import math
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from portolan_registry_qgis.core.stac import (
+    Column,
     Fetched,
     Loadable,
     StacError,
@@ -580,3 +582,49 @@ def test_hrefs_resolve_against_the_url_after_a_redirect():
     assert document.href == "https://short.test/abc"
     assert document.assets[0].href == "https://bucket.test/real/col/a.parquet"
     assert read_fetched(collection, COLLECTION).assets[0].href.startswith("https://bucket.s3.")
+
+
+def test_a_collection_keeps_its_interval_and_columns():
+    document = read_document(
+        {
+            "type": "Collection",
+            "id": "c",
+            "extent": {"temporal": {"interval": [["2019-01-01T00:00:00Z", None]]}},
+            "table:columns": [
+                {"name": "id", "type": "int64", "description": "The key"},
+                {"name": "geometry", "type": "binary"},
+                {"name": ""},
+                {"type": "string"},
+                "name",
+            ],
+        },
+        "https://x.test/c/collection.json",
+    )
+    assert document.start == datetime(2019, 1, 1, tzinfo=UTC)
+    assert document.end is None
+    assert document.columns == (
+        Column("id", "int64", "The key"),
+        Column("geometry", "binary", None),
+    )
+
+
+def test_an_item_keeps_its_datetime_and_property_columns():
+    document = read_document(
+        {
+            "type": "Feature",
+            "id": "i",
+            "properties": {
+                "datetime": "2021-05-01T00:00:00Z",
+                "table:columns": [{"name": "height", "type": "double"}],
+            },
+        },
+        "https://x.test/c/i.json",
+    )
+    moment = datetime(2021, 5, 1, tzinfo=UTC)
+    assert (document.start, document.end) == (moment, moment)
+    assert document.columns == (Column("height", "double", None),)
+
+
+def test_a_catalog_has_no_dates_or_columns():
+    document = read_document({"type": "Catalog", "id": "c"}, "https://x.test/catalog.json")
+    assert (document.start, document.end, document.columns) == (None, None, ())

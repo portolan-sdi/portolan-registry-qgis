@@ -266,7 +266,12 @@ def test_plan_summary_names_each_gap():
     files = [PlannedFile(f"{BASE}/{n}", n, 1000) for n in ("a", "b")]
     files.append(PlannedFile(f"{BASE}/c", "c"))
     plan = Plan(
-        files, [("x", "gone"), ("y", "gone")], truncated=True, outside=1, unlisted=[("g", "why")]
+        files,
+        [("x", "gone"), ("y", "gone")],
+        truncated=True,
+        outside=1,
+        other_dates=3,
+        unlisted=[("g", "why")],
     )
     assert plan_summary(plan, clipped=2).split("\n") == [
         "3 files, at least 2.0 KB.",
@@ -276,6 +281,7 @@ def test_plan_summary_names_each_gap():
         "The files of 1 partitioned dataset could not be listed and are left out.",
         "The listing stopped at its document limit.",
         "1 item outside the chosen area is left out.",
+        "3 items outside the chosen dates are left out.",
     ]
 
 

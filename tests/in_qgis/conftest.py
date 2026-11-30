@@ -22,10 +22,11 @@ import pytest
 pytest.importorskip("qgis.core")
 
 from osgeo import gdal, ogr, osr
-from qgis.core import QgsApplication, QgsCoordinateReferenceSystem, QgsProject
+from qgis.core import QgsApplication, QgsCoordinateReferenceSystem, QgsProject, QgsSettings
 from qgis.gui import QgsMapCanvas, QgsMessageBar
 from qgis.PyQt.QtWidgets import QMainWindow
 
+from tests.index_file import Entry, write_index
 from tests.loopback import base_url, serve
 from tests.points import write_points
 from tests.stac_builders import box_polygon, make_catalog, make_collection, make_item
@@ -88,6 +89,18 @@ class RangeHandler(SimpleHTTPRequestHandler):
         requests = getattr(self.server, "requests", None)
         if requests is not None:
             requests.append((self.command, self.path))
+
+
+@pytest.fixture(autouse=True)
+def no_bookmarks():
+    """Start and end each test with no favorite or recent collection in the settings."""
+    from portolan_registry_qgis.qgis_io import index
+
+    for key in (index.FAVORITES_SETTING, index.RECENT_SETTING):
+        QgsSettings().remove(key)
+    yield
+    for key in (index.FAVORITES_SETTING, index.RECENT_SETTING):
+        QgsSettings().remove(key)
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -186,6 +199,8 @@ def _raster(path: Path, west: float = 11.0, north: float = 45.0, value: int = 12
 
 # Two COG items, 0.64 degrees square, side by side along the parallel 44.
 TILES = {"a": (11.0, 44.64), "b": (12.0, 44.64)}
+# The date of each tile item, so a range of years can keep one of them.
+TILE_DATES = {"a": "2026-01-01T00:00:00Z", "b": "2020-01-01T00:00:00Z"}
 
 
 def _tiles(root: Path) -> None:
@@ -207,7 +222,7 @@ def _tiles(root: Path) -> None:
             bbox,
             [{"rel": "collection", "href": "../collection.json"}],
             geometry=box_polygon(bbox),
-            properties={"datetime": "2026-01-01T00:00:00Z"},
+            properties={"datetime": TILE_DATES[key]},
             assets={
                 "thumbnail": {
                     "href": "../../logo.png",
@@ -235,7 +250,8 @@ def _tiles(root: Path) -> None:
             f"{{'thumbnail': {{'href': '../logo.png', 'type': 'image/png', 'roles': ['thumbnail']}}, "
             f"'image': {{'href': '{href}', 'type': 'image/tiff; application=geotiff', "
             f"'roles': ['data']}}}} AS assets, "
-            f"{links}::STRUCT(rel VARCHAR, href VARCHAR)[] AS links"
+            f"{links}::STRUCT(rel VARCHAR, href VARCHAR)[] AS links, "
+            f"TIMESTAMPTZ '{TILE_DATES[key]}' AS datetime"
         )
     con = duckdb.connect()
     con.execute("INSTALL spatial; LOAD spatial;")
@@ -483,6 +499,101 @@ def _build(root: Path) -> dict:
     return {}
 
 
+def _search_catalog(root: Path, base: str) -> None:
+    """Write a catalog with a collection two levels down, its index, and three registries.
+
+    ``search-registry.json`` links the index. ``broken-index-registry.json``
+    links a missing file, and ``old-index-registry.json`` a file without ``parents``.
+    """
+    import duckdb
+
+    folder = root / "search"
+    (folder / "themes" / "buildings").mkdir(parents=True)
+    top = f"{base}/search/catalog.json"
+    themes = f"{base}/search/themes/catalog.json"
+    buildings = f"{base}/search/themes/buildings/collection.json"
+    (folder / "catalog.json").write_text(
+        json.dumps(
+            make_catalog(
+                "search",
+                other_links=[{"rel": "child", "href": "./themes/catalog.json", "title": "Themes"}],
+                title="Search catalog",
+            )
+        )
+    )
+    (folder / "themes" / "catalog.json").write_text(
+        json.dumps(
+            make_catalog(
+                "themes",
+                other_links=[
+                    {"rel": "child", "href": "./buildings/collection.json", "title": "Edifici"}
+                ],
+                title="Themes",
+            )
+        )
+    )
+    columns = [
+        {"name": "year_built", "type": "int32", "description": "The year of construction"},
+        {"name": "geometry", "type": "binary"},
+    ]
+    collection = make_collection(
+        "buildings",
+        title="Edifici particellari",
+        description="Building footprints.",
+        license="CC-BY-4.0",
+        keywords=["buildings"],
+        extent={
+            "spatial": {"bbox": [[11.2, 44.4, 11.5, 44.6]]},
+            "temporal": {"interval": [["2019-01-01T00:00:00Z", "2024-12-31T00:00:00Z"]]},
+        },
+        **{"table:columns": columns},
+    )
+    (folder / "themes" / "buildings" / "collection.json").write_text(json.dumps(collection))
+    entries = [
+        Entry("search", top, "Search catalog", type="Catalog"),
+        Entry("themes", themes, "Themes", parents=(top,), type="Catalog"),
+        Entry(
+            "buildings",
+            buildings,
+            "Edifici particellari",
+            parents=(top, themes),
+            bbox=(11.2, 44.4, 11.5, 44.6),
+            start="2019-01-01T00:00:00Z",
+            end="2024-12-31T00:00:00Z",
+            keywords=("buildings",),
+        ),
+        # The tree has no row for this collection, so the window opens it on its own.
+        Entry(
+            "gone",
+            f"{base}/search/themes/gone/collection.json",
+            "Edifici scomparsi",
+            parents=(top, themes),
+        ),
+    ]
+    con = duckdb.connect()
+    write_index(con, folder / "collections.parquet", entries)
+    write_index(con, folder / "old.parquet", entries, drop=("parents",))
+    con.close()
+    entry = {
+        "rel": "child",
+        "href": top,
+        "title": "Search catalog",
+        "bbox": [11.2, 44.4, 11.5, 44.6],
+        "portolan_registry:id": "search",
+        "portolan_registry:status": "valid",
+    }
+    parquet = "application/vnd.apache.parquet"
+    for name, index in (
+        ("search-registry.json", "collections.parquet"),
+        ("broken-index-registry.json", "missing.parquet"),
+        ("old-index-registry.json", "old.parquet"),
+    ):
+        data = {"rel": "data", "href": f"./search/{index}", "type": parquet}
+        (root / name).write_text(
+            json.dumps(make_catalog("portolan-registry", other_links=[entry, data]))
+        )
+
+
 def _registries(root: Path, base: str) -> None:
     """Write the registry of the test catalog, and a second one for the mosaic tests."""
     entry = {
@@ -533,6 +644,7 @@ def catalog(tmp_path_factory):
         server.requests = []
         base = base_url(server)
         _registries(root, base)
+        _search_catalog(root, base)
         yield {
             "url": f"{base}/catalog.json",
             "base": base,

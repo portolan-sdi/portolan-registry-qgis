@@ -1,0 +1,239 @@
+"""Collection search, favorites, recent collections, columns, and item dates in the window."""
+
+from __future__ import annotations
+
+import pytest
+from qgis.core import QgsProject
+
+from portolan_registry_qgis.core import parquet_query
+from portolan_registry_qgis.core.dates import DASH
+from portolan_registry_qgis.gui.scope import EVERYTHING
+from portolan_registry_qgis.gui.window import RegistryWindow
+from portolan_registry_qgis.qgis_io import mosaic
+
+from .conftest import wait_for
+from .test_gui import open_tiles, rows
+
+
+def open_search(iface, server, catalog, name="search-registry.json"):
+    window = RegistryWindow(iface, server, f"{catalog['base']}/{name}")
+    wait_for(lambda: "Search catalog" in rows(window.registry_list.catalogs))
+    return window
+
+
+def search(window, text):
+    listed = window.registry_list
+    listed.search.setText(text)
+    # The list waits for the typing to stop. The test does not wait.
+    listed.show_catalogs()
+    return rows(listed.catalogs)
+
+
+def click(view, title):
+    for index in range(view.count()):
+        if view.item(index).text() == title:
+            view.itemClicked.emit(view.item(index))
+            return
+    msg = f"No row {title!r} in {rows(view)}"
+    raise AssertionError(msg)
+
+
+def open_buildings(iface, server, catalog):
+    window = open_search(iface, server, catalog)
+    wait_for(lambda: window.registry_list.index is not None)
+    search(window, "edifici")
+    click(window.registry_list.catalogs, "Edifici particellari")
+    wait_for(lambda: window.document is not None and window.document.id == "buildings")
+    return window
+
+
+def test_typed_text_lists_collections_and_opens_one_in_its_tree(iface, server, catalog):
+    window = open_search(iface, server, catalog)
+    listed = window.registry_list
+    wait_for(lambda: listed.index is not None)
+    assert listed.search.placeholderText() == "Search collections and publishers"
+    assert not listed.dates_button.isHidden()
+    assert listed.note.isHidden()
+    # An empty box lists the publishers.
+    assert rows(listed.catalogs) == ["Search catalog"]
+    assert search(window, "edifici") == ["Edifici particellari", "Edifici scomparsi"]
+    assert listed.shown.text() == "2 collections in 1 publisher"
+    # The title of the catalog matches too.
+    assert search(window, "search catalog") == ["Edifici particellari", "Edifici scomparsi"]
+    assert search(window, "nothing like this") == ["No collection matches these filters."]
+    search(window, "edifici")
+    click(listed.catalogs, "Edifici particellari")
+    wait_for(lambda: window.details.title.text() == "Edifici particellari")
+    assert window.pages.currentIndex() == 1
+    current = window.catalog_tree.tree.currentItem()
+    assert current.text(0) == "Edifici"
+    assert current.parent().text(0) == "Themes"
+    window.disconnect_canvas()
+
+
+def test_a_result_without_a_tree_row_opens_on_its_own(iface, server, catalog):
+    window = open_search(iface, server, catalog)
+    wait_for(lambda: window.registry_list.index is not None)
+    search(window, "scomparsi")
+    click(window.registry_list.catalogs, "Edifici scomparsi")
+    wait_for(lambda: "Could not read" in window.details.description.text())
+    assert window.details.title.text() == "Edifici scomparsi"
+    assert window.catalog_tree.tree.currentItem() is None
+    # The tree opens down to the deepest row it found.
+    assert window.catalog_tree.tree.topLevelItem(0).isExpanded()
+    window.disconnect_canvas()
+
+
+def test_dates_filter_the_collections(iface, server, catalog):
+    window = open_search(iface, server, catalog)
+    listed = window.registry_list
+    wait_for(lambda: listed.index is not None)
+    search(window, "edifici")
+    listed.dates_button.start.setValue(2025)
+    assert listed.dates_button.text() == f"Dates: 2025{DASH}"
+    # The collection with no dates stays.
+    assert rows(listed.catalogs) == ["Edifici scomparsi"]
+    listed.dates_button.keep_undated.setChecked(False)
+    assert rows(listed.catalogs) == ["No collection matches these filters."]
+    # A range alone lists collections, with no text.
+    listed.dates_button.start.setValue(2020)
+    assert search(window, "") == ["Edifici particellari"]
+    listed.dates_button.clear.click()
+    assert listed.dates_button.text() == "Dates…"
+    assert rows(listed.catalogs) == ["Search catalog"]
+    window.disconnect_canvas()
+
+
+def test_columns_show_before_a_load(iface, server, catalog):
+    window = open_buildings(iface, server, catalog)
+    assert not window.details.columns_box.isHidden()
+    text = window.details.columns.text()
+    assert "year_built" in text
+    assert "The year of construction" in text
+    assert "int32" in text
+    window.disconnect_canvas()
+
+
+def test_favorites_and_recent_survive_a_new_window(iface, server, catalog):
+    window = open_buildings(iface, server, catalog)
+    details = window.details
+    assert not details.favorite.isHidden()
+    assert details.favorite.text() == "☆"
+    assert [b.title for b in window.registry_list.recent] == ["Edifici particellari"]
+    details.favorite.click()
+    assert details.favorite.text() == "★"
+    window.disconnect_canvas()
+
+    again = open_search(iface, server, catalog)
+    listed = again.registry_list
+    assert rows(listed.catalogs) == [
+        "Favorites (1)",
+        "Edifici particellari",
+        "Recent (1)",
+        "Search catalog",
+    ]
+    # A click on a heading opens or closes its section.
+    click(listed.catalogs, "Recent (1)")
+    assert rows(listed.catalogs) == [
+        "Favorites (1)",
+        "Edifici particellari",
+        "Recent (1)",
+        "Edifici particellari",
+        "Search catalog",
+    ]
+    click(listed.catalogs, "Favorites (1)")
+    assert rows(listed.catalogs)[:2] == ["Favorites (1)", "Recent (1)"]
+    click(listed.catalogs, "Edifici particellari")
+    wait_for(lambda: again.document is not None and again.document.id == "buildings")
+    assert again.catalog_tree.tree.currentItem().text(0) == "Edifici"
+    assert again.details.favorite.text() == "★"
+    again.details.favorite.click()
+    assert listed.favorites == []
+    again.disconnect_canvas()
+
+
+def test_no_index_link_keeps_the_publisher_filter(iface, server, catalog):
+    window = RegistryWindow(iface, server, f"{catalog['base']}/registry.json")
+    listed = window.registry_list
+    wait_for(lambda: rows(listed.catalogs) == ["Test catalog"])
+    assert listed.index is None
+    assert listed.note.isHidden()
+    assert listed.dates_button.isHidden()
+    assert listed.search.placeholderText() == "Search publishers"
+    assert search(window, "test") == ["Test catalog"]
+    window.disconnect_canvas()
+
+
+@pytest.mark.parametrize(
+    ("name", "reason"),
+    [
+        pytest.param("broken-index-registry.json", "", id="missing-file"),
+        pytest.param("old-index-registry.json", "unknown layout", id="old-layout"),
+    ],
+)
+def test_a_broken_index_keeps_the_publisher_filter(iface, server, catalog, name, reason):
+    window = open_search(iface, server, catalog, name)
+    listed = window.registry_list
+    wait_for(lambda: "not available" in listed.note.text())
+    assert reason in listed.note.text()
+    assert "Retry" in listed.note.text()
+    assert listed.index is None
+    assert listed.dates_button.isHidden()
+    assert search(window, "search") == ["Search catalog"]
+    assert search(window, "edifici") == ["No publisher matches these filters."]
+    # Retry reads the file again, and says so while it reads.
+    listed.note.linkActivated.emit("retry")
+    wait_for(lambda: "not available" in listed.note.text())
+    window.disconnect_canvas()
+
+
+def test_no_duckdb_says_how_to_install_it(iface, server, catalog, monkeypatch):
+    monkeypatch.setattr(parquet_query, "duckdb_status", lambda: (False, None))
+    window = open_search(iface, server, catalog)
+    listed = window.registry_list
+    assert "Collection search needs DuckDB." in listed.note.text()
+    assert not listed.note.isHidden()
+    assert listed.index is None
+    assert search(window, "search") == ["Search catalog"]
+    window.disconnect_canvas()
+
+
+def open_tile_items(iface, server, catalog):
+    window, collection = open_tiles(iface, server, catalog)
+    window.catalog_tree.tree.setCurrentItem(collection.child(0))
+    wait_for(lambda: window.document is not None and window.details.mosaic_button.isEnabled())
+    wait_for(lambda: window.details.assets.topLevelItemCount() == 2)
+    return window
+
+
+def test_item_dates_filter_the_item_rows_and_the_mosaic(iface, server, catalog):
+    window = open_tile_items(iface, server, catalog)
+    details = window.details
+    assert not details.dates_row.isHidden()
+    # Item b is from 2020 and item a from 2026.
+    details.item_dates.start.setValue(2025)
+    wait_for(lambda: details.assets.topLevelItemCount() == 1)
+    assert window.registry_list.dates_button.text() == f"Dates: 2025{DASH}"
+    details.scope_picker.choose(EVERYTHING)
+    details.mosaic_button.click()
+    wait_for(lambda: len(QgsProject.instance().mapLayers()) == 1, timeout=60)
+    (layer,) = QgsProject.instance().mapLayers().values()
+    assert mosaic.sources(layer) == [f"{catalog['base']}/tiles/a/a.tif"]
+    QgsProject.instance().removeAllMapLayers()
+    details.item_dates.clear.click()
+    wait_for(lambda: details.assets.topLevelItemCount() == 2)
+    window.disconnect_canvas()
+
+
+def test_the_walk_keeps_the_items_in_the_dates(iface, server, catalog, monkeypatch):
+    # Without DuckDB, the mosaic reads each item, and the dates still apply.
+    window = open_tile_items(iface, server, catalog)
+    monkeypatch.setattr(parquet_query, "duckdb_status", lambda: (False, None))
+    window.details.item_dates.end.setValue(2021)
+    window.details.scope_picker.choose(EVERYTHING)
+    window.details.mosaic_button.click()
+    wait_for(lambda: len(QgsProject.instance().mapLayers()) == 1, timeout=60)
+    (layer,) = QgsProject.instance().mapLayers().values()
+    assert mosaic.sources(layer) == [f"{catalog['base']}/tiles/b/b.tif"]
+    QgsProject.instance().removeAllMapLayers()
+    window.disconnect_canvas()

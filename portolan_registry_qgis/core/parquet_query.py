@@ -131,9 +131,10 @@ def install_command(*, upgrade: bool) -> str:
     minimum = ".".join(str(part) for part in MINIMUM_DUCKDB)
     flag = "--upgrade " if upgrade else ""
     if is_flatpak():
+        run = "flatpak run --command=python3 org.qgis.qgis \\\n"  # i18n: skip - a command
         return (
-            "flatpak run --command=python3 org.qgis.qgis \\\n"  # i18n: skip - a command
-            f"  -m pip install --user {flag}'duckdb>={minimum}'"  # i18n: skip - a command
+            f"{run}  -m ensurepip --user\n"  # i18n: skip - a command
+            f"{run}  -m pip install --user {flag}'duckdb>={minimum}'"  # i18n: skip - a command
         )
     return f"{sys.executable} -m pip install --user {flag}'duckdb>={minimum}'"  # i18n: skip - a command
 

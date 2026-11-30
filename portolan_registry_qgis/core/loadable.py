@@ -7,6 +7,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, NamedTuple
 from urllib.parse import urlsplit
 
+from portolan_registry_qgis.core.dates import in_range
 from portolan_registry_qgis.core.format import format_label, human_size
 from portolan_registry_qgis.core.hrefs import (
     folder_name,
@@ -22,6 +23,7 @@ from portolan_registry_qgis.core.stac import PREFERRED_FORMATS
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from portolan_registry_qgis.core.dates import DateRange
     from portolan_registry_qgis.core.download import Plan
     from portolan_registry_qgis.core.scope import Scope
     from portolan_registry_qgis.core.stac import Asset, Document, Loadable
@@ -46,6 +48,9 @@ LOAD_FORMATS = ("parquet", "flatgeobuf", "geojson", "csv")
 # The most GeoParquet files of one document that the window reads for a
 # geometry column.
 MAX_PROBES = 8
+# View on map adds full detail in place of the preview when one preview
+# pixel covers more than this many screen pixels.
+PREVIEW_ZOOM = 2.0
 
 
 @dataclass(frozen=True)
@@ -88,6 +93,46 @@ def has_item_files(document: Document) -> bool:
     lists the items at any depth below the document.
     """
     return only_items(document) or mirror_href(document) is not None
+
+
+def uses_preview(document: Document | None, target: Loadable | None) -> bool:
+    """Return whether View on map picks between the preview and full detail by zoom.
+
+    It does when ``target`` is an overview and the items of ``document`` give full detail.
+    """
+    return (
+        document is not None
+        and target is not None
+        and target.asset is not None
+        and target.asset.is_overview
+        and has_item_files(document)
+    )
+
+
+def preview_fits(preview_pixel: float, view_pixel: float) -> bool:
+    """Return whether a preview pixel is at most ``PREVIEW_ZOOM`` screen pixels wide.
+
+    Both sizes are in the units of the preview's CRS.
+    """
+    return preview_pixel <= view_pixel * PREVIEW_ZOOM
+
+
+def preview_in_dates(asset: Asset, dates: DateRange | None) -> bool:
+    """Return whether the dates of a preview overlap the Item dates ``dates``."""
+    return in_range(asset.start, asset.end, dates)
+
+
+def preview_name(title: str) -> str:
+    """Return the layer name of the preview of ``title``."""
+    # Translators: The layer name of a quick, low-resolution view of a whole dataset.
+    return _("{title} (preview)").format(title=title)
+
+
+def detail_name(title: str, period: str = "") -> str:
+    """Return the layer name of the full-detail files of ``title``, with their ``period``."""
+    named = f"{title} {period}" if period else title
+    # Translators: The layer name of the full-resolution files of a dataset.
+    return _("{title} (full detail)").format(title=named)
 
 
 def first(loadable: tuple[Loadable, ...], formats: tuple[str, ...]) -> Loadable | None:
@@ -220,8 +265,15 @@ def button_tip(target: Loadable, *, view: bool, document: Document | None = None
     # Translators: {title} names a file, and {format} its format, such as GeoParquet.
     file_line = _("File: {title} ({format})")
     lines = [lead, _(tip), file_line.format(title=target.title, format=format_name(target))]
-    if target.asset is not None and target.asset.is_overview:
-        lines.append(_("A low-resolution preview of the whole dataset."))
+    if uses_preview(document, target):
+        lines.append(
+            _(
+                "A quick preview of the whole dataset. Zoomed in, the button adds full "
+                "detail for the area on screen."
+            )
+        )
+    elif target.asset is not None and target.asset.is_overview:
+        lines.append(_("A quick preview of the whole dataset."))
     if glob is not None and reads_items(document, target):
         lines.append(_("Reads the GeoParquet file of each item in the area."))
     elif glob is not None:

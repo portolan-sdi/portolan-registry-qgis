@@ -48,6 +48,8 @@ from portolan_registry_qgis.core.scope import Everything, Wanted
 from portolan_registry_qgis.core.stac import Asset, read_document
 from portolan_registry_qgis.core.style import DEFAULT_STYLE_NAME, archive_urls
 from portolan_registry_qgis.qgis_io import downloader, layers, mosaic, network, parquet_layer
+from portolan_registry_qgis.qgis_io.canvas import too_coarse, view_pixel
+from portolan_registry_qgis.qgis_io.crs import crs_of
 from portolan_registry_qgis.qgis_io.downloader import DownloadJob, DownloadReport, target_path
 from portolan_registry_qgis.qgis_io.network import (
     NetworkError,
@@ -1380,3 +1382,27 @@ def test_needs_rebuild_finds_a_missing_vrt(tmp_path):
     assert mosaic.needs_rebuild(layer)
     with pytest.raises(layers.LayerError, match="keeps no mosaic sources"):
         mosaic.rebuild(QgsRasterLayer(str(gone), "bare", "gdal"))
+
+
+def test_crs_of_reads_a_code_or_a_wkt():
+    mercator = crs_of("EPSG:3857")
+    assert mercator is not None
+    assert mercator.authid() == "EPSG:3857"
+    wkt = crs_of(QgsCoordinateReferenceSystem("EPSG:4326").toWkt())
+    assert wkt is not None
+    assert wkt.isGeographic()
+    assert crs_of("not a crs") is None
+
+
+def test_view_pixel_measures_a_screen_pixel_in_another_crs(iface):
+    canvas = iface.canvas
+    canvas.setExtent(QgsRectangle(10, 40, 14, 44))
+    width = canvas.mapSettings().outputSize().width()
+    degrees = view_pixel(canvas, QgsCoordinateReferenceSystem("EPSG:4326"))
+    assert degrees == pytest.approx(canvas.extent().width() / width)
+    metres = view_pixel(canvas, QgsCoordinateReferenceSystem("EPSG:3857"))
+    assert metres is not None
+    assert metres > degrees * 100_000
+    # A preview pixel up to twice the screen pixel fits.
+    assert not too_coarse(canvas, degrees * 2, QgsCoordinateReferenceSystem("EPSG:4326"))
+    assert too_coarse(canvas, degrees * 2.1, QgsCoordinateReferenceSystem("EPSG:4326"))

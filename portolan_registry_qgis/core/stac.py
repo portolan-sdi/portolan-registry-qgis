@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal
 
-from portolan_registry_qgis.core.dates import temporal_extent
+from portolan_registry_qgis.core.dates import parse_datetime, temporal_extent
 from portolan_registry_qgis.core.geoparquet import GEOMETRY_NAMES
 from portolan_registry_qgis.core.hrefs import (
     absolute_href,
@@ -92,6 +92,14 @@ class Node:
 
 
 @dataclass(frozen=True)
+class Grid:
+    """The pixel width of a raster, in the units of its CRS, and the CRS as text."""
+
+    pixel: float
+    crs: str
+
+
+@dataclass(frozen=True)
 class Asset:
     """A STAC asset with its href resolved and its format detected."""
 
@@ -108,6 +116,11 @@ class Asset:
     tabular: bool = False
     # The ``partition:glob`` of a partitioned asset, resolved like an href.
     glob: str | None = None
+    # The pixel grid from the projection extension, when the asset gives it.
+    grid: Grid | None = None
+    # The dates of the asset's own data, such as the year of an overview.
+    start: datetime | None = None
+    end: datetime | None = None
 
     @property
     def read_url(self) -> str | None:
@@ -471,6 +484,34 @@ def _roles(raw: object) -> tuple[str, ...]:
     return tuple(r for r in raw if isinstance(r, str)) if isinstance(raw, list) else ()
 
 
+def grid_of(raw: dict[str, Any]) -> Grid | None:
+    """Return the pixel grid of an asset from ``proj:transform`` and its CRS, or None.
+
+    The CRS is ``proj:code``, else ``proj:epsg``, else ``proj:wkt2``.
+    """
+    transform = raw.get("proj:transform")  # i18n: skip - a STAC key
+    if not isinstance(transform, list) or len(transform) < 6 or not _finite(transform[0]):
+        return None
+    pixel = abs(float(transform[0]))
+    epsg = int_or_none(raw.get("proj:epsg"))  # i18n: skip - a STAC key
+    crs = (
+        str_or_none(raw.get("proj:code"), empty_ok=False)  # i18n: skip - a STAC key
+        or (f"EPSG:{epsg}" if epsg is not None else None)
+        or str_or_none(raw.get("proj:wkt2"), empty_ok=False)  # i18n: skip - a STAC key
+    )
+    return Grid(pixel, crs) if pixel > 0 and crs is not None else None
+
+
+def _asset_dates(raw: dict[str, Any]) -> tuple[datetime | None, datetime | None]:
+    """Return an asset's ``start_datetime`` and ``end_datetime``, else ``datetime`` for both."""
+    start = parse_datetime(raw.get("start_datetime"))
+    end = parse_datetime(raw.get("end_datetime"))
+    if start is None and end is None:
+        moment = parse_datetime(raw.get("datetime"))
+        return moment, moment
+    return start, end
+
+
 def _asset(
     key: object, raw: dict[str, Any], href: str, shared_columns: object, glob: str | None
 ) -> Asset:
@@ -478,6 +519,7 @@ def _asset(
     media = str_or_none(raw.get("type"))
     detected = asset_format(href, media)
     columns = raw.get("table:columns", shared_columns)  # i18n: skip - a STAC key
+    start, end = _asset_dates(raw)
     return Asset(
         key=str(key),
         href=href,
@@ -489,6 +531,9 @@ def _asset(
         format=detected,
         tabular=detected == "parquet" and is_tabular(columns),
         glob=glob or (href if is_glob(href) else None),
+        grid=grid_of(raw),
+        start=start,
+        end=end,
     )
 
 

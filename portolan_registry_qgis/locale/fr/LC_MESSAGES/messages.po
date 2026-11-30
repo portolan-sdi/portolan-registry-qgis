@@ -33,8 +33,16 @@ msgid "A layer in the project already reads this file."
 msgstr "Une couche du projet lit déjà ce fichier."
 
 #: portolan_registry_qgis/core/loadable.py
-msgid "A low-resolution preview of the whole dataset."
-msgstr "Un aperçu de tout le jeu de données, à basse résolution."
+msgid "A quick preview of the whole dataset."
+msgstr "Un aperçu rapide de tout le jeu de données."
+
+#: portolan_registry_qgis/core/loadable.py
+msgid ""
+"A quick preview of the whole dataset. Zoomed in, the button adds full detail"
+" for the area on screen."
+msgstr ""
+"Un aperçu rapide de tout le jeu de données. Carte agrandie, le bouton ajoute"
+" le détail complet de la zone à l'écran."
 
 #: portolan_registry_qgis/core/geoparquet.py
 msgid "A table has no geometry column"
@@ -62,6 +70,13 @@ msgstr ""
 #: portolan_registry_qgis/gui/details.py
 msgid "Add the data to the map, or download it."
 msgstr "Ajoutez les données à la carte ou téléchargez-les."
+
+#: portolan_registry_qgis/gui/window.py
+#, python-brace-format
+msgid "Add the full-detail files of {title} for the area on screen as one layer."
+msgstr ""
+"Ajouter en une seule couche les fichiers en détail complet de {title} pour "
+"la zone à l'écran."
 
 #: portolan_registry_qgis/gui/loading.py
 msgid "Add the mosaic?"
@@ -390,6 +405,11 @@ msgstr "Impossible de copier à nouveau {url} : DuckDB {version}."
 #, python-brace-format
 msgid "Could not copy {url} again: {error}"
 msgstr "Impossible de copier à nouveau {url} : {error}"
+
+#: portolan_registry_qgis/gui/window.py
+#, python-brace-format
+msgid "Could not find the full-detail files of {title}: {error}"
+msgstr "Impossible de trouver les fichiers en détail complet de {title} : {error}"
 
 #: portolan_registry_qgis/gui/loading.py
 #, python-brace-format
@@ -1343,6 +1363,10 @@ msgstr "Entités sélectionnées uniquement"
 msgid "Show data from every year"
 msgstr "Afficher les données de toutes les années"
 
+#: portolan_registry_qgis/gui/window.py
+msgid "Show full detail here"
+msgstr "Afficher le détail complet ici"
+
 #: portolan_registry_qgis/gui/dates.py
 msgid ""
 "Show only data from these years. Data that gives no dates stays, unless you "
@@ -1594,6 +1618,15 @@ msgstr "La liste s'est arrêtée à sa limite de documents."
 msgid "The map moved to show it."
 msgstr "La carte s'est déplacée pour l'afficher."
 
+#: portolan_registry_qgis/gui/window.py
+#, python-brace-format
+msgid ""
+"The map shows more detail than the preview of {title} holds. View on map "
+"adds full detail for the area on screen."
+msgstr ""
+"La carte montre plus de détail que l'aperçu de {title} n'en contient. Voir "
+"sur la carte ajoute le détail complet de la zone à l'écran."
+
 #: portolan_registry_qgis/core/mirror.py
 msgid "The mirror gives no item URL for its relative file hrefs"
 msgstr "Le miroir ne donne pas l'URL des items pour ses href de fichier relatifs"
@@ -1602,6 +1635,30 @@ msgstr "Le miroir ne donne pas l'URL des items pour ses href de fichier relatifs
 #, python-brace-format
 msgid "The mosaic left out {url}: {reason}"
 msgstr "La mosaïque a laissé de côté {url} : {reason}"
+
+#: portolan_registry_qgis/gui/details.py
+msgid ""
+"The preview is one small file for the whole dataset. It loads fast, but it "
+"looks blurry up close. Full detail reads only the files in the area on "
+"screen."
+msgstr ""
+"L'aperçu est un seul petit fichier pour tout le jeu de données. Il se charge"
+" vite, mais il paraît flou de près. Le détail complet ne lit que les "
+"fichiers de la zone à l'écran."
+
+#: portolan_registry_qgis/gui/window.py
+#, python-brace-format
+msgid ""
+"The preview of {title} does not cover the Item dates. View on map adds full "
+"detail for the area on screen."
+msgstr ""
+"L'aperçu de {title} ne couvre pas les Dates des items. Voir sur la carte "
+"ajoute le détail complet de la zone à l'écran."
+
+#: portolan_registry_qgis/gui/window.py
+#, python-brace-format
+msgid "The preview of {title} is coarse at this zoom."
+msgstr "L'aperçu de {title} est grossier à ce zoom."
 
 #: portolan_registry_qgis/plugin.py
 msgid ""
@@ -1772,6 +1829,14 @@ msgstr "Zoomer la carte sur l'emprise de ce jeu de données"
 msgid "Zoom to"
 msgstr "Zoomer sur"
 
+#: portolan_registry_qgis/gui/details.py
+msgid ""
+"Zoomed out, View on map shows a quick preview of the whole dataset. Zoomed "
+"in, it shows full detail for the area on screen."
+msgstr ""
+"Carte éloignée, Voir sur la carte montre un aperçu rapide de tout le jeu de "
+"données. Carte agrandie, il montre le détail complet de la zone à l'écran."
+
 #: portolan_registry_qgis/core/progress.py
 #, python-brace-format
 msgid "about {n} hour left"
@@ -1794,6 +1859,10 @@ msgstr "environ {n} s restantes"
 #: portolan_registry_qgis/gui/dates.py
 msgid "dated only"
 msgstr "datées seulement"
+
+#: portolan_registry_qgis/gui/window.py
+msgid "the catalog lists no items"
+msgstr "le catalogue ne liste aucun item"
 
 #: portolan_registry_qgis/qgis_io/layers.py
 #, python-brace-format
@@ -2055,6 +2124,18 @@ msgid ""
 msgstr ""
 "{task} a échoué après la fin de la tâche :\n"
 "{trace}"
+
+#. The layer name of the full-resolution files of a dataset.
+#: portolan_registry_qgis/core/loadable.py
+#, python-brace-format
+msgid "{title} (full detail)"
+msgstr "{title} (détail complet)"
+
+#. The layer name of a quick, low-resolution view of a whole dataset.
+#: portolan_registry_qgis/core/loadable.py
+#, python-brace-format
+msgid "{title} (preview)"
+msgstr "{title} (aperçu)"
 
 #: portolan_registry_qgis/gui/loading.py
 #, python-brace-format

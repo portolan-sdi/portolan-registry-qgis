@@ -1,16 +1,19 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
 
 from portolan_registry_qgis.core import loadable
+from portolan_registry_qgis.core.dates import DateRange
 from portolan_registry_qgis.core.download import Plan, PlannedFile
 from portolan_registry_qgis.core.loadable import (
     ButtonState,
     Targets,
     button_state,
     button_tip,
+    detail_name,
     files_hint,
     first,
     format_name,
@@ -28,8 +31,12 @@ from portolan_registry_qgis.core.loadable import (
     parquet_to_clip,
     pick_targets,
     plan_summary,
+    preview_fits,
+    preview_in_dates,
+    preview_name,
     reads_items,
     split_plan,
+    uses_preview,
     with_geometry,
 )
 from portolan_registry_qgis.core.scope import Area, Everything, MapView
@@ -441,9 +448,63 @@ def test_view_on_map_adds_the_overview_of_a_collection_of_items():
         "Adds the raster (Cloud Optimized GeoTIFF), read in place over HTTP.",
         loadable.VIEW_TIP,
         "File: Hillshade (COG)",
-        "A low-resolution preview of the whole dataset.",
+        (
+            "A quick preview of the whole dataset. Zoomed in, the button adds full detail "
+            "for the area on screen."
+        ),
     ]
     assert files_hint(document, len(document.loadable())).startswith("To add every file")
+    assert uses_preview(document, targets.view)
+    # Without items, the overview is the whole dataset, so no zoom applies.
+    alone = _collection(assets={"overview": OVERVIEW})
+    view = pick_targets(alone.loadable(), duckdb_ok=True).view
+    assert view is not None
+    assert not uses_preview(alone, view)
+    assert button_tip(view, view=True, document=alone).endswith(
+        "\nA quick preview of the whole dataset."
+    )
+
+
+def test_uses_preview_needs_an_overview_target_and_items():
+    links = [{"rel": "item", "href": "./a/a.json"}]
+    document = _collection(links=links, assets={"overview": OVERVIEW})
+    overview = pick_targets(document.loadable(), duckdb_ok=True).view
+    assert uses_preview(document, overview)
+    assert not uses_preview(None, overview)
+    assert not uses_preview(document, None)
+    assert not uses_preview(document, _file("pmtiles"))
+    assert not uses_preview(document, _file("cog"))
+
+
+def test_preview_fits_up_to_the_zoom_limit():
+    assert loadable.PREVIEW_ZOOM == 2.0
+    assert preview_fits(1.0, 1.0)
+    assert preview_fits(2.0, 1.0)
+    assert not preview_fits(2.0001, 1.0)
+    assert preview_fits(0.001, 10.0)
+
+
+def test_preview_in_dates():
+    dated = _asset(
+        f"{BASE}/o.tif",
+        "cog",
+        start=datetime(2022, 1, 1, tzinfo=UTC),
+        end=datetime(2022, 12, 31, tzinfo=UTC),
+    )
+    assert preview_in_dates(dated, None)
+    assert preview_in_dates(dated, DateRange())
+    assert preview_in_dates(dated, DateRange(2020, 2022))
+    assert not preview_in_dates(dated, DateRange(2000, 2010))
+    assert not preview_in_dates(dated, DateRange(2023, None))
+    undated = _asset(f"{BASE}/o.tif", "cog")
+    assert preview_in_dates(undated, DateRange(2000, 2010))
+    assert not preview_in_dates(undated, DateRange(2000, 2010, keep_undated=False))
+
+
+def test_layer_names_say_preview_or_full_detail():
+    assert preview_name("GLC-FCS30D") == "GLC-FCS30D (preview)"
+    assert detail_name("GLC-FCS30D") == "GLC-FCS30D (full detail)"
+    assert detail_name("GLC-FCS30D", "2022") == "GLC-FCS30D 2022 (full detail)"
 
 
 def test_data_comes_before_the_overview():

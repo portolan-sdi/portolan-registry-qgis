@@ -18,6 +18,7 @@ import pytest
 from portolan_registry_qgis.core.stac import (
     Column,
     Fetched,
+    Grid,
     Loadable,
     StacError,
     asset_format,
@@ -537,6 +538,66 @@ def test_preferred_href_takes_data_before_an_overview():
     assert _with_assets(assets).preferred_href() == f"{base}d.parquet"
     assert _with_assets(assets).preferred_href(parquet=False) == f"{base}overview.tif"
     assert _with_assets({"overview": OVERVIEW_COG}).preferred_href() == f"{base}overview.tif"
+
+
+def test_an_asset_reads_its_pixel_grid():
+    transform = [0.25, 0, -180, 0, -0.25, 90]
+    assets = {
+        "code": {**OVERVIEW_COG, "proj:transform": transform, "proj:code": "EPSG:4326"},
+        "epsg": {
+            **OVERVIEW_COG,
+            "href": "./e.tif",
+            "proj:transform": [-30, 0, 0, 0, 30, 0, 0, 0, 1],
+            "proj:epsg": 3857,
+        },
+        "wkt": {
+            **OVERVIEW_COG,
+            "href": "./w.tif",
+            "proj:transform": transform,
+            "proj:wkt2": "GEOGCRS[]",
+        },
+        "no_crs": {**OVERVIEW_COG, "href": "./n.tif", "proj:transform": transform},
+        "no_transform": {**OVERVIEW_COG, "href": "./t.tif", "proj:code": "EPSG:4326"},
+        "short": {**OVERVIEW_COG, "href": "./s.tif", "proj:transform": [1, 0], "proj:epsg": 4326},
+        "zero": {
+            **OVERVIEW_COG,
+            "href": "./z.tif",
+            "proj:transform": [0, 0, 0, 0, 0, 0],
+            "proj:epsg": 4326,
+        },
+        "text": {
+            **OVERVIEW_COG,
+            "href": "./x.tif",
+            "proj:transform": ["a", 0, 0, 0, 0, 0],
+            "proj:epsg": 4326,
+        },
+    }
+    grids = {asset.key: asset.grid for asset in _with_assets(assets).assets}
+    assert grids["code"] == Grid(0.25, "EPSG:4326")
+    assert grids["epsg"] == Grid(30.0, "EPSG:3857")
+    assert grids["wkt"] == Grid(0.25, "GEOGCRS[]")
+    for key in ("no_crs", "no_transform", "short", "zero", "text"):
+        assert grids[key] is None, key
+
+
+def test_an_asset_reads_its_dates():
+    assets = {
+        "range": {
+            **OVERVIEW_COG,
+            "start_datetime": "2022-01-01T00:00:00Z",
+            "end_datetime": "2022-12-31T23:59:59Z",
+        },
+        "moment": {**OVERVIEW_COG, "href": "./m.tif", "datetime": "2020-06-01T00:00:00Z"},
+        "none": {**OVERVIEW_COG, "href": "./n.tif"},
+    }
+    found = {asset.key: (asset.start, asset.end) for asset in _with_assets(assets).assets}
+    assert found["range"] == (
+        datetime(2022, 1, 1, tzinfo=UTC),
+        datetime(2022, 12, 31, 23, 59, 59, tzinfo=UTC),
+    )
+    june = datetime(2020, 6, 1, tzinfo=UTC)
+    assert found["moment"] == (june, june)
+    assert found["none"] == (None, None)
 
 
 def test_json_value_helpers():

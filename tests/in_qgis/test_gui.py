@@ -46,6 +46,7 @@ from portolan_registry_qgis.gui.window import RegistryWindow
 from portolan_registry_qgis.plugin import BROWSER_URL_SETTING, REGISTRY_URL_SETTING
 from portolan_registry_qgis.qgis_io import layers as layer_io
 from portolan_registry_qgis.qgis_io import mosaic, network, parquet_layer
+from portolan_registry_qgis.qgis_io.canvas import PREVIEW_OF, PREVIEW_TITLE
 from portolan_registry_qgis.qgis_io.downloader import DownloadJob
 from portolan_registry_qgis.qgis_io.layers import PMTILES_PROPERTY
 from portolan_registry_qgis.qgis_io.log import Messages
@@ -503,10 +504,168 @@ def test_view_on_map_adds_an_overview_cog(iface, server, catalog):
     window.show_document(_points_without_tiles(catalog, relief=["visual", "overview"]))
     tip = window.details.view_button.toolTip()
     assert "relief (COG)" in tip
-    assert tip.endswith("A low-resolution preview of the whole dataset.")
+    assert tip.endswith("\nA quick preview of the whole dataset.")
+    # No item gives full detail, so the zoom does not matter and no note shows.
+    assert window.details.preview_note.isHidden()
+    iface.canvas.setExtent(ZOOMED_IN)
     window.details.view_button.click()
-    names = [layer.name() for layer in QgsProject.instance().mapLayers().values()]
-    assert names == ["relief"]
+    (layer,) = QgsProject.instance().mapLayers().values()
+    assert layer.name() == "Test points (preview)"
+    assert not layer.customProperty(PREVIEW_OF)
+    iface.bar.clearWidgets()
+    iface.canvas.setExtent(QgsRectangle(11.0, 44.5, 11.2, 44.7))
+    QgsApplication.processEvents()
+    assert _offers(iface) == []
+    window.disconnect_canvas()
+
+
+# The relief COG has 0.01 degree pixels. A 400 pixel canvas over 40 degrees
+# has 0.1 degree pixels, and over 0.4 degrees, 0.001 degree pixels.
+ZOOMED_OUT = QgsRectangle(-10, 30, 30, 70)
+ZOOMED_IN = QgsRectangle(11.0, 44.0, 11.4, 44.4)
+PREVIEW_TEXT = "The preview of Yearly tiles is coarse at this zoom."
+
+
+def _offers(iface):
+    """Return the texts of the message bar items that offer full detail."""
+    return [item.text() for item in iface.bar.items() if item.findChildren(QPushButton)]
+
+
+def show_preview(iface, server, catalog, **overview):
+    """Show the yearly collection with the relief COG as its preview, and wait for its buttons."""
+    window = open_window(iface, server, catalog)
+    open_catalog(window)
+    href = f"{catalog['base']}/yearly/collection.json"
+    raw = network.fetch_json(href)
+    assert isinstance(raw, dict)
+    raw["assets"]["overview"] = {
+        "href": f"{catalog['base']}/points/relief.tif",
+        "type": "image/tiff; application=geotiff; profile=cloud-optimized",
+        "title": "Whole area (COG)",
+        "roles": ["visual", "overview"],
+        **overview,
+    }
+    window.show_document(read_document(raw, href))
+    wait_for(window.details.mosaic_button.isEnabled)
+    return window
+
+
+def _detail_layer(name):
+    """Wait for the full-detail layer ``name``, and return it."""
+    wait_for(lambda: bool(QgsProject.instance().mapLayersByName(name)), timeout=60)
+    (layer,) = QgsProject.instance().mapLayersByName(name)
+    return layer
+
+
+def test_view_on_map_adds_the_preview_when_zoomed_out(iface, server, catalog):
+    window = show_preview(iface, server, catalog)
+    details = window.details
+    assert not details.preview_note.isHidden()
+    assert details.preview_note.text().startswith("Zoomed out, View on map shows a quick preview")
+    assert details.preview_note.toolTip()
+    assert details.view_button.toolTip().endswith(
+        "Zoomed in, the button adds full detail for the area on screen."
+    )
+    iface.canvas.setExtent(ZOOMED_OUT)
+    details.view_button.click()
+    (layer,) = QgsProject.instance().mapLayers().values()
+    assert layer.name() == "Yearly tiles (preview)"
+    assert layer.customProperty(PREVIEW_OF) == f"{catalog['base']}/yearly/collection.json"
+    assert layer.customProperty(PREVIEW_TITLE) == "Yearly tiles"
+    window.disconnect_canvas()
+
+
+def test_view_on_map_adds_full_detail_when_zoomed_in(iface, server, catalog):
+    window = show_preview(iface, server, catalog)
+    iface.canvas.setExtent(ZOOMED_IN)
+    window.details.view_button.click()
+    layer = _detail_layer("Yearly tiles 2022 (full detail)")
+    # The map view covers tile a only, and the stack keeps its latest year.
+    assert mosaic.sources(layer) == [f"{catalog['base']}/yearly/2022/a/a.tif"]
+    assert len(QgsProject.instance().mapLayers()) == 1
+    texts = [item.text() for item in iface.bar.items()]
+    assert any("more detail than the preview of Yearly tiles" in text for text in texts)
+    window.disconnect_canvas()
+
+
+def test_the_catalog_pixel_size_decides_without_a_read(iface, server, catalog):
+    # The catalog says the preview has 1 degree pixels, too coarse even zoomed
+    # out. The window does not open the file, which does not exist.
+    window = show_preview(
+        iface,
+        server,
+        catalog,
+        href=f"{catalog['base']}/yearly/missing.tif",
+        **{"proj:transform": [1.0, 0, -180, 0, -1.0, 90], "proj:code": "EPSG:4326"},
+    )
+    iface.canvas.setExtent(ZOOMED_OUT)
+    window.details.view_button.click()
+    layer = _detail_layer("Yearly tiles 2022 (full detail)")
+    assert sorted(mosaic.sources(layer)) == _yearly_sources(catalog, 2022)
+    window.disconnect_canvas()
+
+
+def test_view_on_map_adds_full_detail_outside_the_preview_dates(iface, server, catalog):
+    window = show_preview(
+        iface,
+        server,
+        catalog,
+        start_datetime="2022-01-01T00:00:00Z",
+        end_datetime="2022-12-31T23:59:59Z",
+    )
+    details = window.details
+    details.item_dates.start.setValue(2020)
+    details.item_dates.end.setValue(2020)
+    wait_for(details.mosaic_button.isEnabled)
+    iface.canvas.setExtent(ZOOMED_OUT)
+    details.view_button.click()
+    # One year in the range is no stack, so the name has no year.
+    layer = _detail_layer("Yearly tiles (full detail)")
+    assert sorted(mosaic.sources(layer)) == _yearly_sources(catalog, 2020)
+    texts = [item.text() for item in iface.bar.items()]
+    assert any("does not cover the Item dates" in text for text in texts)
+    details.item_dates.clear.click()
+    window.disconnect_canvas()
+
+
+def test_zooming_past_a_preview_offers_full_detail_once(iface, server, catalog):
+    window = show_preview(iface, server, catalog)
+    iface.canvas.setExtent(ZOOMED_OUT)
+    window.details.view_button.click()
+    assert QgsProject.instance().mapLayersByName("Yearly tiles (preview)")
+    iface.bar.clearWidgets()
+    iface.canvas.setExtent(ZOOMED_IN)
+    wait_for(lambda: _offers(iface) == [PREVIEW_TEXT])
+    # A pan at the same zoom does not offer again.
+    iface.canvas.setExtent(QgsRectangle(11.1, 44.1, 11.5, 44.5))
+    QgsApplication.processEvents()
+    assert _offers(iface) == [PREVIEW_TEXT]
+    # Back at a zoom that fits, the offer leaves. A new zoom-in offers again.
+    iface.canvas.setExtent(ZOOMED_OUT)
+    wait_for(lambda: _offers(iface) == [])
+    iface.canvas.setExtent(ZOOMED_IN)
+    wait_for(lambda: _offers(iface) == [PREVIEW_TEXT])
+    (item,) = [item for item in iface.bar.items() if item.findChildren(QPushButton)]
+    (button,) = item.findChildren(QPushButton)
+    assert button.text() == "Show full detail here"
+    assert button.toolTip()
+    button.click()
+    layer = _detail_layer("Yearly tiles 2022 (full detail)")
+    assert mosaic.sources(layer) == [f"{catalog['base']}/yearly/2022/a/a.tif"]
+    assert _offers(iface) == []
+    window.disconnect_canvas()
+
+
+def test_a_hidden_preview_offers_nothing(iface, server, catalog):
+    window = show_preview(iface, server, catalog)
+    iface.canvas.setExtent(ZOOMED_OUT)
+    window.details.view_button.click()
+    (layer,) = QgsProject.instance().mapLayersByName("Yearly tiles (preview)")
+    QgsProject.instance().layerTreeRoot().findLayer(layer.id()).setItemVisibilityChecked(False)
+    iface.bar.clearWidgets()
+    iface.canvas.setExtent(ZOOMED_IN)
+    QgsApplication.processEvents()
+    assert _offers(iface) == []
     window.disconnect_canvas()
 
 

@@ -14,3 +14,14 @@ def wgs84() -> QgsCoordinateReferenceSystem:
     come before QGIS starts. Such a CRS is not valid.
     """
     return QgsCoordinateReferenceSystem(WGS84)
+
+
+def crs_of(text: str) -> QgsCoordinateReferenceSystem | None:
+    """Return the CRS that an authority code such as ``EPSG:3857``, or a WKT, names.
+
+    Return None when QGIS does not know the CRS.
+    """
+    crs = QgsCoordinateReferenceSystem(text)
+    if not crs.isValid():
+        crs = QgsCoordinateReferenceSystem.fromWkt(text)
+    return crs if crs.isValid() else None

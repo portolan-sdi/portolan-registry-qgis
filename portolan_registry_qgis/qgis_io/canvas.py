@@ -6,11 +6,13 @@ here transforms between the two.
 
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING, Any
 
-from qgis.core import Qgis, QgsCoordinateTransform, QgsProject, QgsRectangle
+from qgis.core import Qgis, QgsCoordinateTransform, QgsProject, QgsRasterLayer, QgsRectangle
 
 from portolan_registry_qgis.core.i18n import _
+from portolan_registry_qgis.core.loadable import preview_fits
 from portolan_registry_qgis.qgis_io import layers as layer_io
 from portolan_registry_qgis.qgis_io import mosaic, parquet_layer
 from portolan_registry_qgis.qgis_io.crs import wgs84
@@ -18,6 +20,11 @@ from portolan_registry_qgis.qgis_io.log import log
 
 if TYPE_CHECKING:
     from portolan_registry_qgis.core.stac import Bbox
+
+# A preview layer keeps the href and the title of its collection, so the
+# window can offer full detail when the map zooms past the preview.
+PREVIEW_OF = "portolan/preview_of"
+PREVIEW_TITLE = "portolan/preview_title"
 
 
 class CanvasError(Exception):
@@ -36,6 +43,58 @@ def canvas_bbox(canvas: Any) -> Bbox | None:
     except Exception:  # noqa: BLE001 - QgsCsException is not importable by name in every QGIS
         return None
     return (rect.xMinimum(), rect.yMinimum(), rect.xMaximum(), rect.yMaximum())
+
+
+def view_pixel(canvas: Any, crs: Any) -> float | None:
+    """Return the width of one screen pixel of ``canvas`` in the units of ``crs``.
+
+    Return None when the canvas has no size or its extent cannot be transformed.
+    """
+    width = canvas.mapSettings().outputSize().width()
+    if width <= 0:
+        return None
+    transform = QgsCoordinateTransform(
+        canvas.mapSettings().destinationCrs(), crs, QgsProject.instance()
+    )
+    transform.setBallparkTransformsAreAppropriate(True)
+    try:
+        rect = transform.transformBoundingBox(canvas.extent())
+    except Exception:  # noqa: BLE001 - see canvas_bbox
+        return None
+    if rect.isNull() or not math.isfinite(rect.width()) or rect.width() <= 0:
+        return None
+    return rect.width() / width
+
+
+def too_coarse(canvas: Any, pixel: float, crs: Any) -> bool:
+    """Return whether a raster pixel ``pixel`` wide in ``crs`` is too coarse for ``canvas``.
+
+    An unknown screen pixel counts as fine, so the preview shows.
+    """
+    view = view_pixel(canvas, crs)
+    return view is not None and not preview_fits(pixel, view)
+
+
+def mark_preview(layer: Any, href: str, title: str) -> None:
+    """Mark ``layer`` as the preview of the collection at ``href`` named ``title``."""
+    layer.setCustomProperty(PREVIEW_OF, href)
+    layer.setCustomProperty(PREVIEW_TITLE, title)
+
+
+def coarse_previews(canvas: Any) -> list[QgsRasterLayer]:
+    """Return the visible preview layers whose pixels are too coarse for ``canvas``."""
+    project = QgsProject.instance()
+    root = project.layerTreeRoot()
+    found = []
+    for layer in project.mapLayers().values():
+        if not isinstance(layer, QgsRasterLayer) or not layer.customProperty(PREVIEW_OF):
+            continue
+        node = root.findLayer(layer.id())
+        if node is None or not node.isVisible():
+            continue
+        if too_coarse(canvas, layer.rasterUnitsPerPixelX(), layer.crs()):
+            found.append(layer)
+    return found
 
 
 def zoom_to(canvas: Any, bbox: Bbox) -> None:

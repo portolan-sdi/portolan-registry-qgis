@@ -31,7 +31,14 @@ from portolan_registry_qgis.core.commands import mosaic_commands, ogr2ogr_comman
 from portolan_registry_qgis.core.facts import document_extent
 from portolan_registry_qgis.core.hrefs import BROWSER_URL, browser_url, same_href
 from portolan_registry_qgis.core.i18n import _, count
-from portolan_registry_qgis.core.loadable import has_item_files, needs_probe, with_geometry
+from portolan_registry_qgis.core.loadable import (
+    has_item_files,
+    needs_probe,
+    preview_in_dates,
+    preview_name,
+    uses_preview,
+    with_geometry,
+)
 from portolan_registry_qgis.core.scope import Area, Everything, MapView, Scope, Wanted, clip_wkt
 from portolan_registry_qgis.core.stac import Asset, Document
 from portolan_registry_qgis.core.style import archive_urls
@@ -49,11 +56,19 @@ from portolan_registry_qgis.gui.pictures import (
 )
 from portolan_registry_qgis.gui.registry_list import RegistryList
 from portolan_registry_qgis.gui.report import bug_label, open_bug_report, open_problem_report
-from portolan_registry_qgis.gui.scope import ScopeError
+from portolan_registry_qgis.gui.scope import ScopeError, view_bbox
 from portolan_registry_qgis.gui.tasks import TaskController
 from portolan_registry_qgis.gui.widgets import open_url, theme_icon
 from portolan_registry_qgis.qgis_io import parquet_layer
-from portolan_registry_qgis.qgis_io.canvas import CanvasError, zoom_to
+from portolan_registry_qgis.qgis_io.canvas import (
+    PREVIEW_OF,
+    PREVIEW_TITLE,
+    CanvasError,
+    coarse_previews,
+    too_coarse,
+    zoom_to,
+)
+from portolan_registry_qgis.qgis_io.crs import crs_of
 from portolan_registry_qgis.qgis_io.documents import DocumentCache
 from portolan_registry_qgis.qgis_io.log import Messages, log
 from portolan_registry_qgis.qgis_io.mosaic import clip_geojson
@@ -116,6 +131,11 @@ class RegistryWindow(QDialog):
         self._geometry_reads: set[str] = set()
         # The search result or bookmark that the window opens, until its document shows.
         self._target: IndexRow | Bookmark | None = None
+        # The preview layers that offered full detail since the map last fit them,
+        # and the message bar item of the offer.
+        self._offered: set[str] = set()
+        self._offer: Any = None
+        self._offer_layer: str | None = None
         self.images = ImageCache(self)
         self.world = WorldMap(self)
         self.logomark_file: Path | None = None
@@ -507,8 +527,50 @@ class RegistryWindow(QDialog):
             return
         if target.asset is None or target.format == "pmtiles":
             self._loader.add_tiles(document, [target.href])
+        elif uses_preview(document, target):
+            self._view_preview(document, target.asset)
+        elif target.asset.is_overview:
+            self._loader.add_asset(target.asset, preview_name(document.title))
         else:
             self._add_file(target.asset)
+
+    def _view_preview(self, document: Document, asset: Asset) -> None:
+        """Add the preview of ``document``, or full detail when the preview does not fit.
+
+        The preview does not fit when it is too coarse for the map, or outside the Item dates.
+        """
+        title = document.title
+        if not preview_in_dates(asset, self._dates):
+            self._add_detail(
+                document,
+                _(
+                    "The preview of {title} does not cover the Item dates. "
+                    "View on map adds full detail for the area on screen."
+                ).format(title=title),
+            )
+            return
+        grid = asset.grid
+        crs = crs_of(grid.crs) if grid is not None else None
+        canvas = self._iface.mapCanvas()
+        coarse = grid is not None and crs is not None and too_coarse(canvas, grid.pixel, crs)
+        if coarse or not self._loader.add_preview(document, asset, check=crs is None):
+            self._add_detail(
+                document,
+                _(
+                    "The map shows more detail than the preview of {title} holds. "
+                    "View on map adds full detail for the area on screen."
+                ).format(title=title),
+            )
+
+    def _add_detail(self, document: Document, note: str | None = None) -> None:
+        """Add the full-detail files of ``document`` on screen as one layer, after ``note``."""
+        if self.tasks.refuse_when_busy():
+            return
+        canvas = self._iface.mapCanvas()
+        scope = MapView(view_bbox(canvas.extent(), canvas.mapSettings().destinationCrs()))
+        if note is not None:
+            self.messages.info(note)
+        self._loader.add_detail(document, scope, self._limits_for(scope), self._dates)
 
     def _load_full_data(self) -> None:
         asset = self.details.load_asset()
@@ -577,7 +639,8 @@ class RegistryWindow(QDialog):
             return
         scoped = self._parquet_scope()
         if scoped is not None:
-            self._loader.add_mosaic(document, *scoped)
+            detail = uses_preview(document, self.details.targets.view)
+            self._loader.add_mosaic(document, *scoped, detail=detail)
 
     def _root_url(self, document: Document) -> str:
         """Return the URL that download paths start from."""
@@ -633,9 +696,69 @@ class RegistryWindow(QDialog):
         self._loader.list_item_files(document, scoped[0], listed)
 
     def _map_moved(self) -> None:
-        """Follow the map with the SQL of a map-view scope."""
+        """Follow the map with the SQL of a map-view scope, and offer full detail of a preview."""
         if self.isVisible() and isinstance(self._quiet_scope(), MapView):
             self.details.sql_tab.scope_changed()
+        self._check_previews()
+
+    # ---------- previews ----------
+
+    def _offer_shown(self) -> bool:
+        """Return whether the offer of full detail is still on the message bar."""
+        offer = self._offer
+        return offer is not None and any(item is offer for item in self._iface.messageBar().items())
+
+    def _check_previews(self) -> None:
+        """Offer full detail once when the map zooms past a visible preview layer.
+
+        A preview offers again only after the map fits it again. The offer of a
+        preview that fits again leaves the message bar.
+        """
+        coarse = coarse_previews(self._iface.mapCanvas())
+        ids = {layer.id() for layer in coarse}
+        self._offered &= ids
+        shown = self._offer_shown()
+        if shown and self._offer_layer not in ids:
+            self._iface.messageBar().popWidget(self._offer)
+            shown = False
+        fresh = [layer for layer in coarse if layer.id() not in self._offered]
+        if shown or not fresh:
+            return
+        layer = fresh[0]
+        href = str(layer.customProperty(PREVIEW_OF))
+        title = str(layer.customProperty(PREVIEW_TITLE) or layer.name())
+        self._offered.add(layer.id())
+        self._offer_layer = layer.id()
+        self._offer = self.messages.offer(
+            _("The preview of {title} is coarse at this zoom.").format(title=title),
+            _("Show full detail here"),
+            _("Add the full-detail files of {title} for the area on screen as one layer.").format(
+                title=title
+            ),
+            lambda: self._show_detail_here(href, title),
+        )
+
+    def _show_detail_here(self, href: str, title: str) -> None:
+        """Close the offer, then add the full detail of the collection at ``href`` on screen."""
+        if self._offer_shown():
+            self._iface.messageBar().popWidget(self._offer)
+        self._offer = None
+        current = self._document
+        if current is not None and same_href(current.href, href):
+            self._add_detail(current)
+            return
+
+        def opened(document: object, error: BaseException | None) -> None:
+            if not isinstance(document, Document) or not has_item_files(document):
+                self.messages.warn(
+                    _("Could not find the full-detail files of {title}: {error}").format(
+                        title=title, error=error or _("the catalog lists no items")
+                    )
+                )
+                return
+            self._add_detail(document)
+
+        self._documents.open(href, opened)
 
     def _quiet_scope(self) -> Scope | None:
         try:

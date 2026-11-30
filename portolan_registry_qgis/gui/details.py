@@ -48,6 +48,7 @@ from portolan_registry_qgis.core.loadable import (
     loadable_tip,
     only_items,
     pick_targets,
+    uses_preview,
     with_geometry,
 )
 from portolan_registry_qgis.core.query import Query, load_text
@@ -366,6 +367,7 @@ class DetailsPanel(QScrollArea):
         actions.addWidget(self.download_area)
         actions.addStretch(1)
         add.addLayout(actions)
+        add.addWidget(self._preview_note())
         add.addWidget(self._query_line())
         self.tile_styles = QLabel()
         self.tile_styles.setWordWrap(True)
@@ -383,6 +385,24 @@ class DetailsPanel(QScrollArea):
         section_layout.addWidget(load_tab)
         section_layout.addWidget(self.sql_tab)
         return self.add_box
+
+    def _preview_note(self) -> QLabel:
+        """Return the note that View on map picks the preview or full detail by zoom."""
+        self.preview_note = QLabel(
+            _(
+                "Zoomed out, View on map shows a quick preview of the whole dataset. "
+                "Zoomed in, it shows full detail for the area on screen."
+            )
+        )
+        self.preview_note.setWordWrap(True)
+        self.preview_note.setToolTip(
+            _(
+                "The preview is one small file for the whole dataset. It loads fast, but it "
+                "looks blurry up close. Full detail reads only the files in the area on screen."
+            )
+        )
+        self.preview_note.hide()
+        return self.preview_note
 
     def _query_line(self) -> QLabel:
         """Return the line that says what the SQL tab changes, with a Clear link at its end."""
@@ -491,6 +511,7 @@ class DetailsPanel(QScrollArea):
             self.load_button,
             self.mosaic_button,
             self.tile_styles,
+            self.preview_note,
             self.scope_row,
             self.view_gdal,
             self.load_gdal,
@@ -654,6 +675,8 @@ class DetailsPanel(QScrollArea):
         self.view_button.setVisible(view is not None)
         if view is not None:
             self.view_button.setToolTip(button_tip(view, view=True, document=document))
+        self.preview_note.setStyleSheet(f"color: {self._muted()};")
+        self.preview_note.setVisible(uses_preview(document, view))
         self.load_button.setVisible(load is not None)
         self.mosaic_button.setVisible(has_item_files(document))
         self.view_gdal.setVisible(view is not None and view.format == "cog")

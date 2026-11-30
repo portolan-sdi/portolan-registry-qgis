@@ -72,8 +72,6 @@ _PAD = 8
 _STATUSES = {
     # Translators: A catalog status. The registry has not checked the catalog recently.
     "stale": N_("Stale"),
-    # Translators: A catalog status. The catalog is gone from its address.
-    "removed": N_("Removed"),
     # Translators: A catalog status. The registry gives no status.
     "unknown": N_("Unknown"),
 }
@@ -99,6 +97,17 @@ def status_label(status: str) -> str:
     """Return the text a catalog row shows for a registry status."""
     label = _STATUSES.get(status)
     return _(label) if label else status.capitalize()
+
+
+def catalog_label(entry: CatalogEntry) -> str | None:
+    """Return the labels of a catalog row, or None for a valid catalog in service."""
+    labels = []
+    if entry.deprecated:
+        # Translators: A catalog label. The publisher asked to deprecate the catalog.
+        labels.append(_("Deprecated"))
+    if entry.status != "valid":
+        labels.append(status_label(entry.status))
+    return "  ".join(labels) or None
 
 
 @dataclass(frozen=True)
@@ -295,7 +304,7 @@ class CatalogDelegate(QStyledItemDelegate):
             summary = catalog_summary(
                 entry.collection_count, entry.total_size_bytes, entry.licenses
             )
-            status = None if entry.status == "valid" else status_label(entry.status)
+            status = catalog_label(entry)
             lines = _Lines(entry.title, summary, status, has_logo=bool(entry.logo_url))
         else:
             lines = _Lines(entry.title, entry.summary, None, has_logo=False)

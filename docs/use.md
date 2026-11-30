@@ -32,6 +32,8 @@ The star next to the name of a collection adds it to **Favorites**. Select the s
 
 With an empty search box, the left pane lists the registry's publishers. Each row shows a small map with the catalog's extent, its collection count, size, and licenses, and its logo when the registry has one. A catalog whose extent covers most of the world tints the land instead of drawing a box. Select **In map extent** to keep the catalogs that overlap the map.
 
+The list leaves out the catalogs that the registry removed. A **Deprecated** label marks a catalog that its publisher retired. Hold the pointer over the row to see when and why. When the registry records a successor, the tooltip shows its title too.
+
 The list shows 25 publishers at a time. Select **Show 25 more** at the end of the list to see the next ones. Right-click a publisher and select **Open in Portolan browser** to see its catalog in the [Portolan browser](https://browser.portolan-sdi.org/).
 
 Select a publisher to open its catalog. The header shows the catalog, and the tree below lists its collections. Each collection shows its own icon when the catalog publishes one. The tree lists 50 entries at a time, with a **Show 50 more** row for the rest. **All publishers** goes back to the list.

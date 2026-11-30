@@ -1,5 +1,5 @@
 ---
-source_sha256: 0456736885b9189be9eaba1faedd633201bd5511b7d1a4b32c3af7a6d69e7b2a
+source_sha256: 87a5a03edb1424beaad1c399f7d0470a8b7e4e2f9d7c2c2c6d684854f66f8a93
 ---
 
 <!-- vale off -->
@@ -37,6 +37,8 @@ L'étoile à côté du nom d'une collection l'ajoute aux **Favoris**. Sélection
 ## Trouver un éditeur
 
 Avec une zone de recherche vide, le volet de gauche liste les éditeurs du registre. Chaque ligne affiche une petite carte avec l'emprise du catalogue, son nombre de collections, sa taille et ses licences, ainsi que son logo quand le registre en a un. Un catalogue dont l'emprise couvre la plus grande partie du monde colore les terres au lieu de dessiner un rectangle. Cochez **Dans l'emprise de la carte** pour garder les catalogues qui recoupent la carte.
+
+La liste omet les catalogues que le registre a retirés. Une étiquette **Obsolète** marque un catalogue que son éditeur a retiré du service. Survolez la ligne pour voir quand et pourquoi. Quand le registre indique un successeur, l'info-bulle affiche aussi son titre.
 
 La liste affiche 25 éditeurs à la fois. Sélectionnez **Afficher 25 de plus** à la fin de la liste pour voir les suivants. Faites un clic droit sur un éditeur et sélectionnez **Ouvrir dans le navigateur Portolan** pour voir son catalogue dans le [navigateur Portolan](https://browser.portolan-sdi.org/).
 

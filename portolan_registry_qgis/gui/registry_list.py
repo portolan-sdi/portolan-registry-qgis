@@ -403,6 +403,8 @@ class RegistryList(QWidget):
             tip = [html.escape(entry.title), html.escape(entry.url)]
             if entry.failure_reason:
                 tip.append(html.escape(entry.failure_reason))
+            notes = registry.deprecation_notes(self._entries, entry)
+            tip.extend(html.escape(note) for note in notes)
             item.setToolTip("<br>".join(tip))
             self.catalogs.addItem(item)
         rest = entries[CATALOG_PAGE:]

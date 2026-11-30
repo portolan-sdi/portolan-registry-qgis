@@ -1,5 +1,5 @@
 ---
-source_sha256: 0456736885b9189be9eaba1faedd633201bd5511b7d1a4b32c3af7a6d69e7b2a
+source_sha256: 87a5a03edb1424beaad1c399f7d0470a8b7e4e2f9d7c2c2c6d684854f66f8a93
 ---
 
 <!-- vale off -->
@@ -37,6 +37,8 @@ La estrella junto al nombre de una colección la añade a **Favoritos**. Selecci
 ## Buscar un publicador
 
 Con el cuadro de búsqueda vacío, el panel izquierdo lista los publicadores del registro. Cada fila muestra un mapa pequeño con la extensión del catálogo, su número de colecciones, su tamaño y sus licencias, y su logotipo cuando el registro tiene uno. Un catálogo cuya extensión cubre la mayor parte del mundo colorea la tierra en lugar de dibujar un rectángulo. Seleccione **En la extensión del mapa** para conservar los catálogos que se superponen con el mapa.
+
+La lista omite los catálogos que el registro eliminó. Una etiqueta **Obsoleto** marca un catálogo que su publicador retiró del servicio. Pase el puntero sobre la fila para ver cuándo y por qué. Cuando el registro indica un sucesor, la información sobre herramientas también muestra su título.
 
 La lista muestra 25 publicadores cada vez. Seleccione **Mostrar 25 más** al final de la lista para ver los siguientes. Haga clic derecho en un publicador y seleccione **Abrir en el navegador de Portolan** para ver su catálogo en el [navegador de Portolan](https://browser.portolan-sdi.org/).
 

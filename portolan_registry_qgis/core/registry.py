@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from portolan_registry_qgis.core.catalog_index import index_link
+from portolan_registry_qgis.core.dates import parse_datetime
 from portolan_registry_qgis.core.hrefs import is_http_url
 from portolan_registry_qgis.core.i18n import _
 from portolan_registry_qgis.core.stac import (
@@ -21,6 +22,8 @@ from portolan_registry_qgis.core.stac import (
 
 REGISTRY_URL = "https://registry.portolan-sdi.org/v0.1/catalogs.json"  # i18n: skip - a URL
 _PREFIX = "portolan_registry:"
+# The status of a catalog that left the registry. The plugin does not list it.
+REMOVED = "removed"
 
 
 class RegistryError(ValueError):
@@ -43,6 +46,10 @@ class CatalogEntry:
     updated: str | None
     logo_url: str | None
     failure_reason: str | None
+    deprecated: bool = False
+    deprecated_since: str | None = None
+    deprecated_reason: str | None = None
+    superseded_by: str | None = None
 
     @property
     def registered(self) -> bool:
@@ -106,11 +113,15 @@ def _entry(link: dict[str, Any], href: str, title: str | None) -> CatalogEntry:
         updated=str_or_none(field("updated"), empty_ok=False),
         logo_url=str_or_none(logo.get("href"), empty_ok=False) if isinstance(logo, dict) else None,
         failure_reason=str_or_none(field("failure_reason"), empty_ok=False),
+        deprecated=field("deprecated") is True,
+        deprecated_since=str_or_none(field("deprecated_since"), empty_ok=False),
+        deprecated_reason=str_or_none(field("deprecated_reason"), empty_ok=False),
+        superseded_by=str_or_none(field("superseded_by"), empty_ok=False),
     )
 
 
 def parse_registry(document: object, base: str = REGISTRY_URL) -> list[CatalogEntry]:
-    """Return the registry's catalogs, sorted by title.
+    """Return the registry's catalogs, sorted by title, without removed catalogs.
 
     Raises:
         RegistryError: The document is not a STAC catalog with a links list.
@@ -129,6 +140,7 @@ def parse_registry(document: object, base: str = REGISTRY_URL) -> list[CatalogEn
             for link in links_of([raw], base)
             if link.rel == "child" and is_http_url(link.href)
         )
+    entries = [entry for entry in entries if entry.status != REMOVED]
     return sorted(entries, key=lambda entry: entry.title.casefold())
 
 
@@ -137,6 +149,32 @@ def parse_registry_index(document: object, base: str = REGISTRY_URL) -> str | No
     if not isinstance(document, dict):
         return None
     return index_link(links_of(document.get("links"), base))
+
+
+def successor(entries: list[CatalogEntry], entry: CatalogEntry) -> CatalogEntry | None:
+    """Return the entry that replaces ``entry``, or None."""
+    if entry.superseded_by is None:
+        return None
+    return next((other for other in entries if other.id == entry.superseded_by), None)
+
+
+def deprecation_notes(entries: list[CatalogEntry], entry: CatalogEntry) -> list[str]:
+    """Return the lines that say since when ``entry`` is deprecated, why, and what replaces it."""
+    if not entry.deprecated:
+        return []
+    since = parse_datetime(entry.deprecated_since)
+    if since is not None:
+        notes = [_("Deprecated since {date}").format(date=since.date().isoformat())]
+    else:
+        notes = [_("Deprecated")]
+    if entry.deprecated_reason:
+        notes.append(entry.deprecated_reason)
+    if entry.superseded_by:
+        other = successor(entries, entry)
+        title = other.title if other is not None else entry.superseded_by
+        # Translators: {title} is the title of the catalog that replaces a deprecated one.
+        notes.append(_("Replaced by {title}").format(title=title))
+    return notes
 
 
 def statuses(entries: list[CatalogEntry]) -> list[str]:

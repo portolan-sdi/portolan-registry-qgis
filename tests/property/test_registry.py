@@ -32,7 +32,10 @@ def catalog_links(draw: st.DrawFn) -> dict[str, object]:
         ),
         "bbox": draw(st.one_of(st.none(), strategies.bboxes())),
         PREFIX + "id": draw(strategies.titles),
-        PREFIX + "status": draw(st.sampled_from(("valid", "stale", "invalid", None))),
+        PREFIX + "status": draw(st.sampled_from(("valid", "stale", "invalid", "removed", None))),
+        PREFIX + "deprecated": draw(st.one_of(st.none(), st.booleans())),
+        PREFIX + "deprecated_reason": draw(st.one_of(st.none(), strategies.titles)),
+        PREFIX + "superseded_by": draw(st.one_of(st.none(), strategies.titles)),
         PREFIX + "licenses": draw(
             st.dictionaries(st.text(max_size=8), st.integers(1, 9), max_size=3)
         ),
@@ -52,11 +55,13 @@ exports = st.builds(
 
 
 def _child_urls(export: dict[str, object]) -> list[str]:
-    """Return the URL of each child link, resolved against the registry URL."""
+    """Return the URL of each child link that is not removed, resolved against the registry URL."""
     links = export["links"]
     assert isinstance(links, list)
     return [
-        urljoin(registry.REGISTRY_URL, link["href"]) for link in links if link["rel"] == "child"
+        urljoin(registry.REGISTRY_URL, link["href"])
+        for link in links
+        if link["rel"] == "child" and link.get(PREFIX + "status") != registry.REMOVED
     ]
 
 
@@ -67,6 +72,10 @@ def test_every_built_export_parses(export: dict[str, object]) -> None:
     titles = [entry.title.casefold() for entry in entries]
     assert titles == sorted(titles)
     assert registry.statuses(entries) == sorted({entry.status for entry in entries})
+    assert registry.REMOVED not in registry.statuses(entries)
+    for entry in entries:
+        notes = registry.deprecation_notes(entries, entry)
+        assert bool(notes) == entry.deprecated
 
 
 @given(exports, st.randoms(), strategies.json_texts)

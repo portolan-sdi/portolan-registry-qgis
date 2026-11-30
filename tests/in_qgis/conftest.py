@@ -6,12 +6,14 @@ support. ``catalog["requests"]`` logs each request as ``(method, path)``.
 
 from __future__ import annotations
 
+import faulthandler
 import gc
 import hashlib
 import json
 import os
 import re
 import shutil
+import sys
 import time
 from http.server import SimpleHTTPRequestHandler
 from pathlib import Path
@@ -117,11 +119,16 @@ def qgis_app():
 
 
 def wait_for(predicate, timeout=30.0):
-    """Process Qt events until ``predicate()`` is true."""
+    """Process Qt events until ``predicate()`` is true.
+
+    On a timeout, the stack of each thread goes to stderr, and the message names the running tasks.
+    """
     deadline = time.monotonic() + timeout
     while not predicate():
         if time.monotonic() > deadline:
-            msg = "Condition not met in time"
+            faulthandler.dump_traceback(file=sys.stderr, all_threads=True)
+            tasks = [task.description() for task in QgsApplication.taskManager().activeTasks()]
+            msg = f"Condition not met in time. Running tasks: {tasks}"
             raise TimeoutError(msg)
         QgsApplication.processEvents()
         time.sleep(0.01)

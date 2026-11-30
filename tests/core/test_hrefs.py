@@ -18,6 +18,7 @@ from portolan_registry_qgis.core.hrefs import (
     is_glob,
     is_http_url,
     plain_vsicurl_path,
+    same_href,
     url_extension,
     vsicurl_path,
 )
@@ -337,3 +338,21 @@ def test_bucket_region():
 )
 def test_glob_root(href, root):
     assert glob_root(href) == root
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "expected"),
+    [
+        ("https://x.test/a/catalog.json", "https://x.test/a/catalog.json", True),
+        ("HTTPS://X.test/a/catalog.json", "https://x.test/a/catalog.json", True),
+        ("https://x.test:443/a/catalog.json", "https://x.test/a/catalog.json", True),
+        ("https://x.test/a%20b/c.json", "https://x.test/a b/c.json", True),
+        ("https://x.test", "https://x.test/", True),
+        ("https://x.test/a/catalog.json", "https://x.test/A/catalog.json", False),
+        ("https://x.test:8443/a.json", "https://x.test/a.json", False),
+        ("https://x.test/a.json?v=1", "https://x.test/a.json", False),
+        ("http://[::1/a.json", "http://[::1/a.json", True),
+    ],
+)
+def test_same_href(first, second, expected):
+    assert same_href(first, second) is expected

@@ -102,12 +102,34 @@ def status_label(status: str) -> str:
 
 
 @dataclass(frozen=True)
+class ResultRow:
+    """A collection row in the publisher list: a search result or a bookmark.
+
+    ``target`` is the ``IndexRow`` or ``Bookmark`` that a click opens.
+    """
+
+    title: str
+    summary: str
+    bbox: Bbox | None
+    target: Any
+
+
+@dataclass(frozen=True)
+class Section:
+    """The heading row of a group of rows, such as Favorites. A click opens or closes it."""
+
+    name: str
+    label: str
+    is_open: bool
+
+
+@dataclass(frozen=True)
 class More:
     """The rows a list holds back. Its row shows the next page when clicked."""
 
     rest: tuple[Any, ...]
 
-    def label(self, page: int, kind: Literal["", "publisher", "file"] = "") -> str:
+    def label(self, page: int, kind: Literal["", "publisher", "collection", "file"] = "") -> str:
         """Return the row's text. ``kind`` names what the rows hold, or is empty.
 
         Each kind has its own whole message, so a translation can place the
@@ -118,6 +140,12 @@ class More:
             text = ngettext(
                 "Show {shown} more of {total} publisher",
                 "Show {shown} more of {total} publishers",
+                total,
+            )
+        elif kind == "collection":
+            text = ngettext(
+                "Show {shown} more of {total} collection",
+                "Show {shown} more of {total} collections",
                 total,
             )
         elif kind == "file":
@@ -184,7 +212,10 @@ def _wrap(metrics: QFontMetrics, text: str, width: int) -> list[str]:
 
 
 class CatalogDelegate(QStyledItemDelegate):
-    """A registry row: the extent map, the title, one line of facts, and the logo."""
+    """A registry row: the extent map, the title, one line of facts, and the logo.
+
+    A collection row has no logo. A section row is a heading that opens or closes.
+    """
 
     def __init__(self, view: Any, images: ImageCache, world: WorldMap) -> None:
         super().__init__(view)
@@ -201,10 +232,10 @@ class CatalogDelegate(QStyledItemDelegate):
         return font
 
     @staticmethod
-    def _text_span(entry: CatalogEntry, left: int, right: int) -> tuple[int, int]:
+    def _text_span(left: int, right: int, *, has_logo: bool) -> tuple[int, int]:
         """Return the left edge and width of the text, beside the tile and the logo."""
         start = left + _PAD + _TILE.width() + _PAD + 4
-        end = right - _PAD - (_LOGO.width() + _PAD * 2 - 4 if entry.logo_url else 0)
+        end = right - _PAD - (_LOGO.width() + _PAD * 2 - 4 if has_logo else 0)
         return start, max(0, end - start)
 
     def sizeHint(self, option: QStyleOptionViewItem, index: QModelIndex) -> QSize:
@@ -213,22 +244,31 @@ class CatalogDelegate(QStyledItemDelegate):
         entry = index.data(ROLE)
         if isinstance(entry, More):
             return QSize(0, line * 3)
-        if not isinstance(entry, CatalogEntry):
+        if isinstance(entry, Section):
+            return QSize(0, line * 2)
+        if isinstance(entry, CatalogEntry):
+            title, has_logo = entry.title, bool(entry.logo_url)
+        elif isinstance(entry, ResultRow):
+            title, has_logo = entry.title, False
+        else:
             return QSize(0, line * 4)
         # Measure as if the scrollbar shows. A width that changes when it
         # appears would leave rows at a stale height.
         scrollbar = self._view.style().pixelMetric(QStyle.PixelMetric.PM_ScrollBarExtent)
         width = self._view.width() - 2 * self._view.frameWidth() - scrollbar
-        _left, text_width = self._text_span(entry, 0, width)
+        _left, text_width = self._text_span(0, width, has_logo=has_logo)
         bold = QFontMetrics(self._bold(option))
-        lines = len(_wrap(bold, entry.title, text_width))
+        lines = len(_wrap(bold, title, text_width))
         text_height = bold.height() * lines + 2 + line
         return QSize(0, max(_TILE.height(), text_height) + 2 * _PAD + 1)
 
     def paint(self, painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex) -> None:
         """Draw the row."""
         entry = index.data(ROLE)
-        if not isinstance(entry, CatalogEntry):
+        if isinstance(entry, Section):
+            _paint_section(painter, option, entry)
+            return
+        if not isinstance(entry, (CatalogEntry, ResultRow)):
             _paint_note(painter, option, index, more=isinstance(entry, More))
             return
         rect = option.rect
@@ -242,33 +282,38 @@ class CatalogDelegate(QStyledItemDelegate):
             _TILE.height(),
         )
         paint_extent(painter, tile, ExtentPicture(entry.bbox, self._world, palette))
-
-        picture = self._images.get(entry.logo_url)
-        if picture is not None:
-            area = QRect(
-                rect.right() - _PAD - _LOGO.width() + 1,
-                rect.center().y() - _LOGO.height() // 2,
-                _LOGO.width(),
-                _LOGO.height(),
+        if isinstance(entry, CatalogEntry):
+            picture = self._images.get(entry.logo_url)
+            if picture is not None:
+                area = QRect(
+                    rect.right() - _PAD - _LOGO.width() + 1,
+                    rect.center().y() - _LOGO.height() // 2,
+                    _LOGO.width(),
+                    _LOGO.height(),
+                )
+                _logo(painter, area, picture, palette, _text_color(option))
+            summary = catalog_summary(
+                entry.collection_count, entry.total_size_bytes, entry.licenses
             )
-            _logo(painter, area, picture, palette, _text_color(option))
-        self._paint_text(painter, option, entry)
+            status = None if entry.status == "valid" else status_label(entry.status)
+            lines = _Lines(entry.title, summary, status, has_logo=bool(entry.logo_url))
+        else:
+            lines = _Lines(entry.title, entry.summary, None, has_logo=False)
+        self._paint_text(painter, option, lines)
         painter.setPen(
             mix(palette.color(QPalette.ColorRole.Base), palette.color(QPalette.ColorRole.Text), 0.1)
         )
         painter.drawLine(rect.left() + _PAD, rect.bottom(), rect.right() - _PAD, rect.bottom())
         painter.restore()
 
-    def _paint_text(
-        self, painter: QPainter, option: QStyleOptionViewItem, entry: CatalogEntry
-    ) -> None:
+    def _paint_text(self, painter: QPainter, option: QStyleOptionViewItem, lines: _Lines) -> None:
         """Draw the title, and below it the status and the facts."""
         rect = option.rect
-        left, width = self._text_span(entry, rect.left(), rect.right())
+        left, width = self._text_span(rect.left(), rect.right(), has_logo=lines.has_logo)
         bold = self._bold(option)
         bold_metrics = QFontMetrics(bold)
         metrics = option.fontMetrics
-        title = _wrap(bold_metrics, entry.title, width)
+        title = _wrap(bold_metrics, lines.title, width)
         height = bold_metrics.height() * len(title) + 2 + metrics.height()
         top = rect.center().y() - height // 2
         painter.setFont(bold)
@@ -282,21 +327,51 @@ class CatalogDelegate(QStyledItemDelegate):
         painter.setFont(option.font)
         second = QRect(left, top + bold_metrics.height() * len(title) + 2, width, metrics.height())
         selected = _selected(option)
-        if entry.status != "valid":
-            status = status_label(entry.status)
+        if lines.status:
             painter.setPen(_text_color(option) if selected else WARNING)
             painter.drawText(
-                second, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, status
+                second, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, lines.status
             )
-            shift = metrics.horizontalAdvance(status + "  ")
+            shift = metrics.horizontalAdvance(lines.status + "  ")
             second.adjust(shift, 0, 0, 0)
         painter.setPen(muted(option.palette, selected=selected))
-        summary = catalog_summary(entry.collection_count, entry.total_size_bytes, entry.licenses)
         painter.drawText(
             second,
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-            metrics.elidedText(summary, Qt.TextElideMode.ElideRight, second.width()),
+            metrics.elidedText(lines.summary, Qt.TextElideMode.ElideRight, second.width()),
         )
+
+
+@dataclass(frozen=True)
+class _Lines:
+    """The text of a row: its title, its facts, a status or None, and whether a logo shows."""
+
+    title: str
+    summary: str
+    status: str | None
+    has_logo: bool
+
+
+# The marks of a closed and an open section.
+_CLOSED = "\u25b8"
+_OPEN = "\u25be"
+
+
+def _paint_section(painter: QPainter, option: QStyleOptionViewItem, section: Section) -> None:
+    """Draw a section heading with a mark that shows whether it is open."""
+    painter.save()
+    _panel(painter, option)
+    bold = QFont(option.font)
+    bold.setBold(True)
+    painter.setFont(bold)
+    painter.setPen(muted(option.palette, selected=_selected(option)))
+    mark = _OPEN if section.is_open else _CLOSED
+    painter.drawText(
+        option.rect.adjusted(_PAD, 0, -_PAD, 0),
+        Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+        f"{mark} {section.label}",
+    )
+    painter.restore()
 
 
 def _paint_note(

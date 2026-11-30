@@ -13,7 +13,7 @@ from qgis.PyQt.QtWidgets import QMessageBox
 from portolan_registry_qgis.core import mirror, parquet_query
 from portolan_registry_qgis.core.i18n import _, count, ngettext, number
 from portolan_registry_qgis.core.loadable import parquet_name
-from portolan_registry_qgis.core.scope import Everything, clip_wkt
+from portolan_registry_qgis.core.scope import Everything, Wanted, clip_wkt
 from portolan_registry_qgis.core.style import archive_urls
 from portolan_registry_qgis.gui.tasks import Busy
 from portolan_registry_qgis.qgis_io import layers as layer_io
@@ -29,6 +29,7 @@ if TYPE_CHECKING:
 
     from qgis.PyQt.QtWidgets import QWidget
 
+    from portolan_registry_qgis.core.dates import DateRange
     from portolan_registry_qgis.core.scope import Scope
     from portolan_registry_qgis.core.stac import Asset, Document
     from portolan_registry_qgis.gui.tasks import TaskController, Walked
@@ -129,6 +130,8 @@ class Loader:
         self._server = server
         self._messages = messages
         self._tasks = tasks
+        # The years that a mosaic or a table of items keeps. The window sets it.
+        self.dates: DateRange | None = None
 
     def _add_layers(self, layers: list[Any]) -> bool:
         return add_layers(self._iface.mapCanvas(), layers)
@@ -395,10 +398,11 @@ class Loader:
 
     def _walk_items(self, document: Document, title: str, scope: Scope, found: Walked) -> None:
         """Find the files of the items of ``document`` in ``scope``, then call ``found``."""
+        wanted = Wanted(scope, self.dates)
 
         def find(task: Any, executor: Executor) -> list[str]:
             return mosaic.item_hrefs_in(
-                document, scope, fetch_document, executor, cancelled=task.isCanceled
+                document, wanted, fetch_document, executor, cancelled=task.isCanceled
             )
 
         self._tasks.run_walk(

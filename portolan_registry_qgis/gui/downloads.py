@@ -31,7 +31,7 @@ if TYPE_CHECKING:
 
     from qgis.PyQt.QtWidgets import QWidget
 
-    from portolan_registry_qgis.core.scope import Scope
+    from portolan_registry_qgis.core.scope import Wanted
     from portolan_registry_qgis.core.stac import Asset, Document
     from portolan_registry_qgis.gui.tasks import TaskController
     from portolan_registry_qgis.qgis_io.log import Messages
@@ -120,14 +120,14 @@ class Downloads:
         run_task(_("List the partitions"), listing, listed)
 
     def download_all(
-        self, document: Document, root: str, scope: Scope, limits: parquet_layer.Limits
+        self, document: Document, root: str, wanted: Wanted, limits: parquet_layer.Limits
     ) -> None:
-        """Download everything below ``document`` in ``scope``.
+        """Download everything below ``document`` in the ``wanted`` scope and dates.
 
-        The walk leaves out the items outside the scope. ``limits`` clips
+        The walk leaves out the items outside the scope or the dates. ``limits`` clips
         each GeoParquet file of the document. Its query applies to ``limits.queried`` only.
         """
-        clip = parquet_to_clip(document, scope, limits.queried)
+        clip = parquet_to_clip(document, wanted.scope, limits.queried)
         if clip and not duckdb_ready(self._parent):
             return
         folder = self._choose_folder()
@@ -141,7 +141,7 @@ class Downloads:
             walk = download.Walk(
                 cancelled=task.isCanceled, executor=executor, list_glob=_list_glob(clipped)
             )
-            return download.plan(fetch_document, document.href, root, walk, scope=scope)
+            return download.plan(fetch_document, document.href, root, walk, wanted)
 
         def planned(result: object, error: BaseException | None, *, cancelled: bool) -> None:
             self._tasks.finish(Busy.LISTING)

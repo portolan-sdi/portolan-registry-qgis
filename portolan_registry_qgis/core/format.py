@@ -108,6 +108,11 @@ def catalog_summary(
     return ", ".join(parts)
 
 
+def collection_summary(catalog_title: str, license_id: str | None, years: str) -> str:
+    """Return one line about a collection: its catalog, its license, and its years."""
+    return ", ".join(part for part in (catalog_title, license_id, years) if part)
+
+
 # STAC license values that name no license. The details say what they mean.
 _LICENSE_WORDS = {
     "other": N_("Custom terms"),

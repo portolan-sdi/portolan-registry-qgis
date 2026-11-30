@@ -22,6 +22,7 @@ from qgis.PyQt.QtWidgets import (
 )
 
 from portolan_registry_qgis.core.format import excerpt
+from portolan_registry_qgis.core.hrefs import same_href
 from portolan_registry_qgis.core.i18n import _, count
 from portolan_registry_qgis.core.loadable import ItemFiles, only_items
 from portolan_registry_qgis.core.stac import Document, Node
@@ -97,11 +98,96 @@ class CatalogTree(QWidget):
         self.tree.itemActivated.connect(self._tree_clicked)
         self.tree.itemExpanded.connect(self._expand)
         self.tree.currentItemChanged.connect(self._node_chosen)
+        # Counts the catalogs shown and the reveals started. A reveal stops when
+        # another catalog replaces its tree, or when a newer reveal starts.
+        self._shown = 0
 
     def show_entry(self, entry: CatalogEntry) -> None:
         """Show ``entry`` in the header, and empty the tree for its catalog."""
+        self._shown += 1
         self.header.show_entry(entry)
         self.tree.clear()
+
+    def reveal(self, root: str, path: tuple[str, ...], done: Callable[[bool], None]) -> None:
+        """Open the rows along ``path`` below the catalog at ``root``, and select the last.
+
+        ``done`` gets True when every href of ``path`` has a row. Else the
+        deepest row found is selected, and ``done`` gets False.
+        """
+        self._shown += 1
+        shown = self._shown
+
+        def ready(document: object, _error: BaseException | None) -> None:
+            if shown != self._shown:
+                return
+            if not isinstance(document, Document) or not path:
+                done(False)
+                return
+            self._reveal_step(None, path, done, shown)
+
+        self._documents.open(root, ready)
+
+    def _reveal_step(
+        self,
+        parent: QTreeWidgetItem | None,
+        path: tuple[str, ...],
+        done: Callable[[bool], None],
+        shown: int,
+    ) -> None:
+        item = self._child_for(parent, path[0])
+        if item is None:
+            if parent is not None:
+                self.tree.setCurrentItem(parent)
+            done(False)
+            return
+        if len(path) == 1:
+            self.tree.setCurrentItem(item)
+            self.tree.scrollToItem(item)
+            done(True)
+            return
+        node = item.data(0, ROLE)
+        item.setExpanded(True)
+
+        def opened(document: object, _error: BaseException | None) -> None:
+            if shown != self._shown:
+                return
+            with contextlib.suppress(RuntimeError):
+                if isinstance(document, Document):
+                    self._reveal_step(item, path[1:], done, shown)
+                    return
+                self.tree.setCurrentItem(item)
+                done(False)
+
+        self._documents.open(node.href, opened)
+
+    def _children(self, parent: QTreeWidgetItem | None) -> list[QTreeWidgetItem]:
+        if parent is None:
+            return [self.tree.topLevelItem(i) for i in range(self.tree.topLevelItemCount())]
+        return [parent.child(i) for i in range(parent.childCount())]
+
+    def _child_for(self, parent: QTreeWidgetItem | None, href: str) -> QTreeWidgetItem | None:
+        """Return the row of ``href`` under ``parent``, and list more pages until it shows."""
+        while True:
+            children = self._children(parent)
+            for child in children:
+                node = child.data(0, ROLE)
+                if isinstance(node, Node) and same_href(node.href, href):
+                    return child
+            more = next((c for c in children if isinstance(c.data(0, ROLE), More)), None)
+            if more is None:
+                return None
+            self._tree_clicked(more)
+
+    @staticmethod
+    def path_of(item: QTreeWidgetItem | None) -> tuple[str, ...]:
+        """Return the hrefs of the nodes from the top of the tree down to ``item``."""
+        hrefs = []
+        while item is not None:
+            node = item.data(0, ROLE)
+            if isinstance(node, Node):
+                hrefs.append(node.href)
+            item = item.parent()
+        return tuple(reversed(hrefs))
 
     def fill(self, parent: QTreeWidgetItem | None, document: Document) -> None:
         """List ``document``'s children under ``parent``, or at the top of the tree.

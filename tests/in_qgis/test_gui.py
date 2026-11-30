@@ -82,12 +82,19 @@ def shown(window):
 
 def open_window(iface, server, catalog):
     window = RegistryWindow(iface, server, f"{catalog['base']}/registry.json")
-    wait_for(lambda: rows(window.registry_list.catalogs) == ["Test catalog"])
+    # Recent lists the collections that earlier windows opened, above the catalog.
+    wait_for(lambda: rows(window.registry_list.catalogs)[-1:] == ["Test catalog"])
     return window
 
 
+def catalog_row(window):
+    """Return the row of the test catalog in the publisher list."""
+    listed = window.registry_list.catalogs
+    return listed.item(listed.count() - 1)
+
+
 def open_catalog(window):
-    window.registry_list.catalogs.itemClicked.emit(window.registry_list.catalogs.item(0))
+    window.registry_list.catalogs.itemClicked.emit(catalog_row(window))
     wait_for(lambda: rows(window.catalog_tree.tree) == ["Test points", "Missing"])
 
 
@@ -100,7 +107,7 @@ def open_collection(window):
 def test_registry_lists_and_filters(iface, server, catalog):
     window = open_window(iface, server, catalog)
     assert window.registry_list.shown.text() == "1 publisher"
-    assert window.registry_list.search.placeholderText() == "Search publishers by name or license"
+    assert window.registry_list.search.placeholderText() == "Search publishers"
     window.registry_list.search.setText("nothing like this")
     assert rows(window.registry_list.catalogs) == ["No publisher matches these filters."]
     assert window.registry_list.shown.text() == "0 of 1 publisher"
@@ -224,7 +231,7 @@ def test_report_a_problem_opens_the_registry_form(collection_window, monkeypatch
 
 def test_report_a_problem_hides_outside_the_registry(collection_window):
     window = collection_window
-    entry = window.registry_list.catalogs.item(0).data(ROLE)
+    entry = catalog_row(window).data(ROLE)
     outside = dataclasses.replace(entry, id=entry.url)
     window.details.show_document(window.document, outside, None)
     assert window.details.report.isHidden()

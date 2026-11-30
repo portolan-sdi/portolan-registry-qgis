@@ -8,6 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from portolan_registry_qgis.core.catalog_index import index_link
 from portolan_registry_qgis.core.hrefs import is_http_url
 from portolan_registry_qgis.core.i18n import _
 from portolan_registry_qgis.core.stac import (
@@ -18,10 +19,7 @@ from portolan_registry_qgis.core.stac import (
     str_or_none,
 )
 
-REGISTRY_URL = (
-    "https://raw.githubusercontent.com/portolan-sdi/portolan-registry/"  # i18n: skip - a URL
-    "refs/heads/main/exports/catalogs.json"
-)
+REGISTRY_URL = "https://registry.portolan-sdi.org/v0.1/catalogs.json"  # i18n: skip - a URL
 _PREFIX = "portolan_registry:"
 
 
@@ -71,6 +69,24 @@ class CatalogEntry:
         return west <= bbox[2] and east >= bbox[0] and south <= bbox[3] and north >= bbox[1]
 
 
+def unregistered(url: str, title: str) -> CatalogEntry:
+    """Return an entry for a catalog that the registry does not list."""
+    return CatalogEntry(
+        id=url,
+        title=title or url,
+        url=url,
+        status="unknown",
+        bbox=None,
+        licenses=(),
+        collection_count=None,
+        feature_count=None,
+        total_size_bytes=None,
+        updated=None,
+        logo_url=None,
+        failure_reason=None,
+    )
+
+
 def _entry(link: dict[str, Any], href: str, title: str | None) -> CatalogEntry:
     def field(name: str) -> object:
         return link.get(_PREFIX + name)
@@ -114,6 +130,13 @@ def parse_registry(document: object, base: str = REGISTRY_URL) -> list[CatalogEn
             if link.rel == "child" and is_http_url(link.href)
         )
     return sorted(entries, key=lambda entry: entry.title.casefold())
+
+
+def parse_registry_index(document: object, base: str = REGISTRY_URL) -> str | None:
+    """Return the URL of the registry's collection index, or None without one."""
+    if not isinstance(document, dict):
+        return None
+    return index_link(links_of(document.get("links"), base))
 
 
 def statuses(entries: list[CatalogEntry]) -> list[str]:

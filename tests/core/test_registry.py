@@ -13,6 +13,7 @@ from portolan_registry_qgis.core.registry import (
     RegistryError,
     filter_entries,
     parse_registry,
+    parse_registry_index,
     statuses,
 )
 
@@ -70,10 +71,7 @@ def test_discovery_reads_only_catalog_links_and_resolves_relative_urls():
     )
     assert len(entries) == 3
     assert entries[0].title == "Example"
-    assert entries[0].url == (
-        "https://raw.githubusercontent.com/portolan-sdi/portolan-registry/"
-        "refs/heads/main/exports/example/catalog.json"
-    )
+    assert entries[0].url == "https://registry.portolan-sdi.org/v0.1/example/catalog.json"
     assert any(entry.title == "https://example.org/catalog.json" for entry in entries)
 
 
@@ -147,3 +145,44 @@ def test_filters():
 def test_extent_filter_keeps_catalogs_without_extent():
     (entry,) = parse_registry(registry({"rel": "child", "href": "https://x.test/catalog.json"}))
     assert entry.intersects((0, 0, 1, 1))
+
+
+PARQUET = "application/vnd.apache.parquet"
+
+
+@pytest.mark.parametrize(
+    ("links", "expected"),
+    [
+        pytest.param(
+            [{"rel": "data", "href": "./collections.parquet", "type": PARQUET}],
+            "https://registry.portolan-sdi.org/v0.1/collections.parquet",
+            id="relative",
+        ),
+        pytest.param(
+            [
+                {"rel": "data", "href": "./catalogs.json", "type": "application/json"},
+                {"rel": "data", "href": "https://x.test/i.parquet", "type": PARQUET},
+            ],
+            "https://x.test/i.parquet",
+            id="skips-json-data",
+        ),
+        pytest.param(
+            [{"rel": "alternate", "href": "./collections.parquet", "type": PARQUET}],
+            None,
+            id="wrong-rel",
+        ),
+        pytest.param(
+            [{"rel": "data", "href": "./collections.parquet"}],
+            None,
+            id="no-type",
+        ),
+        pytest.param([], None, id="no-links"),
+    ],
+)
+def test_parse_registry_index(links, expected):
+    assert parse_registry_index(registry(*links)) == expected
+
+
+@pytest.mark.parametrize("value", [None, [], {"type": "Catalog"}])
+def test_parse_registry_index_of_a_bad_document(value):
+    assert parse_registry_index(value) is None

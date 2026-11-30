@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- The search box finds collections in every registered catalog. A collection matches on its title, ID, keywords, description, or catalog title, and the search ignores case and accents. Select a result to open its catalog with the tree expanded down to the collection. The search reads the registry's `collections.parquet` index with DuckDB. Without DuckDB or the index, the box filters the publishers, and a note says why.
+- **Dates…** next to **In map extent** keeps the collections from a range of years. **Keep undated data** decides about collections that give no dates.
+- **Item dates** in a collection of items keeps only the items from a range of years. The item list, **Add as one layer**, and **Download** use the range.
+- The star next to a collection name adds it to **Favorites**. **Recent** lists the last 10 collections you opened. Both lists show above the publishers, and QGIS keeps them between sessions.
+- **Columns** in the details lists the name, type, and description of each column from `table:columns`.
+- The default registry URL is `https://registry.portolan-sdi.org/v0.1/catalogs.json`. A saved `PortolanRegistry/registry_url` still applies.
+
 ## 0.3.1 - 2026-10-20
 
 - QGIS does not freeze when a background read ends while the window updates. A thumbnail, a catalog document, or a PMTiles tile read could stop QGIS at random before.

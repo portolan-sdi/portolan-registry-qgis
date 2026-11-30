@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 from urllib.parse import unquote, urlsplit
 
+from portolan_registry_qgis.core.dates import in_range
 from portolan_registry_qgis.core.hrefs import asset_href, glob_root, is_glob
 from portolan_registry_qgis.core.i18n import _
 from portolan_registry_qgis.core.parquet_query import read_error
@@ -24,7 +25,7 @@ from portolan_registry_qgis.core.stac import Document, StacError, read_fetched
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
-    from portolan_registry_qgis.core.scope import Scope
+    from portolan_registry_qgis.core.scope import Wanted
     from portolan_registry_qgis.core.stac import Asset, Node
 
     FetchJson = Callable[[str], object]
@@ -55,6 +56,8 @@ class Plan:
     truncated: bool = False
     # The items the plan leaves out, because they lie outside the scope.
     outside: int = 0
+    # The items the plan leaves out, because their dates lie outside the chosen years.
+    other_dates: int = 0
     # Each partition glob whose files could not be listed, and the reason.
     unlisted: list[tuple[str, str]] = field(default_factory=list)
 
@@ -334,29 +337,40 @@ def plan(
     start: str,
     root: str | None = None,
     how: Walk | None = None,
-    scope: Scope | None = None,
+    wanted: Wanted | None = None,
 ) -> Plan:
     """Plan the download of ``start`` and everything below it.
 
-    ``root`` defaults to ``start``. ``scope`` drops the items whose bbox misses
-    it. Catalogs, collections, and items with no bbox stay.
+    ``root`` defaults to ``start``. ``wanted`` drops the items outside its
+    scope or its dates. Catalogs, collections, and items with no bbox stay.
     """
     how = how or Walk()
     base = root or start
     failures: list[tuple[str, str]] = []
     unlisted: list[tuple[str, str]] = []
     files: dict[str, PlannedFile] = {}
-    reads = outside = 0
+    reads = outside = other_dates = 0
     for document in walk(fetch_json, start, failures, how):
         reads += 1
-        if scope is not None and document.kind == "item" and not intersects(document.bbox, scope):
-            outside += 1
-            continue
+        if wanted is not None and document.kind == "item":
+            if not intersects(document.bbox, wanted.scope):
+                outside += 1
+                continue
+            if not in_range(document.start, document.end, wanted.dates):
+                other_dates += 1
+                continue
         for planned in files_of(document, base):
             files.setdefault(planned.url, planned)
         _add_partitions(document, base, how.list_glob, files, unlisted)
     truncated = reads + len(failures) >= how.max_documents
-    return Plan(list(files.values()), failures, truncated, outside, unlisted)
+    return Plan(
+        list(files.values()),
+        failures,
+        truncated,
+        outside=outside,
+        other_dates=other_dates,
+        unlisted=unlisted,
+    )
 
 
 def _add_partitions(

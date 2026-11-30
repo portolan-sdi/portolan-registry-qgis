@@ -185,8 +185,8 @@ def test_index_link():
 
 def test_check_layout():
     check_layout(catalog_index.REQUIRED)
-    with pytest.raises(IndexLayoutError, match="no keywords, parents column"):
-        check_layout(catalog_index.REQUIRED - {"parents", "keywords"})
+    with pytest.raises(IndexLayoutError, match="no license, parents column"):
+        check_layout(catalog_index.REQUIRED - {"parents", "license"})
 
 
 def test_row_of_skips_a_row_without_an_href():
@@ -258,9 +258,18 @@ def served(tmp_path_factory, con):
     ]
     write_index(con, folder / "collections.parquet", entries)
     write_index(con, folder / "old.parquet", entries, drop=("parents",))
+    write_index(con, folder / "plain.parquet", entries, drop=("title", "keywords"))
     handler = functools.partial(_QuietHandler, directory=str(folder))
     with serve(handler) as server:
         yield base_url(server)
+
+
+def test_read_index_without_the_should_columns(con, served):
+    rows = read_index(con, f"{served}/plain.parquet")
+    assert [(row.id, row.title, row.keywords) for row in rows] == [
+        ("edifici", "edifici", ()),
+        ("bare", "bare", ()),
+    ]
 
 
 def test_read_index(con, served):

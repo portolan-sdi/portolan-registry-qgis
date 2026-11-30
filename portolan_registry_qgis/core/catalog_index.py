@@ -26,8 +26,8 @@ if TYPE_CHECKING:
 
 INDEX_REL = "data"
 INDEX_TYPE = "application/vnd.apache.parquet"  # i18n: skip - a media type
-# The columns that ``read_index`` reads. The spec marks each of them MUST or
-# SHOULD, except ``parents``, which the search needs to place a row.
+# The columns that ``read_index`` needs. The spec marks each of them MUST,
+# except ``parents``, which the search needs to place a row.
 REQUIRED = frozenset(
     {
         "type",
@@ -37,19 +37,19 @@ REQUIRED = frozenset(
         "bbox",
         "start_datetime",
         "end_datetime",
-        "title",
         "description",
-        "keywords",
         "license",
     }
 )
+# The SHOULD columns that the search reads when the file has them.
+OPTIONAL = ("title", "keywords")
 _QUERY = """
 SELECT
     id,
     href,
-    title,
+    {title},
     description,
-    keywords,
+    {keywords},
     license,
     list_transform(parents, lambda p: p.href),
     bbox.xmin, bbox.ymin, bbox.xmax, bbox.ymax,
@@ -194,8 +194,10 @@ def read_index(
     parquet_query.use_bucket(con, url)
     with parquet_query.cursor(con, cancelled) as cur:
         schema = cur.execute("DESCRIBE SELECT * FROM read_parquet(?)", [url]).fetchall()
-        check_layout(str(row[0]) for row in schema)
-        rows = cur.execute(_QUERY, [url]).fetchall()
+        columns = {str(row[0]) for row in schema}
+        check_layout(columns)
+        present = {name: name if name in columns else "NULL" for name in OPTIONAL}
+        rows = cur.execute(_QUERY.format(**present), [url]).fetchall()
     found = (row_of(tuple(values), url) for values in rows)
     return [row for row in found if row is not None]
 

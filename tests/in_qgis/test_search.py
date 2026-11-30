@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import pytest
-from qgis.core import QgsProject
+from qgis.core import QgsApplication, QgsProject
 
 from portolan_registry_qgis.core import parquet_query
 from portolan_registry_qgis.core.dates import DASH
 from portolan_registry_qgis.gui.scope import EVERYTHING
 from portolan_registry_qgis.gui.window import RegistryWindow
 from portolan_registry_qgis.qgis_io import mosaic
+from portolan_registry_qgis.qgis_io.documents import DocumentCache
 
 from .conftest import wait_for
 from .test_gui import open_tiles, rows
@@ -68,6 +69,31 @@ def test_typed_text_lists_collections_and_opens_one_in_its_tree(iface, server, c
     current = window.catalog_tree.tree.currentItem()
     assert current.text(0) == "Edifici"
     assert current.parent().text(0) == "Themes"
+    window.disconnect_canvas()
+
+
+def test_a_newer_reveal_wins(iface, server, catalog, monkeypatch):
+    window = open_buildings(iface, server, catalog)
+    tree = window.catalog_tree
+    base = f"{catalog['base']}/search"
+    themes = f"{base}/themes/catalog.json"
+    buildings = f"{base}/themes/buildings/collection.json"
+    real_open = DocumentCache.open
+    waiting = []
+    monkeypatch.setattr(DocumentCache, "open", lambda *args: waiting.append(args))
+    older, newer = [], []
+    tree.reveal(f"{base}/catalog.json", (themes, buildings), older.append)
+    tree.reveal(f"{base}/catalog.json", (themes,), newer.append)
+    # The reads end in the reverse order, so the older reveal ends last.
+    while waiting:
+        batch, waiting[:] = list(reversed(waiting)), []
+        for args in batch:
+            real_open(*args)
+        wait_for(lambda: True)
+        QgsApplication.processEvents()
+    assert newer == [True]
+    assert older == []
+    assert tree.tree.currentItem().text(0) == "Themes"
     window.disconnect_canvas()
 
 

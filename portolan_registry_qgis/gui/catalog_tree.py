@@ -98,7 +98,8 @@ class CatalogTree(QWidget):
         self.tree.itemActivated.connect(self._tree_clicked)
         self.tree.itemExpanded.connect(self._expand)
         self.tree.currentItemChanged.connect(self._node_chosen)
-        # Counts the catalogs shown, so a reveal stops when another catalog replaces its tree.
+        # Counts the catalogs shown and the reveals started. A reveal stops when
+        # another catalog replaces its tree, or when a newer reveal starts.
         self._shown = 0
 
     def show_entry(self, entry: CatalogEntry) -> None:
@@ -113,6 +114,7 @@ class CatalogTree(QWidget):
         ``done`` gets True when every href of ``path`` has a row. Else the
         deepest row found is selected, and ``done`` gets False.
         """
+        self._shown += 1
         shown = self._shown
 
         def ready(document: object, _error: BaseException | None) -> None:

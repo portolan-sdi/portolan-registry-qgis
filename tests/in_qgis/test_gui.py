@@ -1065,11 +1065,66 @@ def test_an_unreadable_file_does_not_start_the_read_again(iface, server, catalog
     monkeypatch.setattr(parquet_query, "geometry_flags", fail)
     window, _census_document = _show_census(iface, server, catalog)
     wait_for(lambda: reads and not window.reading_geometry())
-    # The window shows the document again once. That shows no second read.
+    # The window marks the files once. That starts no second read.
     wait_for(window.details.load_button.isEnabled)
     assert len(reads) == 1
     # The catalog's own columns decide, so the first file loads.
     assert window.details.targets.load.title == "metadata"
+    window.disconnect_canvas()
+
+
+@pytest.fixture
+def held_geometry(monkeypatch):
+    """Hold each geometry read that covers ``plain.parquet`` until the test sets the event."""
+    release = threading.Event()
+
+    def flags(con, urls, cancelled=None):
+        urls = list(urls)
+        if any(url.endswith("plain.parquet") for url in urls):
+            release.wait(30)
+        return {url: not url.endswith("plain.parquet") for url in urls}
+
+    monkeypatch.setattr(parquet_query, "geometry_flags", flags)
+    yield release
+    release.set()
+
+
+def test_the_end_of_a_geometry_read_keeps_the_users_choices(iface, server, catalog, held_geometry):
+    window, census = _show_census(iface, server, catalog)
+    asset_row(window, "radios").setSelected(True)
+    sql = window.details.sql_tab
+    sql.file.setCurrentIndex(1)
+    held_geometry.set()
+    wait_for(lambda: window.details.targets.load.title == "radios")
+    assert window.document is census
+    assert asset_row(window, "radios").isSelected()
+    assert asset_row(window, "radios").data(0, BADGE_ROLE)[0] == "GeoParquet"
+    assert asset_row(window, "metadata").data(0, BADGE_ROLE)[0] == "Parquet"
+    assert sql.file.currentIndex() == 1
+    window.disconnect_canvas()
+
+
+def test_a_read_for_another_document_ends_the_wait(iface, server, catalog, held_geometry):
+    # The census read covers points.parquet. The second collection shares that
+    # file, so it waits for the census read too.
+    window, _census_document = _show_census(iface, server, catalog)
+    raw = {
+        "type": "Collection",
+        "id": "shared",
+        "links": [],
+        "assets": {
+            "points": {"href": "../points.parquet", "type": "application/x-parquet"},
+            "part": {"href": "../parts/a/a.parquet", "type": "application/x-parquet"},
+        },
+    }
+    shared = read_document(raw, f"{catalog['base']}/shared/collection.json")
+    window.show_document(shared)
+    # The read of a.parquet ends, but points.parquet is still unknown.
+    wait_for(lambda: f"{catalog['base']}/parts/a/a.parquet" in window.known_geometry(shared))
+    assert not window.details.load_button.isEnabled()
+    held_geometry.set()
+    wait_for(window.details.load_button.isEnabled)
+    assert window.details.targets.load.title == "points"
     window.disconnect_canvas()
 
 

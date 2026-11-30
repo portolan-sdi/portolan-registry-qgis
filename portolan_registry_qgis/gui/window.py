@@ -406,16 +406,15 @@ class RegistryWindow(QDialog):
         When the window does not know yet which GeoParquet files have
         geometry, it reads them, and "Load full data" waits for the answer.
         """
-        hrefs = needs_probe(document)
-        known = {href: flag for href in hrefs if (flag := self._geometry.get(href)) is not None}
-        if known:
-            document = with_geometry(document, known)
-        unknown = [href for href in hrefs if href not in self._geometry]
-        probing = bool(unknown) and parquet_query.duckdb_status()[0]
         self._document = document
         self._loader.dates = self._dates if only_items(document) else None
+        probing = self._read_geometry(document)
         self.details.show_document(
-            document, self._catalog, self.browser_link(document.href), probing=probing
+            document,
+            self._catalog,
+            self.browser_link(document.href),
+            geometry=self.known_geometry(document),
+            probing=probing,
         )
         bookmark = self._bookmark(document)
         self.details.show_favorite(
@@ -424,43 +423,55 @@ class RegistryWindow(QDialog):
         )
         if bookmark is not None:
             self.registry_list.remember(bookmark)
-        if probing:
-            self._read_geometry(document.href, unknown)
         self._sync_buttons()
 
-    def _read_geometry(self, href: str, urls: list[str]) -> None:
-        """Read which of the GeoParquet files at ``urls`` have geometry, in the background.
+    def known_geometry(self, document: Document) -> dict[str, bool]:
+        """Return whether each GeoParquet file of ``document`` that the window read has geometry."""
+        found = {href: self._geometry.get(href) for href in needs_probe(document)}
+        return {href: flag for href, flag in found.items() if flag is not None}
 
-        When the read ends and the document at ``href`` is still open, the
-        window shows it again with the answer.
+    def _read_geometry(self, document: Document) -> bool:
+        """Start a background read of the GeoParquet files of ``document`` that no read covers.
+
+        Return whether a file of ``document`` is still unknown, so that
+        "Load full data" waits. Without DuckDB, nothing reads and nothing waits.
         """
-        new = [url for url in urls if url not in self._geometry_reads]
-        if not new:
-            # A running read covers these files, and shows the document when it ends.
+        unknown = [href for href in needs_probe(document) if href not in self._geometry]
+        if not unknown or not parquet_query.duckdb_status()[0]:
+            return False
+        new = [url for url in unknown if url not in self._geometry_reads]
+        if new:
+            self._geometry_reads.update(new)
+            run_task(
+                _("Find the GeoParquet file with geometry"),
+                lambda task: parquet_query.geometry_flags(
+                    parquet_query.connection(parquet_layer.extension_directory()),
+                    new,
+                    task.isCanceled,
+                ),
+                lambda result, error: self._geometry_read(new, result, error),
+                hidden=True,
+            )
+        return True
+
+    def _geometry_read(self, urls: list[str], result: object, error: BaseException | None) -> None:
+        """Keep the answer of a read of ``urls``, and mark the files of the open document.
+
+        Only the badges and the buttons change, so the user's choices stay.
+        """
+        flags = result if isinstance(result, dict) else {}
+        for url in urls:
+            self._geometry_reads.discard(url)
+            # None marks a file that could not be read, so no read starts again.
+            self._geometry[url] = flags.get(url)
+        if error is not None:
+            log(_("Could not read which GeoParquet file has geometry: {error}").format(error=error))
+        document = self._document
+        if document is None or not set(needs_probe(document)) & set(urls):
             return
-        self._geometry_reads.update(new)
-
-        def read(task: Any) -> dict[str, bool]:
-            con = parquet_query.connection(parquet_layer.extension_directory())
-            return parquet_query.geometry_flags(con, new, task.isCanceled)
-
-        def done(result: object, error: BaseException | None) -> None:
-            flags = result if isinstance(result, dict) else {}
-            for url in new:
-                self._geometry_reads.discard(url)
-                # None marks a file that could not be read, so no read starts again.
-                self._geometry[url] = flags.get(url)
-            if error is not None:
-                log(
-                    _("Could not read which GeoParquet file has geometry: {error}").format(
-                        error=error
-                    )
-                )
-            current = self._document
-            if current is not None and current.href == href:
-                self.show_document(current)
-
-        run_task(_("Find the GeoParquet file with geometry"), read, done, hidden=True)
+        probing = self._read_geometry(document)
+        self.details.apply_geometry(document, self.known_geometry(document), probing=probing)
+        self._sync_buttons()
 
     def _extent(self) -> Bbox | None:
         document = self._document
@@ -600,7 +611,9 @@ class RegistryWindow(QDialog):
             limits = self._with_query(queried, limits)
         dates = self._dates if only_items(document) else None
         wanted = Wanted(scope, dates)
-        self._downloads.download_all(document, self._root_url(document), wanted, limits)
+        # A table downloads whole, so the download needs the geometry the window read.
+        marked = with_geometry(document, self.known_geometry(document))
+        self._downloads.download_all(marked, self._root_url(document), wanted, limits)
 
     # ---------- SQL tab ----------
 

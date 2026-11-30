@@ -91,7 +91,11 @@ def item_cog(item: Document) -> Asset | None:
 
 def item_file(item: Document) -> Loadable | None:
     """Return the file an item row adds: its first data file, in ``PREFERRED_FORMATS`` order."""
-    files = tuple(found for found in item.loadable() if found.asset is not None)
+    files = tuple(
+        found
+        for found in item.loadable()
+        if found.asset is not None and not found.asset.is_overview
+    )
     picked = first(files, PREFERRED_FORMATS)
     return replace(picked, title=item.title) if picked is not None else None
 
@@ -169,6 +173,8 @@ def button_tip(target: Loadable, *, view: bool, document: Document | None = None
     # Translators: {title} names a file, and {format} its format, such as GeoParquet.
     file_line = _("File: {title} ({format})")
     lines = [lead, _(tip), file_line.format(title=target.title, format=format_name(target))]
+    if target.asset is not None and target.asset.is_overview:
+        lines.append(_("A low-resolution preview of the whole dataset."))
     if glob is not None and reads_items(document, target):
         lines.append(_("Reads the GeoParquet file of each item in the area."))
     elif glob is not None:

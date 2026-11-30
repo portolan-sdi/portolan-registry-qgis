@@ -482,6 +482,63 @@ def test_loadable_keeps_only_files_the_plugin_adds():
     assert _with_assets({}).loadable() == ()
 
 
+OVERVIEW_COG = {
+    "href": "./overview.tif",
+    "type": "image/tiff; application=geotiff; profile=cloud-optimized",
+    "title": "Whole world",
+    "roles": ["visual", "overview"],
+}
+
+
+def test_loadable_adds_an_overview_cog_after_the_data():
+    base = "https://example.com/c/"
+    assets = {
+        "overview": OVERVIEW_COG,
+        "data": _asset("d.parquet"),
+        "mirror": _asset("items.parquet", "collection-mirror"),
+        "thumbnail": {"href": "./t.png", "type": "image/png", "roles": ["thumbnail"]},
+        "preview": {"href": "./p.png", "type": "image/png", "roles": ["overview"]},
+        "upstream": _asset("u.tif", "source", "overview"),
+        "small": _asset("s.tif", "thumbnail", "overview"),
+    }
+    document = _with_assets(assets)
+    loadable = document.loadable()
+    assert [(item.href, item.title, item.format) for item in loadable] == [
+        (f"{base}d.parquet", "data", "parquet"),
+        (f"{base}overview.tif", "Whole world", "cog"),
+    ]
+    overview = next(asset for asset in document.assets if asset.key == "overview")
+    assert loadable[1].asset is overview
+    assert overview.is_overview
+    assert document.overviews == (overview,)
+    # The overview is no data asset, so item mosaics and downloads skip it.
+    assert [asset.key for asset in document.data_assets] == ["data", "mirror"]
+    assert document.thumbnail is not None
+    assert document.thumbnail.key == "thumbnail"
+
+
+def test_an_overview_cog_is_no_thumbnail():
+    document = _with_assets({"overview": OVERVIEW_COG})
+    assert document.thumbnail is None
+    assert [item.format for item in document.loadable()] == ["cog"]
+
+
+def test_an_overview_listed_as_data_too_shows_once():
+    assets = {"data": {**OVERVIEW_COG, "roles": ["data"]}, "overview": OVERVIEW_COG}
+    document = _with_assets(assets)
+    (only,) = document.loadable()
+    assert only.asset is not None
+    assert only.asset.key == "data"
+
+
+def test_preferred_href_takes_data_before_an_overview():
+    base = "https://example.com/c/"
+    assets = {"overview": OVERVIEW_COG, "data": _asset("d.parquet")}
+    assert _with_assets(assets).preferred_href() == f"{base}d.parquet"
+    assert _with_assets(assets).preferred_href(parquet=False) == f"{base}overview.tif"
+    assert _with_assets({"overview": OVERVIEW_COG}).preferred_href() == f"{base}overview.tif"
+
+
 def test_json_value_helpers():
     assert int_or_none(3) == 3
     assert int_or_none(True) is None

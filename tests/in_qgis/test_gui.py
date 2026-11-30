@@ -469,18 +469,24 @@ def test_a_layer_outside_the_map_moves_the_map(iface, server, catalog):
     window.disconnect_canvas()
 
 
+def _points_without_tiles(catalog, **roles):
+    """Return the points collection without its PMTiles, with new roles for some assets."""
+    href = f"{catalog['base']}/points/collection.json"
+    raw = network.fetch_json(href)
+    assert isinstance(raw, dict)
+    raw["links"] = [link for link in raw["links"] if link["rel"] != "pmtiles"]
+    raw["assets"].pop("visual")
+    for key, asset_roles in roles.items():
+        raw["assets"][key]["roles"] = asset_roles
+    return read_document(raw, href)
+
+
 def test_buttons_fall_back_to_other_formats(iface, server, catalog, monkeypatch):
     # Without PMTiles, View on map adds the COG. Without DuckDB, Load full
     # data adds the GeoJSON instead of the GeoParquet.
     monkeypatch.setattr(parquet_query, "duckdb_status", lambda: (False, None))
     window = open_window(iface, server, catalog)
-    base = catalog["base"]
-    href = f"{base}/points/collection.json"
-    raw = network.fetch_json(href)
-    assert isinstance(raw, dict)
-    raw["links"] = [link for link in raw["links"] if link["rel"] != "pmtiles"]
-    raw["assets"].pop("visual")
-    window.show_document(read_document(raw, href))
+    window.show_document(_points_without_tiles(catalog))
     assert window.details.view_button.toolTip().endswith("relief (COG)")
     assert window.details.load_button.toolTip().endswith("geojson (GeoJSON)")
     assert window.details.tile_styles.isHidden()
@@ -488,6 +494,19 @@ def test_buttons_fall_back_to_other_formats(iface, server, catalog, monkeypatch)
     window.details.load_button.click()
     names = sorted(layer.name() for layer in QgsProject.instance().mapLayers().values())
     assert names == ["geojson", "relief"]
+    window.disconnect_canvas()
+
+
+def test_view_on_map_adds_an_overview_cog(iface, server, catalog):
+    # A collection whose only raster is an overview adds it with View on map.
+    window = open_window(iface, server, catalog)
+    window.show_document(_points_without_tiles(catalog, relief=["visual", "overview"]))
+    tip = window.details.view_button.toolTip()
+    assert "relief (COG)" in tip
+    assert tip.endswith("A low-resolution preview of the whole dataset.")
+    window.details.view_button.click()
+    names = [layer.name() for layer in QgsProject.instance().mapLayers().values()]
+    assert names == ["relief"]
     window.disconnect_canvas()
 
 

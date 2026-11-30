@@ -1,5 +1,5 @@
 ---
-source_sha256: bbb9462ab0b3ec655caa3bf14aa3abf79af5249efe59266f11238bae26fefb49
+source_sha256: d87661c69a49a8a218beb074a63bcd8b0505d3f304b6a7e6e7b122bfac6032dd
 ---
 
 <!-- vale off -->
@@ -60,7 +60,7 @@ Seleccione el encabezado del catálogo para volver a ver los detalles del propio
 
 ## Añadir datos al mapa
 
-**Añadir al mapa** muestra los botones que corresponden al nodo. **Ver en el mapa** añade los PMTiles, o un COG cuando no hay PMTiles. Úselo para mirar los datos, porque solo lee las teselas en pantalla y dibuja con el estilo del publicador. **Cargar datos completos** añade el GeoParquet o, si no lo hay, el FlatGeobuf, el GeoJSON o el CSV. Úselo para análisis, porque da todos los objetos espaciales con todos sus atributos. Cuando las `table:columns` de la colección no nombran ninguna columna de geometría, la etiqueta dice **Parquet** en lugar de **GeoParquet**, y el botón dice **Cargar tabla**. Mantenga el puntero sobre un botón para ver el formato que añade y el archivo.
+**Añadir al mapa** muestra los botones que corresponden al nodo. **Ver en el mapa** añade los PMTiles, o un COG cuando no hay PMTiles. Cuando una colección no tiene un COG de datos propio, como una colección de teselas de imagen, añade el COG con el rol `overview`. Ese archivo muestra todo el conjunto de datos a baja resolución. Úselo para mirar los datos, porque solo lee las teselas en pantalla y dibuja con el estilo del publicador. **Cargar datos completos** añade el GeoParquet o, si no lo hay, el FlatGeobuf, el GeoJSON o el CSV. Úselo para análisis, porque da todos los objetos espaciales con todos sus atributos. Cuando las `table:columns` de la colección no nombran ninguna columna de geometría, la etiqueta dice **Parquet** en lugar de **GeoParquet**, y el botón dice **Cargar tabla**. Mantenga el puntero sobre un botón para ver el formato que añade y el archivo.
 
 Para añadir otro archivo, abra **Todos los archivos**, seleccione una o más filas y luego seleccione **Añadir seleccionados**. Un doble clic en una fila también la añade. **Añadir seleccionados** añade cada archivo completo, sea cual sea el área de interés. **Todos los archivos** lista cada archivo una vez, y omite los estilos, las miniaturas, los archivos `source` de origen, los extractos `archive` anteriores y el índice `collection-mirror`.
 

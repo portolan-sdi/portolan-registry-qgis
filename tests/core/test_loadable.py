@@ -377,6 +377,76 @@ def test_item_file_takes_any_data_format():
     assert item_file(read_document(make_item_doc({}), f"{BASE}/a/a.json")) is None
 
 
+OVERVIEW = {
+    "href": "./overview.tif",
+    "type": COG,
+    "title": "Hillshade",
+    "roles": ["visual", "overview"],
+}
+
+
+def test_view_on_map_adds_the_overview_of_a_collection_of_items():
+    links = [{"rel": "item", "href": "./a/a.json"}]
+    assets = {
+        "items": {"href": "./items.parquet", "type": PARQUET, "roles": ["collection-mirror"]},
+        "thumbnail": {"href": "./t.png", "type": "image/png", "roles": ["thumbnail"]},
+        "overview": OVERVIEW,
+    }
+    document = _collection(links=links, assets=assets)
+    targets = pick_targets(document.loadable(), duckdb_ok=True)
+    assert targets.view is not None
+    assert targets.view.href == f"{BASE}/overview.tif"
+    assert targets.load is None
+    state = button_state(document, targets, selected=False, ready=True, busy=False)
+    assert (state.view, state.mosaic) == (True, True)
+    tip = button_tip(targets.view, view=True, document=document).split("\n")
+    assert tip == [
+        "Adds the raster (Cloud Optimized GeoTIFF), read in place over HTTP.",
+        loadable.VIEW_TIP,
+        "File: Hillshade (COG)",
+        "A low-resolution preview of the whole dataset.",
+    ]
+    assert files_hint(document, len(document.loadable())).startswith("To add every file")
+
+
+def test_data_comes_before_the_overview():
+    tiles = _collection(
+        links=[{"rel": "pmtiles", "href": "./main.pmtiles"}], assets={"overview": OVERVIEW}
+    )
+    view = pick_targets(tiles.loadable(), duckdb_ok=True).view
+    assert view is not None
+    assert view.format == "pmtiles"
+    raster = _collection(
+        assets={"overview": OVERVIEW, "data": {"href": "./d.tif", "type": COG, "roles": ["data"]}}
+    )
+    view = pick_targets(raster.loadable(), duckdb_ok=True).view
+    assert view is not None
+    assert view.href == f"{BASE}/d.tif"
+    assert "preview" not in button_tip(view, view=True)
+
+
+def test_item_file_skips_an_overview():
+    item = read_document(
+        make_item_doc({"overview": OVERVIEW, "data": {"href": "./a.parquet", "roles": ["data"]}}),
+        f"{BASE}/a/a.json",
+    )
+    found = item_file(item)
+    assert found is not None
+    assert found.format == "parquet"
+    assert (
+        item_file(read_document(make_item_doc({"overview": OVERVIEW}), f"{BASE}/a/a.json")) is None
+    )
+
+
+def test_parquet_to_clip_skips_an_overview():
+    document = _collection(
+        assets={"overview": OVERVIEW, "data": {"href": "./d.parquet", "roles": ["data"]}}
+    )
+    clip = parquet_to_clip(document, MapView((0, 0, 1, 1)))
+    assert [asset.href for asset in clip] == [f"{BASE}/d.parquet"]
+    assert has_parquet(document.loadable())
+
+
 def make_item_doc(assets):
     return {
         "type": "Feature",

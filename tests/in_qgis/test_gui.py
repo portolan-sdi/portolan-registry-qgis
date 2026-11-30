@@ -1014,7 +1014,10 @@ def _census(catalog):
 def _show_census(iface, server, catalog):
     """Open a window and show the census-like collection. Return the window and the document."""
     window = open_window(iface, server, catalog)
-    window.registry_list.catalogs.itemClicked.emit(window.registry_list.catalogs.item(0))
+    # The catalog document shows in the details when its read ends. Wait for
+    # it, so that it does not replace the census while the test waits.
+    open_catalog(window)
+    wait_for(lambda: window.document is not None)
     census = _census(catalog)
     window.show_document(census)
     return window, census

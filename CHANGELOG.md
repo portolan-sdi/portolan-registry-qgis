@@ -12,6 +12,7 @@
 - The default registry URL is `https://registry.portolan-sdi.org/v0.1/catalogs.json`. A saved `PortolanRegistry/registry_url` still applies.
 - **Add as one layer** works for a catalog or collection with a stac-geoparquet mirror of its items, at any depth. The mirror is a `collection-mirror` asset or a `rel: items` link to a Parquet file. A collection of year catalogs, such as GLC-FCS30D, now adds as one layer.
 - When the same tiles repeat at many dates, **Add as one layer** and **Copy as GDAL command** keep the latest date in **Item dates**. The message bar names the date. Set **Item dates** to add another year.
+- The DuckDB install command for the Flatpak QGIS runs `ensurepip` before `pip`. The Flathub build of QGIS 4.4 does not include pip, so the old command failed with `No module named pip`. The install page gives the `QGIS4` profile folder for QGIS 4.
 - **Load full data** loads the GeoParquet file with geometry when a collection also holds Parquet tables, as the Argentine census does. When one `table:columns` list covers several files, the plugin reads the metadata of each file first, and the button waits until it knows. The badges in **All files** say which file is a table.
 
 ## 0.3.1 - 2026-10-20

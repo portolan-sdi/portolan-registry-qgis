@@ -1,5 +1,5 @@
 ---
-source_sha256: 19e1ced4d94265adecb29b26cd6c16aa556fd3d463f8db177804567a9d4901fc
+source_sha256: fbef736d578dc5a8ad29740dc88b635c031663d15d999a62b60c9480a5c754a1
 ---
 
 <!-- vale off -->
@@ -27,7 +27,7 @@ ln -s "$PWD/portolan-registry-qgis/portolan_registry_qgis" \
   "$PLUGINS/portolan_registry_qgis"
 ```
 
-Un QGIS en Flatpak garde son profil sous `~/.var/app/org.qgis.qgis/data/QGIS/QGIS3/profiles/default/python/plugins`.
+QGIS 4 utilise `QGIS4` à la place de `QGIS3` dans ce chemin. Un QGIS 4 en Flatpak garde son profil sous `~/.var/app/org.qgis.qgis/data/QGIS/QGIS4/profiles/default/python/plugins`.
 
 ## DuckDB pour le GeoParquet
 
@@ -39,9 +39,11 @@ Installez-le avec le Python qu'utilise QGIS, puis redémarrez QGIS. Sous Linux a
 python3 -m pip install --user 'duckdb>=1.5.0'
 ```
 
-Avec le QGIS en Flatpak, le Python du bac à sable est en lecture seule. Installez donc dans votre dossier utilisateur :
+Avec le QGIS en Flatpak, le Python du bac à sable est en lecture seule, et certaines versions n'incluent pas pip. Ajoutez pip à votre dossier utilisateur avec `ensurepip`, puis installez-y DuckDB. Sur une version qui a déjà pip, `ensurepip` ne fait rien.
 
 ```bash
+flatpak run --command=python3 org.qgis.qgis \
+  -m ensurepip --user
 flatpak run --command=python3 org.qgis.qgis \
   -m pip install --user 'duckdb>=1.5.0'
 ```

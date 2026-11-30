@@ -13,7 +13,7 @@ ln -s "$PWD/portolan-registry-qgis/portolan_registry_qgis" \
   "$PLUGINS/portolan_registry_qgis"
 ```
 
-Restart QGIS, enable **Portolan Registry** in the plugin manager, and open it from the **Web** menu. GeoParquet needs DuckDB 1.5.0 or newer in QGIS's Python.
+QGIS 4 uses `QGIS4` in place of `QGIS3` in the path. Restart QGIS, enable **Portolan Registry** in the plugin manager, and open it from the **Web** menu. GeoParquet needs DuckDB 1.5.0 or newer in QGIS's Python.
 
 ## Documentation
 

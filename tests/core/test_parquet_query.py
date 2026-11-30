@@ -49,7 +49,12 @@ def test_status_and_install_command(monkeypatch):
 
     assert parquet_query.duckdb_status() == (True, duckdb.__version__)
     monkeypatch.setenv("FLATPAK_ID", "org.qgis.qgis")
-    assert parquet_query.install_command(upgrade=False).startswith("flatpak run")
+    assert parquet_query.install_command(upgrade=False) == (
+        "flatpak run --command=python3 org.qgis.qgis \\\n"
+        "  -m ensurepip --user\n"
+        "flatpak run --command=python3 org.qgis.qgis \\\n"
+        "  -m pip install --user 'duckdb>=1.5.0'"
+    )
     assert "--upgrade" in parquet_query.install_command(upgrade=True)
     monkeypatch.delenv("FLATPAK_ID")
     monkeypatch.setattr(sys, "prefix", "/usr")

@@ -712,6 +712,7 @@ def test_missing_duckdb_shows_install_help(iface, server, catalog, monkeypatch):
     window.details.add.click()
     assert len(shown) == 1
     assert "flatpak run --command=python3 org.qgis.qgis" in shown[0]
+    assert "-m ensurepip --user" in shown[0]
     assert "not installed" in shown[0]
     assert QgsProject.instance().mapLayers() == {}
     window.disconnect_canvas()

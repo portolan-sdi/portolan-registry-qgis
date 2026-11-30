@@ -145,8 +145,11 @@ def date_filter(plan: ReadPlan, dates: DateRange | None) -> tuple[str, list[Any]
     The bounds are seconds since 1970, so the clause works for any time zone type.
     """
     columns = _date_columns(plan)
-    if dates is None or not dates.active or columns is None:
+    if dates is None or not dates.active:
         return None
+    if columns is None:
+        # Every item is undated, as in_range sees an item without dates.
+        return ("TRUE" if dates.keep_undated else "FALSE"), []
     start, end = columns
     tests = ["TRUE"]
     params: list[Any] = []

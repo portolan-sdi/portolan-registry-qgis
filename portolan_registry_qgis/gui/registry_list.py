@@ -30,6 +30,7 @@ from portolan_registry_qgis.core import bookmarks, catalog_index, parquet_query,
 from portolan_registry_qgis.core.bookmarks import Bookmark
 from portolan_registry_qgis.core.catalog_index import IndexRow
 from portolan_registry_qgis.core.format import collection_summary
+from portolan_registry_qgis.core.hrefs import same_href
 from portolan_registry_qgis.core.i18n import _, count, ngettext, number
 from portolan_registry_qgis.gui.dates import DatesButton
 from portolan_registry_qgis.gui.loading import duckdb_ready
@@ -191,7 +192,7 @@ class RegistryList(QWidget):
 
     def entry_for(self, href: str) -> CatalogEntry | None:
         """Return the publisher whose catalog is at ``href``, or None."""
-        return next((entry for entry in self._entries if entry.url == href), None)
+        return next((entry for entry in self._entries if same_href(entry.url, href)), None)
 
     # ---------- reading ----------
 
@@ -344,7 +345,7 @@ class RegistryList(QWidget):
             self._placeholder(_("No publisher matches these filters."))
 
     def _show_collections(self, rows: list[IndexRow], bbox: Any) -> None:
-        titles = {entry.url: entry.title for entry in self._entries}
+        titles = catalog_index.catalog_titles(rows, ((e.url, e.title) for e in self._entries))
         found = catalog_index.search(rows, self.search.text(), titles, bbox, self._dates)
         self._list_results([result_row(row, titles.get(row.catalog_href, "")) for row in found])
         catalogs = len({row.catalog_href for row in found})

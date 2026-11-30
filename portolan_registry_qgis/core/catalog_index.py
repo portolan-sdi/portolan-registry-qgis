@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 from portolan_registry_qgis.core import parquet_query
 from portolan_registry_qgis.core import scope as scopes
 from portolan_registry_qgis.core.dates import from_epoch, in_range, years_label
+from portolan_registry_qgis.core.hrefs import absolute_href, href_key
 from portolan_registry_qgis.core.i18n import _
 
 if TYPE_CHECKING:
@@ -136,8 +137,11 @@ def _bbox(values: tuple[object, ...]) -> Bbox | None:
     return west, south, east, north
 
 
-def row_of(values: tuple[object, ...]) -> IndexRow | None:
-    """Return one result row of the index query as an ``IndexRow``, or None without an href."""
+def row_of(values: tuple[object, ...], base: str = "") -> IndexRow | None:
+    """Return one result row of the index query as an ``IndexRow``, or None without an href.
+
+    The hrefs resolve against ``base``, the URL of the index, as registry links do.
+    """
     (
         row_id,
         href,
@@ -152,6 +156,7 @@ def row_of(values: tuple[object, ...]) -> IndexRow | None:
     ) = values
     if not isinstance(href, str) or not href:
         return None
+    href = absolute_href(href, base)
     ident = row_id if isinstance(row_id, str) and row_id else href
     return IndexRow(
         id=ident,
@@ -160,7 +165,7 @@ def row_of(values: tuple[object, ...]) -> IndexRow | None:
         description=description if isinstance(description, str) else "",
         keywords=_strings(keywords),
         license=license_value if isinstance(license_value, str) and license_value else None,
-        parents=_strings(parents),
+        parents=tuple(absolute_href(parent, base) for parent in _strings(parents)),
         bbox=_bbox(tuple(box)),
         start=from_epoch(start),
         end=from_epoch(end),
@@ -191,8 +196,15 @@ def read_index(
         schema = cur.execute("DESCRIBE SELECT * FROM read_parquet(?)", [url]).fetchall()
         check_layout(str(row[0]) for row in schema)
         rows = cur.execute(_QUERY, [url]).fetchall()
-    found = (row_of(tuple(values)) for values in rows)
+    found = (row_of(tuple(values), url) for values in rows)
     return [row for row in found if row is not None]
+
+
+def catalog_titles(rows: Iterable[IndexRow], catalogs: Iterable[tuple[str, str]]) -> dict[str, str]:
+    """Map the catalog href of each row to the title of the matching ``(url, title)`` catalog."""
+    by_key = {href_key(url): title for url, title in catalogs}
+    hrefs = {row.catalog_href for row in rows}
+    return {href: by_key[href_key(href)] for href in hrefs if href_key(href) in by_key}
 
 
 def _rank(row: IndexRow, words: list[str], catalog: str) -> int | None:

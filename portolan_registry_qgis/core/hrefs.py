@@ -37,10 +37,11 @@ def same_href(first: str, second: str) -> bool:
 
     The test ignores the case of the scheme and host, a default port, and percent-encoding.
     """
-    return _href_key(first) == _href_key(second)
+    return href_key(first) == href_key(second)
 
 
-def _href_key(href: str) -> tuple[str, str, str, str]:
+def href_key(href: str) -> tuple[str, str, str, str]:
+    """Return a key that is equal for two URLs when ``same_href`` is true."""
     try:
         parts = urlsplit(href)
         port = parts.port

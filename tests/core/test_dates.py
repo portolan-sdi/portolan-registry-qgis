@@ -41,6 +41,12 @@ def test_from_epoch():
     assert from_epoch(None) is None
     assert from_epoch(True) is None
     assert from_epoch(1e300) is None
+    assert from_epoch(float("nan")) is None
+
+
+def test_from_epoch_before_1970():
+    assert from_epoch(-86400) == datetime(1969, 12, 31, tzinfo=UTC)
+    assert from_epoch(-5_364_662_400) == datetime(1800, 1, 1, tzinfo=UTC)
 
 
 @pytest.mark.parametrize(

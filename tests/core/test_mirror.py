@@ -253,10 +253,11 @@ def test_split_files():
     )
 
 
-def test_mirror_query_without_date_columns_ignores_the_dates():
+@pytest.mark.parametrize(("keep", "clause"), [(True, "TRUE"), (False, "FALSE")])
+def test_mirror_query_without_date_columns_sees_undated_items(keep, clause):
     plan = _plan(bbox=STRUCT_BBOX, assets="JSON")
-    sql, params = mirror.mirror_query(plan, Everything(), DateRange(2020))
-    assert "WHERE" not in sql
+    sql, params = mirror.mirror_query(plan, Everything(), DateRange(2020, keep_undated=keep))
+    assert sql.endswith(f"WHERE {clause}")
     assert params == []
 
 

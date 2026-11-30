@@ -194,6 +194,24 @@ def test_row_of_skips_a_row_without_an_href():
     assert row_of(blank) is None
 
 
+def test_row_of_resolves_hrefs_as_registry_links_do():
+    base = "https://registry.test/v0.1/collections.parquet"
+    website = "http://example.s3-website-us-west-2.amazonaws.com/catalog.json"
+    values = ("c", "./c/collection.json", "C", "", [], None, [website])
+    row = row_of((*values, None, None, None, None, None, None), base)
+    assert row is not None
+    assert row.href == "https://registry.test/v0.1/c/collection.json"
+    assert row.catalog_href == "https://example.s3.us-west-2.amazonaws.com/catalog.json"
+
+
+def test_catalog_titles_match_like_same_href():
+    rows = [_row("a", "A", parents=("HTTPS://Data.test:443/a%20b/catalog.json",)), _row("b", "B")]
+    titles = catalog_index.catalog_titles(
+        rows, [("https://data.test/a b/catalog.json", "A catalog"), ("https://other/", "Other")]
+    )
+    assert titles == {"HTTPS://Data.test:443/a%20b/catalog.json": "A catalog"}
+
+
 def test_row_of_fills_missing_text():
     values = ("", "https://x.test/c.json", None, None, ["a", 1, ""], "", None)
     row = row_of((*values, "x", None, None, None, True, None))

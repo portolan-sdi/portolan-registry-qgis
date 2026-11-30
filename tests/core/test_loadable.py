@@ -22,6 +22,7 @@ from portolan_registry_qgis.core.loadable import (
     item_cog,
     item_file,
     loadable_tip,
+    needs_probe,
     only_items,
     parquet_name,
     parquet_to_clip,
@@ -29,6 +30,7 @@ from portolan_registry_qgis.core.loadable import (
     plan_summary,
     reads_items,
     split_plan,
+    with_geometry,
 )
 from portolan_registry_qgis.core.scope import Area, Everything, MapView
 from portolan_registry_qgis.core.stac import Asset, Loadable, read_document
@@ -491,3 +493,69 @@ def make_item_doc(assets):
         "links": [],
         "assets": assets,
     }
+
+
+def _census():
+    """A collection like the Argentine census: two tables, then the tracts, with shared columns."""
+    assets = {
+        name: {"href": f"./{name}.parquet", "type": "application/x-parquet", "roles": ["data"]}
+        for name in ("metadata", "census-data", "radios")
+    }
+    assets["overview"] = {
+        "href": "./overview.pmtiles",
+        "type": "application/vnd.pmtiles",
+        "roles": ["data"],
+    }
+    columns = [{"name": "COD_2022", "type": "string"}, {"name": "geometry", "type": "binary"}]
+    return _collection(assets=assets, columns=columns)
+
+
+def test_pick_targets_puts_geoparquet_before_a_table():
+    table = _file("parquet", "labels", tabular=True)
+    spatial = _file("parquet", "tracts")
+    assert pick_targets((table, spatial), duckdb_ok=True).load is spatial
+    # A document with tables alone still loads one.
+    assert pick_targets((table,), duckdb_ok=True).load is table
+    # The format order stays: a table comes before a GeoJSON file.
+    geojson = _file("geojson")
+    assert pick_targets((table, geojson), duckdb_ok=True).load is table
+
+
+def test_needs_probe_lists_two_or_more_single_geoparquet_files():
+    census = _census()
+    assert needs_probe(census) == tuple(
+        f"{BASE}/{name}.parquet" for name in ("metadata", "census-data", "radios")
+    )
+    one = _collection(assets={"data": {"href": "./a.parquet", "type": PARQUET}})
+    assert needs_probe(one) == ()
+    many = _collection(
+        assets={f"f{i}": {"href": f"./{i}.parquet", "type": PARQUET} for i in range(12)}
+    )
+    assert len(needs_probe(many)) == loadable.MAX_PROBES
+    # A partitioned asset reads many files, so the window does not read it.
+    globbed = _collection(
+        assets={
+            "a": {"href": "./a.parquet", "type": PARQUET},
+            "b": {"href": "./b/*.parquet", "type": PARQUET},
+        }
+    )
+    assert needs_probe(globbed) == ()
+
+
+def test_with_geometry_makes_load_full_data_take_the_tracts():
+    census = _census()
+    before = pick_targets(census.loadable(), duckdb_ok=True)
+    assert before.load is not None
+    assert before.load.title == "metadata"
+    flags = {f"{BASE}/metadata.parquet": False, f"{BASE}/census-data.parquet": False}
+    flags[f"{BASE}/radios.parquet"] = True
+    probed = with_geometry(census, flags)
+    after = pick_targets(probed.loadable(), duckdb_ok=True)
+    assert after.load is not None
+    assert after.load.title == "radios"
+    assert after.view is not None
+    assert after.view.format == "pmtiles"
+    tables = {asset.key: asset.tabular for asset in probed.assets}
+    assert tables == {"metadata": True, "census-data": True, "radios": False, "overview": False}
+    # A file the read left out keeps what the catalog says.
+    assert with_geometry(census, {}).assets == census.assets

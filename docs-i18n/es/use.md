@@ -1,5 +1,5 @@
 ---
-source_sha256: a705d332c6963a2392c57b9eaae680f85105644f916792571475b33929283631
+source_sha256: b72976014b7ad6fdf97531a5d11d248719ba9c0b9b2845e133c537406d2fc6c8
 ---
 
 <!-- vale off -->
@@ -63,6 +63,8 @@ Seleccione el encabezado del catálogo para volver a ver los detalles del propio
 ## Añadir datos al mapa
 
 **Añadir al mapa** muestra los botones que corresponden al nodo. **Ver en el mapa** añade los PMTiles, o un COG cuando no hay PMTiles. Cuando una colección no tiene un COG de datos propio, como una colección de teselas de imagen, añade el COG con el rol `overview`. Ese archivo muestra todo el conjunto de datos a baja resolución. Úselo para mirar los datos, porque solo lee las teselas en pantalla y dibuja con el estilo del publicador. **Cargar datos completos** añade el GeoParquet o, si no lo hay, el FlatGeobuf, el GeoJSON o el CSV. Úselo para análisis, porque da todos los objetos espaciales con todos sus atributos. Cuando las `table:columns` de la colección no nombran ninguna columna de geometría, la etiqueta dice **Parquet** en lugar de **GeoParquet**, y el botón dice **Cargar tabla**. Mantenga el puntero sobre un botón para ver el formato que añade y el archivo.
+
+Una colección puede tener más de un archivo Parquet, como una tabla de cifras del censo y un archivo GeoParquet de los radios censales. Cuando una sola lista `table:columns` los cubre a todos, el catálogo no dice qué archivo tiene la geometría. El complemento lee entonces los metadatos de cada archivo, hasta 8 archivos. Mientras lee, **Cargar datos completos** está desactivado y su descripción emergente dice **Comprobando qué archivo tiene la geometría…**. Después, **Cargar datos completos** toma un archivo GeoParquet antes que una tabla, y las etiquetas de **Todos los archivos** muestran qué archivo es cada uno.
 
 Para añadir otro archivo, abra **Todos los archivos**, seleccione una o más filas y luego seleccione **Añadir seleccionados**. Un doble clic en una fila también la añade. **Añadir seleccionados** añade cada archivo completo, sea cual sea el área de interés. **Todos los archivos** lista cada archivo una vez, y omite los estilos, las miniaturas, los archivos `source` de origen, los extractos `archive` anteriores y el índice `collection-mirror`.
 

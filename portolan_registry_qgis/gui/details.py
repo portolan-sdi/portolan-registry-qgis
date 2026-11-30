@@ -48,6 +48,7 @@ from portolan_registry_qgis.core.loadable import (
     loadable_tip,
     only_items,
     pick_targets,
+    with_geometry,
 )
 from portolan_registry_qgis.core.query import Query, load_text
 from portolan_registry_qgis.core.scope import Everything, Scope
@@ -72,7 +73,7 @@ from portolan_registry_qgis.gui.widgets import (
 from portolan_registry_qgis.qgis_io.canvas import on_map
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
 
     from portolan_registry_qgis.core.dates import DateRange
     from portolan_registry_qgis.core.registry import CatalogEntry
@@ -153,6 +154,15 @@ def _label(text_format: Qt.TextFormat) -> QLabel:
     return label
 
 
+def _badge(item: Loadable) -> tuple[str, str | None, str]:
+    """Return the badge of a file row: the format in words, the format, and the size."""
+    asset = item.asset
+    if asset is None:
+        return ("PMTiles", "pmtiles", "")
+    badge = format_label(asset.format, asset.type, asset.href, tabular=asset.tabular)
+    return (badge, asset.format, human_size(asset.size))
+
+
 def columns_html(columns: tuple[Column, ...], muted_color: str) -> str:
     """Return the ``table:columns`` of a document as an HTML table of name, type, and description."""
     rows = []
@@ -193,6 +203,9 @@ class DetailsPanel(QScrollArea):
         self._current = current
         # The files that "View on map" and "Load full data" add.
         self._targets = Targets(None, None)
+        # True while the window reads which GeoParquet file has geometry.
+        # "Load full data" waits for the answer.
+        self._probing = False
         # The years that the item rows keep. The window sets it.
         self._dates: DateRange | None = None
         # Counts the times the panel showed a document. An item read that
@@ -524,6 +537,7 @@ class DetailsPanel(QScrollArea):
     def show_reading(self, title: str, link: str | None) -> None:
         """Show ``title`` while its document is read. Call when the window has no document."""
         self._targets = Targets(None, None)
+        self._probing = False
         self.show_browser_link(link)
         self.report.hide()
         self._shown += 1
@@ -563,14 +577,22 @@ class DetailsPanel(QScrollArea):
         self.description.setVisible(bool(document.description))
 
     def show_document(
-        self, document: Document, catalog: CatalogEntry | None, link: str | None
+        self,
+        document: Document,
+        catalog: CatalogEntry | None,
+        link: str | None,
+        *,
+        geometry: Mapping[str, bool] | None = None,
+        probing: bool = False,
     ) -> None:
         """Show ``document``, the window's open document, with its files and actions.
 
-        ``catalog`` is the open publisher, and ``link`` is the browser page
-        of the document.
+        ``catalog`` is the open publisher, and ``link`` is the browser page.
+        ``geometry`` says which GeoParquet files have geometry. ``probing``
+        keeps "Load full data" off while the window reads that.
         """
         self._shown += 1
+        self._probing = probing
         self._show_about(document, catalog)
         self.columns.setText(
             columns_html(document.columns, self._muted()) if document.columns else ""
@@ -585,17 +607,12 @@ class DetailsPanel(QScrollArea):
         )
         # Only the files QGIS can open show, and an archive that is a link
         # and an asset shows once.
-        loadable = document.loadable()
+        loadable = with_geometry(document, geometry or {}).loadable()
         self.assets.clear()
         for item in loadable:
             row = QTreeWidgetItem([item.title])
             row.setData(0, ROLE, item)
-            asset = item.asset
-            if asset is None:
-                row.setData(0, BADGE_ROLE, ("PMTiles", "pmtiles", ""))
-            else:
-                badge = format_label(asset.format, asset.type, asset.href, tabular=asset.tabular)
-                row.setData(0, BADGE_ROLE, (badge, asset.format, human_size(asset.size)))
+            row.setData(0, BADGE_ROLE, _badge(item))
             self.assets.addTopLevelItem(row)
         if only_items(document):
             # The rows let the user pick single files. "Add as one layer" in
@@ -606,8 +623,32 @@ class DetailsPanel(QScrollArea):
         self._show_actions(document, loadable)
         self.show_sections(visible=True)
 
-    def _show_actions(self, document: Document, loadable: tuple[Loadable, ...]) -> None:
-        """Show the primary buttons, the style note, and the scope picker that fit the document."""
+    def apply_geometry(
+        self, document: Document, geometry: Mapping[str, bool], *, probing: bool
+    ) -> None:
+        """Mark the GeoParquet files that ``geometry`` names, and pick the buttons' files again.
+
+        ``document`` is the open document. The file rows, their selection, and
+        the SQL tab keep their state. ``probing`` keeps "Load full data" off.
+        """
+        self._probing = probing
+        loadable = with_geometry(document, geometry).loadable()
+        by_href = {item.href: item for item in loadable if item.asset is not None}
+        for i in range(self.assets.topLevelItemCount()):
+            row = self.assets.topLevelItem(i)
+            old = row.data(0, ROLE)
+            new = by_href.get(old.href) if isinstance(old, Loadable) and old.asset else None
+            if new is not None:
+                row.setData(0, ROLE, new)
+                row.setData(0, BADGE_ROLE, _badge(new))
+        self._show_buttons(document, loadable)
+        self._show_query()
+        self.scope_row.setVisible(
+            has_parquet(loadable) or bool(document.children) or has_item_files(document)
+        )
+
+    def _show_buttons(self, document: Document, loadable: tuple[Loadable, ...]) -> None:
+        """Pick the files of "View on map" and "Load full data", and show the buttons that fit."""
         self._targets = pick_targets(loadable, duckdb_ok=parquet_query.duckdb_status()[0])
         view, load = self._targets
         self.view_button.setVisible(view is not None)
@@ -619,6 +660,10 @@ class DetailsPanel(QScrollArea):
         parquet = load is not None and load.format == "parquet"
         self.load_gdal.setVisible(load is not None and not parquet)
         self.mosaic_gdal.setVisible(has_item_files(document))
+
+    def _show_actions(self, document: Document, loadable: tuple[Loadable, ...]) -> None:
+        """Show the primary buttons, the style note, and the scope picker that fit the document."""
+        self._show_buttons(document, loadable)
         self.sql_tab.show_document(document)
         self._show_sql_tab()
         self._show_query()
@@ -688,6 +733,9 @@ class DetailsPanel(QScrollArea):
         else:
             label = _("Load data") if active else _("Load full data")
         self.load_button.setText(label)
+        if self._probing:
+            self.load_button.setToolTip(_("Checking which file holds the geometry…"))
+            return
         tip = button_tip(load, view=False, document=self._current())
         self.load_button.setToolTip(f"{tip}\n{self._query_text(query)}" if active else tip)
 
@@ -734,10 +782,8 @@ class DetailsPanel(QScrollArea):
                 if index >= 0:
                     self.assets.takeTopLevelItem(index)
             else:
-                asset = found.asset
                 row.setData(0, ROLE, found)
-                badge = format_label(asset.format, asset.type, asset.href, tabular=asset.tabular)
-                row.setData(0, BADGE_ROLE, (badge, asset.format, human_size(asset.size)))
+                row.setData(0, BADGE_ROLE, _badge(found))
             self.mark_on_map()
             self.fit_assets()
             self.state_changed.emit()
@@ -828,9 +874,11 @@ class DetailsPanel(QScrollArea):
         self.scope_hint.setText(problem or "")
         self.scope_hint.setStyleSheet(f"color: {self._muted()};")
         self.scope_hint.setVisible(problem is not None)
+        # "Load full data" waits while the window reads which file has geometry.
+        targets = self._targets._replace(load=None) if self._probing else self._targets
         state = button_state(
             document,
-            self._targets,
+            targets,
             selected=bool(tiles or assets),
             ready=problem is None,
             busy=busy,

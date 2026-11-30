@@ -58,6 +58,8 @@ Select the catalog header to see the catalog's own details again.
 
 **Add to map** shows the buttons that fit the node. **View on map** adds the PMTiles, or a COG when there are no PMTiles. When a collection has no data COG of its own, such as a collection of image tiles, it adds the COG with the `overview` role. That file shows the whole dataset at low resolution. Use it to look at the data, because it reads only the tiles on screen and draws with the publisher's style. **Load full data** adds the GeoParquet, else the FlatGeobuf, GeoJSON, or CSV. Use it for analysis, because it gives every feature with its full attributes. When the collection's `table:columns` name no geometry column, the badge says **Parquet** instead of **GeoParquet**, and the button reads **Load table**. Hold the pointer over a button to see the format it adds and the file.
 
+A collection can hold more than one Parquet file, such as a table of census figures and a GeoParquet file of the census tracts. When one `table:columns` list covers all of them, the catalog does not say which file has the geometry. The plugin then reads the metadata of each file, up to 8 files. While it reads, **Load full data** is off and its tooltip says **Checking which file holds the geometry…**. **Load full data** then takes a GeoParquet file before a table, and the badges in **All files** show which file is which.
+
 To add a different file, open **All files**, select one or more rows, then select **Add selected**. A double-click on a row adds it too. **Add selected** adds each file whole, whatever the area of interest. **All files** lists each file once, and leaves out styles, thumbnails, upstream `source` files, earlier `archive` extracts, and the `collection-mirror` index.
 
 | File | Layer |

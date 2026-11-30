@@ -680,3 +680,13 @@ def test_preview_shows_a_wkb_geometry_as_its_type(con, tmp_path):
     custom = Query(sql=f"SELECT id, geometry FROM read_parquet('{source}')")
     shown = parquet_query.preview(con, str(source), plan, Rows(query=custom))
     assert shown == parquet_query.Preview(("id", "geometry"), [(1, "POINT")])
+
+
+def test_geometry_flags_tell_a_table_from_geoparquet(con, points, tmp_path):
+    table = tmp_path / "labels.parquet"
+    con.execute(f"COPY (SELECT 'P12' AS code, 'Edad' AS label) TO '{table}' (FORMAT parquet)")
+    missing = str(tmp_path / "missing.parquet")
+    flags = parquet_query.geometry_flags(con, [str(table), points, missing])
+    # A file that DuckDB cannot read is left out.
+    assert flags == {str(table): False, points: True}
+    assert parquet_query.geometry_flags(con, [points], cancelled=lambda: True) == {}

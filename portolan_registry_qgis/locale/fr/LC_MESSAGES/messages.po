@@ -248,6 +248,10 @@ msgctxt "docs"
 msgid "Changelog"
 msgstr "Journal des modifications"
 
+#: portolan_registry_qgis/gui/details.py
+msgid "Checking which file holds the geometry…"
+msgstr "Recherche du fichier qui contient la géométrie…"
+
 #: portolan_registry_qgis/qgis_io/downloader.py
 #, python-brace-format
 msgid "Checksum check failed: {error}"
@@ -442,6 +446,11 @@ msgstr "Impossible de lire les lignes : {error}"
 #, python-brace-format
 msgid "Could not read the style {url}: {error}"
 msgstr "Impossible de lire le style {url} : {error}"
+
+#: portolan_registry_qgis/gui/window.py
+#, python-brace-format
+msgid "Could not read which GeoParquet file has geometry: {error}"
+msgstr "Impossible de lire quel fichier GeoParquet a une géométrie : {error}"
 
 #: portolan_registry_qgis/qgis_io/mosaic.py
 #, python-brace-format
@@ -651,6 +660,10 @@ msgstr "Trouver des collections par titre, mot-clé, description ou éditeur"
 #: portolan_registry_qgis/gui/registry_list.py
 msgid "Find publishers by name or license"
 msgstr "Trouver des éditeurs par nom ou licence"
+
+#: portolan_registry_qgis/gui/window.py
+msgid "Find the GeoParquet file with geometry"
+msgstr "Trouver le fichier GeoParquet avec géométrie"
 
 #: portolan_registry_qgis/gui/loading.py
 #, python-brace-format

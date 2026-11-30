@@ -182,7 +182,7 @@ def test_load_full_data_check_reads_the_file_with_geometry(tmp_path):
     with serve(handler) as server:
         url = f"{base_url(server)}/collection.json"
         sweep = sweep_registry.Sweep("census", 1, con)
-        sweep.targets(sweep_registry.read_document(raw, url))
+        sweep.targets(read_document(raw, url))
     [result] = sweep.results
     assert result.check == "load parquet"
     assert result.ok

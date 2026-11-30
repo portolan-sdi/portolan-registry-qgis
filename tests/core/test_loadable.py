@@ -53,7 +53,7 @@ def _asset(href, fmt, **extra):
     return Asset("key", href, format=fmt, **fields)
 
 
-def _file(fmt, title="file", **extra):
+def _file(fmt, title="file", **extra) -> Loadable:
     if fmt == "pmtiles":
         return Loadable(f"{BASE}/{title}.pmtiles", title, "pmtiles")
     href = f"{BASE}/{title}.{fmt}"

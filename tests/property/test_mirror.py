@@ -94,8 +94,6 @@ def test_latest_period_keeps_one_date_of_each_stacked_footprint(
         if file.bbox is not None:
             seen.setdefault(file.bbox, set()).add((file.start, file.end))
     assert all(len(dates) == 1 for dates in seen.values())
-    if period.dates == 1:
-        assert period.files == tuple(files)
     # A file whose footprint has one date, or no footprint, always stays.
     dates_of: dict[object, set[object]] = {}
     for file in files:
@@ -106,3 +104,10 @@ def test_latest_period_keeps_one_date_of_each_stacked_footprint(
             assert file in period.files
     # Each footprint keeps a file.
     assert set(dates_of) == set(seen)
+    # A stack needs STACK_SHARE of the footprints to repeat, and then names its dates.
+    repeated = sum(len(dates) > 1 for dates in dates_of.values())
+    if repeated == 0:
+        assert period.files == tuple(files)
+    stacked = repeated > 0 and repeated >= mirror.STACK_SHARE * len(dates_of)
+    assert (period.dates > 1) == stacked
+    assert bool(period.label) == stacked

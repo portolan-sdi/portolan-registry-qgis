@@ -444,18 +444,51 @@ def test_latest_period_leaves_tiles_with_their_own_dates():
 
 
 def test_latest_period_keeps_the_tiles_that_do_not_repeat():
-    # Tile 0 repeats in 2020 and 2022. Tiles 1 and 2 have one date each.
+    # Tiles 0 and 1 repeat in 2020 and 2022. Tile 2 has one date.
+    files = [
+        _file("0-2020", TILES[0], *_year(2020)),
+        _file("0-2022", TILES[0], *_year(2022)),
+        _file("1-2020", TILES[1], *_year(2020)),
+        _file("1-2022", TILES[1], *_year(2022)),
+        _file("2-2015", TILES[2], *_year(2015)),
+        _file("boxless", None, *_year(2010)),
+    ]
+    period = mirror.latest_period(files)
+    assert period.files == (files[1], files[3], files[4], files[5])
+    assert period.dates == 2
+    assert period.label == "2022"
+
+
+def test_latest_period_of_scenes_with_a_few_repeats_is_no_stack():
+    # Drone scenes, as in OpenAerialMap: each footprint has its own date, and
+    # a few footprints repeat. The older repeats go, and no notice shows.
+    scenes = [
+        _file(
+            f"scene-{index}",
+            (index, 0.0, index + 0.5, 0.5),
+            datetime(2010 + index, 1, 22, tzinfo=UTC),
+        )
+        for index in range(10)
+    ]
+    repeat = _file("scene-0-again", scenes[0].bbox, datetime(2026, 9, 29, tzinfo=UTC))
+    files = [*scenes, repeat]
+    period = mirror.latest_period(files)
+    assert period.files == (*scenes[1:], repeat)
+    assert period.dates == 1
+    assert period.label == ""
+
+
+def test_latest_period_is_a_stack_at_half_of_the_footprints():
     files = [
         _file("0-2020", TILES[0], *_year(2020)),
         _file("0-2022", TILES[0], *_year(2022)),
         _file("1-2015", TILES[1], *_year(2015)),
-        _file("2-2024", TILES[2], *_year(2024)),
-        _file("boxless", None, *_year(2010)),
     ]
     period = mirror.latest_period(files)
-    assert period.files == (files[1], files[2], files[3], files[4])
+    assert period.files == (files[1], files[2])
     assert period.dates == 2
     assert period.label == "2022"
+    assert mirror.STACK_SHARE == 0.5
 
 
 def test_latest_period_takes_the_latest_date_of_each_footprint():

@@ -1,5 +1,5 @@
 ---
-source_sha256: 5686e5afddf16c0e356815d29d12c4c33fa290886976b343dfd56db2ad0c8329
+source_sha256: 50101ab557338f928a08745a534ef6eb6127863ffeac663706b518c6e24f5797
 ---
 
 <!-- vale off -->
@@ -148,7 +148,7 @@ Pendant que GDAL ouvre les COG, la barre montre la part des fichiers ouverts et 
 
 Quand la collection a un miroir stac-geoparquet, DuckDB y lit les emprises et les dates des items en une seule requête. Sans lui, ou sans DuckDB, l'extension lit chaque document d'item, y compris dans les sous-catalogues. Au-delà de 500 fichiers, la fenêtre demande d'abord, car GDAL ouvre chaque fichier pour construire le VRT.
 
-Certaines collections contiennent les mêmes tuiles à plusieurs dates, comme une carte du monde par année. Une couche ne peut afficher qu'une date à chaque endroit. Quand l'empreinte d'un item revient à des dates différentes, **Ajouter en une seule couche** garde la date la plus récente de cette empreinte dans la plage des **Dates des items**. La barre de messages indique cette date et le nombre de dates. Pour ajouter une autre année, mettez cette année dans **De** et **À** des **Dates des items**. Les tuiles qui couvrent chacune leur propre zone, à des dates différentes, restent toutes dans la mosaïque.
+Certaines collections contiennent les mêmes tuiles à plusieurs dates, comme une carte du monde par année. Une couche ne peut afficher qu'une date à chaque endroit. Quand l'empreinte d'un item revient à des dates différentes, **Ajouter en une seule couche** garde la date la plus récente de cette empreinte dans la plage des **Dates des items**. Quand la moitié des empreintes ou plus se répètent, la barre de messages indique cette date et le nombre de dates. Pour ajouter une autre année, mettez cette année dans **De** et **À** des **Dates des items**. Les tuiles qui couvrent chacune leur propre zone, à des dates différentes, restent toutes dans la mosaïque.
 
 Le VRT va dans le même dossier temporaire que les GeoPackages, et l'extension le supprime avec la dernière couche qui le lit. Un projet enregistré conserve les URL des COG et le découpage, et l'extension reconstruit le VRT à l'ouverture du projet.
 

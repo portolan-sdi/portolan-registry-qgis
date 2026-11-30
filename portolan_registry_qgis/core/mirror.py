@@ -37,6 +37,9 @@ MIRROR_ROLE = "collection-mirror"
 ITEMS_REL = "items"
 # The decimals of a bbox that identify a footprint across dates.
 _FOOTPRINT_DECIMALS = 6
+# The smallest share of footprints that repeat across dates for a time stack.
+# Below it, as for drone scenes, the plugin drops the older repeats without a notice.
+STACK_SHARE = 0.5
 
 
 # GDAL BuildVRT reports a file it cannot open with only this message. GDAL
@@ -337,8 +340,9 @@ def _newness(period: tuple[datetime | None, datetime | None]) -> tuple[int, floa
 def latest_period(files: list[ItemFile]) -> Period:
     """Keep the latest date of each footprint that repeats across dates.
 
-    A footprint is a bbox. Files whose footprint has one date only, such as the
-    tiles of one elevation model, and files without a bbox all stay.
+    A footprint is a bbox. Files whose footprint has one date only, and files
+    without a bbox, all stay. The result is a time stack, with dates and a
+    label, only when ``STACK_SHARE`` of the footprints repeat.
     """
     by_footprint: defaultdict[tuple[float, ...], set[tuple[Any, Any]]] = defaultdict(set)
     for file in files:
@@ -356,6 +360,8 @@ def latest_period(files: list[ItemFile]) -> Period:
         for file in files
         if file.bbox is None or latest.get(_footprint(file.bbox), _period(file)) == _period(file)
     )
+    if len(latest) < STACK_SHARE * len(by_footprint):
+        return Period(kept, 1, "")
     dates = set().union(*(by_footprint[footprint] for footprint in latest))
     chosen = set(latest.values())
     first = min(start for start, _end in chosen)

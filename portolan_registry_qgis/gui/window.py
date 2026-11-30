@@ -39,7 +39,15 @@ from portolan_registry_qgis.core.loadable import (
     uses_preview,
     with_geometry,
 )
-from portolan_registry_qgis.core.scope import Area, Everything, MapView, Scope, Wanted, clip_wkt
+from portolan_registry_qgis.core.scope import (
+    Area,
+    Everything,
+    MapView,
+    Scope,
+    Wanted,
+    clip_wkt,
+    intersects,
+)
 from portolan_registry_qgis.core.stac import Asset, Document
 from portolan_registry_qgis.core.style import archive_urls
 from portolan_registry_qgis.gui.catalog_tree import CatalogTree
@@ -537,9 +545,13 @@ class RegistryWindow(QDialog):
     def _view_preview(self, document: Document, asset: Asset) -> None:
         """Add the preview of ``document``, or full detail when the preview does not fit.
 
-        The preview does not fit when it is too coarse for the map, or outside the Item dates.
+        The preview does not fit when it is too coarse for the map, or outside the Item
+        dates. A map away from the collection gets the preview, which moves the map to it.
         """
         title = document.title
+        if not intersects(document_extent(document, self._catalog), self._screen()):
+            self._loader.add_preview(document, asset, check=False)
+            return
         if not preview_in_dates(asset, self._dates):
             self._add_detail(
                 document,
@@ -562,12 +574,16 @@ class RegistryWindow(QDialog):
                 ).format(title=title),
             )
 
+    def _screen(self) -> MapView:
+        """Return the area on screen as a map-view scope."""
+        canvas = self._iface.mapCanvas()
+        return MapView(view_bbox(canvas.extent(), canvas.mapSettings().destinationCrs()))
+
     def _add_detail(self, document: Document, note: str | None = None) -> None:
         """Add the full-detail files of ``document`` on screen as one layer, after ``note``."""
         if self.tasks.refuse_when_busy():
             return
-        canvas = self._iface.mapCanvas()
-        scope = MapView(view_bbox(canvas.extent(), canvas.mapSettings().destinationCrs()))
+        scope = self._screen()
         if note is not None:
             self.messages.info(note)
         self._loader.add_detail(document, scope, self._limits_for(scope), self._dates)

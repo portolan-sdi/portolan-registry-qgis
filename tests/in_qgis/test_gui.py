@@ -588,6 +588,18 @@ def test_view_on_map_adds_full_detail_when_zoomed_in(iface, server, catalog):
     window.disconnect_canvas()
 
 
+def test_view_on_map_away_from_the_collection_adds_the_preview(iface, server, catalog):
+    # Zoomed in far from the tiles, full detail would find no file. The
+    # preview comes instead, and the map moves to it.
+    window = show_preview(iface, server, catalog)
+    iface.canvas.setExtent(QgsRectangle(100.0, 0.0, 100.4, 0.4))
+    window.details.view_button.click()
+    (layer,) = QgsProject.instance().mapLayers().values()
+    assert layer.name() == "Yearly tiles (preview)"
+    assert iface.canvas.extent().intersects(layer.extent())
+    window.disconnect_canvas()
+
+
 def test_the_catalog_pixel_size_decides_without_a_read(iface, server, catalog):
     # The catalog says the preview has 1 degree pixels, too coarse even zoomed
     # out. The window does not open the file, which does not exist.

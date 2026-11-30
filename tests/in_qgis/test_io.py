@@ -1399,6 +1399,7 @@ def test_view_pixel_measures_a_screen_pixel_in_another_crs(iface):
     canvas.setExtent(QgsRectangle(10, 40, 14, 44))
     width = canvas.mapSettings().outputSize().width()
     degrees = view_pixel(canvas, QgsCoordinateReferenceSystem("EPSG:4326"))
+    assert degrees is not None
     assert degrees == pytest.approx(canvas.extent().width() / width)
     metres = view_pixel(canvas, QgsCoordinateReferenceSystem("EPSG:3857"))
     assert metres is not None

@@ -31,14 +31,14 @@ from portolan_registry_qgis.core.commands import mosaic_commands, ogr2ogr_comman
 from portolan_registry_qgis.core.facts import document_extent
 from portolan_registry_qgis.core.hrefs import BROWSER_URL, browser_url, same_href
 from portolan_registry_qgis.core.i18n import _, count
-from portolan_registry_qgis.core.loadable import only_items
+from portolan_registry_qgis.core.loadable import has_item_files
 from portolan_registry_qgis.core.scope import Area, Everything, MapView, Scope, Wanted, clip_wkt
 from portolan_registry_qgis.core.stac import Asset, Document
 from portolan_registry_qgis.core.style import archive_urls
 from portolan_registry_qgis.gui.catalog_tree import CatalogTree
 from portolan_registry_qgis.gui.details import SETTINGS_GROUP, DetailsPanel
 from portolan_registry_qgis.gui.downloads import Downloads
-from portolan_registry_qgis.gui.loading import Loader, duckdb_ready
+from portolan_registry_qgis.gui.loading import STACK_COMMANDS, Loader, duckdb_ready
 from portolan_registry_qgis.gui.pictures import (
     ImageCache,
     WorldMap,
@@ -356,7 +356,7 @@ class RegistryWindow(QDialog):
         self.registry_list.set_dates(dates)
         self.details.set_dates(dates)
         document = self._document
-        if document is not None and only_items(document):
+        if document is not None and has_item_files(document):
             self.show_document(document)
 
     def _catalog_logo(self, entry: CatalogEntry) -> Callable[[Picture | None], None]:
@@ -393,7 +393,7 @@ class RegistryWindow(QDialog):
     def show_document(self, document: Document) -> None:
         """Show ``document`` in the details panel, with its files and actions."""
         self._document = document
-        self._loader.dates = self._dates if only_items(document) else None
+        self._loader.dates = self._dates if has_item_files(document) else None
         self.details.show_document(document, self._catalog, self.browser_link(document.href))
         bookmark = self._bookmark(document)
         self.details.show_favorite(
@@ -504,7 +504,7 @@ class RegistryWindow(QDialog):
     def add_mosaic(self) -> None:
         """Add the files of the open collection's items in the scope as one layer."""
         document = self._document
-        if document is None or not only_items(document) or self.tasks.refuse_when_busy():
+        if document is None or not has_item_files(document) or self.tasks.refuse_when_busy():
             return
         scoped = self._parquet_scope()
         if scoped is not None:
@@ -540,7 +540,7 @@ class RegistryWindow(QDialog):
         queried = self.details.sql_tab.asset()
         if queried is not None:
             limits = self._with_query(queried, limits)
-        dates = self._dates if only_items(document) else None
+        dates = self._dates if has_item_files(document) else None
         wanted = Wanted(scope, dates)
         self._downloads.download_all(document, self._root_url(document), wanted, limits)
 
@@ -626,7 +626,7 @@ class RegistryWindow(QDialog):
                 ),
             )
 
-        self._loader.list_item_files(document, scoped[0], listed)
+        self._loader.list_item_files(document, scoped[0], listed, stack=STACK_COMMANDS)
 
     # ---------- browser ----------
 

@@ -14,6 +14,7 @@ from portolan_registry_qgis.core.loadable import (
     files_hint,
     first,
     format_name,
+    has_item_files,
     has_parquet,
     is_on_map,
     is_readable,
@@ -227,6 +228,40 @@ def test_files_hint():
     assert files_hint(_collection(), 2) == ""
     assert "Choose a dataset in the tree" in files_hint(_children("collection"), 0)
     assert files_hint(_collection(), 0) == "This entry lists no files QGIS can open."
+    # A mirror over sub-catalogs offers the layer and the tree.
+    nested = _mirrored()
+    assert "Add as one layer" in files_hint(nested, 0)
+    assert "choose a dataset in the tree" in files_hint(nested, 0)
+    assert files_hint(nested, 1) == ""
+
+
+MIRROR_ASSET = {"href": "./items.parquet", "type": PARQUET, "roles": ["collection-mirror"]}
+ITEMS_LINK = {"rel": "items", "href": "./items.parquet", "type": PARQUET}
+
+
+def _mirrored(*, link=False):
+    """Return a collection of yearly sub-catalogs whose mirror lists the items below them."""
+    links = [{"rel": "child", "href": f"./{year}/catalog.json"} for year in (1985, 1990)]
+    if link:
+        return _collection(links=[*links, ITEMS_LINK])
+    return _collection(links=links, assets={"mirror": MIRROR_ASSET})
+
+
+def test_has_item_files():
+    assert has_item_files(_children("item", "item"))
+    assert has_item_files(_mirrored())
+    assert has_item_files(_mirrored(link=True))
+    assert not has_item_files(_children("catalog", "catalog"))
+    assert not has_item_files(_collection())
+
+
+def test_button_state_of_a_mirror_over_sub_catalogs():
+    targets = Targets(None, None)
+    for document in (_mirrored(), _mirrored(link=True)):
+        assert button_state(document, targets, selected=False, ready=True, busy=False).mosaic
+        assert not button_state(document, targets, selected=False, ready=False, busy=False).mosaic
+    plain = _children("catalog", "catalog")
+    assert not button_state(plain, targets, selected=False, ready=True, busy=False).mosaic
 
 
 def test_parquet_to_clip_keeps_the_geoparquet_files():

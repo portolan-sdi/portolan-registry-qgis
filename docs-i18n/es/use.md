@@ -1,5 +1,5 @@
 ---
-source_sha256: bbb9462ab0b3ec655caa3bf14aa3abf79af5249efe59266f11238bae26fefb49
+source_sha256: 98791496fe6097bde10d5167abe19c34d24d13483c40c83718bd92fc90a6ef06
 ---
 
 <!-- vale off -->
@@ -28,7 +28,7 @@ La búsqueda lee `collections.parquet`, el índice de catálogos que publica el 
 
 **Fechas…**, junto a **En la extensión del mapa**, abre una elección de años. Defina **Desde**, **Hasta** o ambos. La búsqueda conserva cada colección cuya extensión temporal se superpone con los años. También conserva una colección sin fechas, salvo que desmarque **Conservar los datos sin fecha**. El botón muestra entonces el rango, como **Fechas: 2020–**, y **Borrar** lo quita. Un rango de años con el cuadro vacío lista todas las colecciones de esos años.
 
-Los mismos años se aplican dentro de una colección de ítems. **Fechas de los ítems**, en **Añadir al mapa**, los muestra y también los cambia. **Todos los archivos**, **Añadir como una capa** y **Descargar** conservan solo los ítems cuyo `datetime`, o `start_datetime` y `end_datetime`, se superpone con el rango.
+Los mismos años se aplican dentro de una colección de ítems, y dentro de una colección cuyo espejo stac-geoparquet lista sus ítems. **Fechas de los ítems**, en **Añadir al mapa**, los muestra y también los cambia. **Todos los archivos**, **Añadir como una capa** y **Descargar** conservan solo los ítems cuyo `datetime`, o `start_datetime` y `end_datetime`, se superpone con el rango.
 
 ### Favoritos y colecciones recientes
 
@@ -43,6 +43,8 @@ La lista muestra 25 publicadores cada vez. Seleccione **Mostrar 25 más** al fin
 Seleccione un publicador para abrir su catálogo. El encabezado muestra el catálogo, y el árbol de abajo lista sus colecciones. Cada colección muestra su propio icono cuando el catálogo publica uno. El árbol lista 50 entradas cada vez, con una fila **Mostrar 50 más** para el resto. **Todos los publicadores** vuelve a la lista.
 
 Una colección cuyos hijos son todos ítems, como un conjunto de teselas de imagen, muestra una fila como **240 archivos** en lugar de una fila por ítem. Seleccione la colección o esa fila y luego use **Añadir como una capa** en **Añadir al mapa**. **Todos los archivos** lista el archivo de datos de cada ítem, como un COG o un archivo GeoParquet, 50 cada vez, con una fila **Mostrar más**. Seleccione uno para añadir o descargar solo ese archivo.
+
+Algunas colecciones guardan sus ítems en subcatálogos, como un catálogo por año. El árbol muestra esos subcatálogos. Cuando la colección tiene un espejo stac-geoparquet de sus ítems, seleccione la colección y use **Añadir como una capa** para añadir a la vez los ítems de todos los subcatálogos.
 
 ## Ver los detalles
 
@@ -128,7 +130,7 @@ Un proyecto guardado conserva el filtro, las columnas y su SQL. El SQL de un pro
 
 ## Repetir una carga fuera de QGIS
 
-La pequeña flecha junto a **Ver en el mapa** para un COG, junto a **Cargar datos completos** para un archivo FlatGeobuf, GeoJSON o CSV, y junto a **Añadir como una capa** abre **Copiar como comando GDAL**. El comando hace lo mismo fuera de QGIS con `gdal_translate`, `ogr2ogr`, o `gdalbuildvrt` y `gdalwarp`. Para un mosaico, la extensión busca primero los COG del área de interés, como hace **Añadir como una capa**, y los comandos escriben el área en `clip.geojson` para el recorte.
+La pequeña flecha junto a **Ver en el mapa** para un COG, junto a **Cargar datos completos** para un archivo FlatGeobuf, GeoJSON o CSV, y junto a **Añadir como una capa** abre **Copiar como comando GDAL**. El comando hace lo mismo fuera de QGIS con `gdal_translate`, `ogr2ogr`, o `gdalbuildvrt` y `gdalwarp`. Para un mosaico, la extensión busca primero los COG del área de interés, como hace **Añadir como una capa**, con la misma fecha más reciente de una pila. Los comandos escriben el área en `clip.geojson` para el recorte.
 
 ## Cargar GeoParquet particionado
 
@@ -140,11 +142,13 @@ Las capas PMTiles leen a través de un servidor local que el complemento ejecuta
 
 ## Añadir los archivos de muchos ítems como una capa
 
-Para una colección cuyos hijos son todos ítems, **Añadir al mapa** muestra **Añadir como una capa**. El complemento busca los ítems que intersecan el área de interés y están en las **Fechas de los ítems**, y lee el primer COG de cada ítem o, si no lo hay, su archivo GeoParquet. DuckDB copia los ítems GeoParquet en un solo GeoPackage, como hace **Cargar datos completos**. Para los ítems COG, el complemento crea un VRT de GDAL. Con una extensión del mapa o un área, el VRT recorta el mosaico a ella. La capa muestra entonces solo los píxeles de dentro. El recorte conserva el SRC y los píxeles de los COG. QGIS añade el VRT como una capa ráster y lee solo las teselas en pantalla.
+Para una colección cuyos hijos son todos ítems, **Añadir al mapa** muestra **Añadir como una capa**. El botón también se muestra para un catálogo o una colección con un espejo stac-geoparquet de sus ítems, a cualquier profundidad por debajo. El espejo es un recurso `collection-mirror`, o un enlace `rel: items` a un archivo Parquet. El complemento busca los ítems que intersecan el área de interés y están en las **Fechas de los ítems**, y lee el primer COG de cada ítem o, si no lo hay, su archivo GeoParquet. DuckDB copia los ítems GeoParquet en un solo GeoPackage, como hace **Cargar datos completos**. Para los ítems COG, el complemento crea un VRT de GDAL. Con una extensión del mapa o un área, el VRT recorta el mosaico a ella. La capa muestra entonces solo los píxeles de dentro. El recorte conserva el SRC y los píxeles de los COG. QGIS añade el VRT como una capa ráster y lee solo las teselas en pantalla.
 
 Mientras GDAL abre los COG, la barra muestra la parte de los archivos abiertos y el tiempo restante.
 
-Cuando la colección tiene un recurso `collection-mirror` en stac-geoparquet, DuckDB lee de él las extensiones de los ítems en una sola consulta. Sin él, o sin DuckDB, el complemento lee el documento de cada ítem. Por encima de 500 archivos, la ventana pregunta primero, porque GDAL abre cada archivo para crear el VRT.
+Cuando la colección tiene un espejo stac-geoparquet, DuckDB lee de él las extensiones y las fechas de los ítems en una sola consulta. Sin él, o sin DuckDB, el complemento lee el documento de cada ítem, también dentro de los subcatálogos. Por encima de 500 archivos, la ventana pregunta primero, porque GDAL abre cada archivo para crear el VRT.
+
+Algunas colecciones tienen las mismas teselas en muchas fechas, como un mapa del mundo por año. Una capa solo puede mostrar una fecha en cada lugar. Cuando la huella de un ítem se repite en fechas distintas, **Añadir como una capa** conserva la fecha más reciente del rango de **Fechas de los ítems**. La barra de mensajes indica esa fecha y el número de fechas. Para añadir otro año, ponga ese año en **Desde** y **Hasta** de **Fechas de los ítems**. Las teselas que cubren cada una su propia área, con fechas distintas, se quedan todas en el mosaico.
 
 El VRT va a la misma carpeta temporal que los GeoPackages, y el complemento lo elimina con la última capa que lo lee. Un proyecto guardado conserva las URL de los COG y el recorte, y el complemento vuelve a crear el VRT al abrir el proyecto.
 

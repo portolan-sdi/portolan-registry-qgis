@@ -31,6 +31,7 @@ from qgis.PyQt.QtCore import QDate, QMetaType, QSize, QThread, QVariant, qInstal
 from qgis.PyQt.QtGui import QColor, QImage
 
 from portolan_registry_qgis.core import parquet_query
+from portolan_registry_qgis.core.dates import DateRange
 from portolan_registry_qgis.core.download import (
     WALK_WORKERS,
     Plan,
@@ -40,7 +41,8 @@ from portolan_registry_qgis.core.download import (
     plan,
 )
 from portolan_registry_qgis.core.geoparquet import LAYER
-from portolan_registry_qgis.core.mirror import mirror_href
+from portolan_registry_qgis.core.loadable import has_item_files, only_items
+from portolan_registry_qgis.core.mirror import latest_period, mirror_href
 from portolan_registry_qgis.core.multihash import file_matches
 from portolan_registry_qgis.core.scope import Everything, Wanted
 from portolan_registry_qgis.core.stac import Asset, read_document
@@ -1124,7 +1126,12 @@ def _tile(catalog, key):
     return f"{catalog['base']}/tiles/{key}/{key}.tif"
 
 
-def test_item_hrefs_from_the_mirror(catalog, tiles, monkeypatch):
+def _hrefs(document, wanted, *args, **kwargs):
+    """Return the hrefs of the item files that ``item_files_in`` finds."""
+    return [file.href for file in mosaic.item_files_in(document, wanted, *args, **kwargs)]
+
+
+def test_item_files_from_the_mirror(catalog, tiles, monkeypatch):
     def no_walk(*_args, **_kwargs):
         msg = "The mirror must answer without a walk"
         raise AssertionError(msg)
@@ -1132,32 +1139,84 @@ def test_item_hrefs_from_the_mirror(catalog, tiles, monkeypatch):
     monkeypatch.setattr(mosaic, "walk", no_walk)
     assert mirror_href(tiles) == f"{catalog['base']}/tiles/items.parquet"
     both = [_tile(catalog, "a"), _tile(catalog, "b")]
-    assert mosaic.item_hrefs_in(tiles, Wanted(Everything()), fetch_json) == both
-    assert mosaic.item_hrefs_in(tiles, Wanted(WEST_VIEW), fetch_json) == both[:1]
-    assert mosaic.item_hrefs_in(tiles, Wanted(EAST_AREA), fetch_json) == both[1:]
+    assert _hrefs(tiles, Wanted(Everything()), fetch_json) == both
+    assert _hrefs(tiles, Wanted(WEST_VIEW), fetch_json) == both[:1]
+    assert _hrefs(tiles, Wanted(EAST_AREA), fetch_json) == both[1:]
     # DuckDB tests the item geometry against the polygon, not its envelope.
-    assert mosaic.item_hrefs_in(tiles, Wanted(TRIANGLE), fetch_json) == both[:1]
+    assert _hrefs(tiles, Wanted(TRIANGLE), fetch_json) == both[:1]
 
 
-def test_item_hrefs_by_walk(catalog, tiles, monkeypatch):
+def test_item_files_by_walk(catalog, tiles, monkeypatch):
     monkeypatch.setattr(parquet_query, "duckdb_status", lambda: (False, None))
     both = [_tile(catalog, "a"), _tile(catalog, "b")]
-    assert mosaic.item_hrefs_in(tiles, Wanted(Everything()), fetch_json) == both
+    assert _hrefs(tiles, Wanted(Everything()), fetch_json) == both
     executor = QtExecutor(WALK_WORKERS)
     try:
-        assert mosaic.item_hrefs_in(tiles, Wanted(WEST_VIEW), fetch_json, executor) == both[:1]
-        assert mosaic.item_hrefs_in(tiles, Wanted(EAST_AREA), fetch_json, executor) == both[1:]
+        assert _hrefs(tiles, Wanted(WEST_VIEW), fetch_json, executor) == both[:1]
+        assert _hrefs(tiles, Wanted(EAST_AREA), fetch_json, executor) == both[1:]
     finally:
         executor.shutdown()
-    assert (
-        mosaic.item_hrefs_in(tiles, Wanted(Everything()), fetch_json, cancelled=lambda: True) == []
-    )
+    assert _hrefs(tiles, Wanted(Everything()), fetch_json, cancelled=lambda: True) == []
 
 
-def test_item_hrefs_fall_back_to_the_walk(catalog, tiles):
+def test_item_files_fall_back_to_the_walk(catalog, tiles):
     (mirror,) = tiles.assets
     broken = replace(tiles, assets=(replace(mirror, href=f"{catalog['base']}/tiles/gone.parquet"),))
-    assert mosaic.item_hrefs_in(broken, Wanted(WEST_VIEW), fetch_json) == [_tile(catalog, "a")]
+    assert _hrefs(broken, Wanted(WEST_VIEW), fetch_json) == [_tile(catalog, "a")]
+
+
+@pytest.fixture
+def yearly(catalog):
+    href = f"{catalog['base']}/yearly/collection.json"
+    return read_document(fetch_json(href), href)
+
+
+def _yearly_tile(catalog, year, key):
+    return f"{catalog['base']}/yearly/{year}/{key}/{key}.tif"
+
+
+def _check_yearly(catalog, files):
+    """Check the four files of the yearly collection, and that the latest year wins."""
+    assert sorted(file.href for file in files) == sorted(
+        _yearly_tile(catalog, year, key) for year in (2020, 2022) for key in ("a", "b")
+    )
+    assert {file.start.year for file in files} == {2020, 2022}
+    assert all(file.bbox is not None for file in files)
+    period = latest_period(files)
+    assert period.dates == 2
+    assert period.label == "2022"
+    assert sorted(file.href for file in period.files) == [
+        _yearly_tile(catalog, 2022, "a"),
+        _yearly_tile(catalog, 2022, "b"),
+    ]
+
+
+def test_item_files_of_year_catalogs_from_the_mirror(catalog, yearly, monkeypatch):
+    def no_walk(*_args, **_kwargs):
+        msg = "The mirror must answer without a walk"
+        raise AssertionError(msg)
+
+    monkeypatch.setattr(mosaic, "walk", no_walk)
+    assert not only_items(yearly)
+    assert has_item_files(yearly)
+    _check_yearly(catalog, mosaic.item_files_in(yearly, Wanted(Everything()), fetch_json))
+    west = mosaic.item_files_in(yearly, Wanted(WEST_VIEW), fetch_json)
+    assert sorted(file.href for file in west) == [
+        _yearly_tile(catalog, 2020, "a"),
+        _yearly_tile(catalog, 2022, "a"),
+    ]
+
+
+def test_item_files_of_year_catalogs_by_walk(catalog, yearly, monkeypatch):
+    monkeypatch.setattr(parquet_query, "duckdb_status", lambda: (False, None))
+    _check_yearly(catalog, mosaic.item_files_in(yearly, Wanted(Everything()), fetch_json))
+    only_2020 = mosaic.item_files_in(
+        yearly, Wanted(Everything(), DateRange(2020, 2020)), fetch_json
+    )
+    assert sorted(file.href for file in only_2020) == [
+        _yearly_tile(catalog, 2020, "a"),
+        _yearly_tile(catalog, 2020, "b"),
+    ]
 
 
 def _sample(layer, x, y):

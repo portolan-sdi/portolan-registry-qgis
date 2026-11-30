@@ -1651,6 +1651,15 @@ msgstr ""
 msgid "To add fewer files, draw a smaller area."
 msgstr "Pour ajouter moins de fichiers, dessinez une zone plus petite."
 
+#: portolan_registry_qgis/core/loadable.py
+msgid ""
+"To add the files of every item in the area as one layer, use Add as one "
+"layer above. Or choose a dataset in the tree."
+msgstr ""
+"Pour ajouter les fichiers de tous les items de la zone en une seule couche, "
+"utilisez Ajouter en une seule couche plus haut. Ou choisissez un jeu de "
+"données dans l'arborescence."
+
 #. A PMTiles directory is the index that locates the tiles.
 #: portolan_registry_qgis/core/pmtiles.py
 msgid "Truncated directory"
@@ -2025,6 +2034,38 @@ msgid ""
 msgstr ""
 "{task} a échoué après la fin de la tâche :\n"
 "{trace}"
+
+#: portolan_registry_qgis/gui/loading.py
+#, python-brace-format
+msgid ""
+"{title}: the area has {n} date of the same tiles. The commands use the "
+"latest, {period}. To use another year, set Item dates."
+msgid_plural ""
+"{title}: the area has {n} dates of the same tiles. The commands use the "
+"latest, {period}. To use another year, set Item dates."
+msgstr[0] ""
+"{title} : la zone a {n} date des mêmes tuiles. Les commandes utilisent la "
+"plus récente, {period}. Pour utiliser une autre année, réglez Dates des "
+"items."
+msgstr[1] ""
+"{title} : la zone a {n} dates des mêmes tuiles. Les commandes utilisent la "
+"plus récente, {period}. Pour utiliser une autre année, réglez Dates des "
+"items."
+
+#: portolan_registry_qgis/gui/loading.py
+#, python-brace-format
+msgid ""
+"{title}: the area has {n} date of the same tiles. The layer shows the "
+"latest, {period}. To add another year, set Item dates."
+msgid_plural ""
+"{title}: the area has {n} dates of the same tiles. The layer shows the "
+"latest, {period}. To add another year, set Item dates."
+msgstr[0] ""
+"{title} : la zone a {n} date des mêmes tuiles. La couche montre la plus "
+"récente, {period}. Pour ajouter une autre année, réglez Dates des items."
+msgstr[1] ""
+"{title} : la zone a {n} dates des mêmes tuiles. La couche montre la plus "
+"récente, {period}. Pour ajouter une autre année, réglez Dates des items."
 
 #: portolan_registry_qgis/qgis_io/network.py
 #, python-brace-format

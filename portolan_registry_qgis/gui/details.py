@@ -40,6 +40,7 @@ from portolan_registry_qgis.core.loadable import (
     button_state,
     button_tip,
     files_hint,
+    has_item_files,
     has_parquet,
     is_on_map,
     is_table,
@@ -613,11 +614,11 @@ class DetailsPanel(QScrollArea):
         if view is not None:
             self.view_button.setToolTip(button_tip(view, view=True, document=document))
         self.load_button.setVisible(load is not None)
-        self.mosaic_button.setVisible(only_items(document))
+        self.mosaic_button.setVisible(has_item_files(document))
         self.view_gdal.setVisible(view is not None and view.format == "cog")
         parquet = load is not None and load.format == "parquet"
         self.load_gdal.setVisible(load is not None and not parquet)
-        self.mosaic_gdal.setVisible(only_items(document))
+        self.mosaic_gdal.setVisible(has_item_files(document))
         self.sql_tab.show_document(document)
         self._show_sql_tab()
         self._show_query()
@@ -635,8 +636,10 @@ class DetailsPanel(QScrollArea):
         self.tile_styles.setStyleSheet(f"color: {self._muted()};")
         self.tile_styles.setVisible(bool(styles and archive_urls(document)))
         # The scope limits GeoParquet reads, mosaics, and the walk of a download.
-        self.scope_row.setVisible(has_parquet(loadable) or bool(document.children))
-        self.dates_row.setVisible(only_items(document))
+        self.scope_row.setVisible(
+            has_parquet(loadable) or bool(document.children) or has_item_files(document)
+        )
+        self.dates_row.setVisible(has_item_files(document))
 
     # ---------- rows and columns ----------
 

@@ -287,6 +287,86 @@ def _tiles(root: Path) -> None:
     (folder / "collection.json").write_text(json.dumps(collection))
 
 
+# The years of the yearly collection, and the pixel value of its COGs in each year.
+YEARS = {2020: 30, 2022: 220}
+
+
+def _yearly(root: Path) -> None:
+    """Write a collection of year catalogs, each with the two tiles, and its mirror.
+
+    The collection links the year catalogs, not the items, as in GLC-FCS30D.
+    The mirror rows have no ``self`` link, so each COG href is relative to the
+    mirror file.
+    """
+    import duckdb
+
+    folder = root / "yearly"
+    rows = []
+    for year, value in YEARS.items():
+        start, end = f"{year}-01-01T00:00:00Z", f"{year}-12-31T23:59:59Z"
+        for key, (west, north) in TILES.items():
+            (folder / str(year) / key).mkdir(parents=True)
+            _raster(folder / str(year) / key / f"{key}.tif", west, north, value)
+            bbox = [west, north - 0.64, west + 0.64, north]
+            item = make_item(
+                f"{year}-{key}",
+                bbox,
+                [{"rel": "parent", "href": "../catalog.json"}],
+                geometry=box_polygon(bbox),
+                properties={"datetime": None, "start_datetime": start, "end_datetime": end},
+                assets={
+                    "data": {
+                        "href": f"./{key}.tif",
+                        "type": "image/tiff; application=geotiff; profile=cloud-optimized",
+                        "roles": ["data"],
+                    }
+                },
+            )
+            (folder / str(year) / key / f"{key}.json").write_text(json.dumps(item))
+            rows.append(
+                f"SELECT '{year}-{key}' AS id, "
+                f"{{'xmin': {bbox[0]}::DOUBLE, 'ymin': {bbox[1]}::DOUBLE, "
+                f"'xmax': {bbox[2]}::DOUBLE, 'ymax': {bbox[3]}::DOUBLE}} AS bbox, "
+                f"{{'data': {{'href': './{year}/{key}/{key}.tif', "
+                "'type': 'image/tiff; application=geotiff', 'roles': ['data']}} AS assets, "
+                f"TIMESTAMPTZ '{start}' AS start_datetime, TIMESTAMPTZ '{end}' AS end_datetime"
+            )
+        year_catalog = make_catalog(
+            str(year),
+            other_links=[
+                {"rel": "item", "href": f"./{key}/{key}.json", "title": key} for key in TILES
+            ],
+            title=str(year),
+        )
+        (folder / str(year) / "catalog.json").write_text(json.dumps(year_catalog))
+    con = duckdb.connect()
+    con.execute(
+        f"COPY ({' UNION ALL '.join(rows)}) TO '{folder / 'items.parquet'}' (FORMAT parquet)"
+    )
+    con.close()
+    collection = make_collection(
+        "yearly",
+        other_links=[
+            {"rel": "child", "href": f"./{year}/catalog.json", "title": str(year)} for year in YEARS
+        ],
+        title="Yearly tiles",
+        description="The two tiles in two years, in year catalogs.",
+        license="CC-BY-4.0",
+        extent={
+            "spatial": {"bbox": [[11.0, 44.0, 12.64, 44.64]]},
+            "temporal": {"interval": [["2020-01-01T00:00:00Z", "2022-12-31T23:59:59Z"]]},
+        },
+        assets={
+            "mirror": {
+                "href": "./items.parquet",
+                "type": "application/vnd.apache.parquet",
+                "roles": ["collection-mirror"],
+            }
+        },
+    )
+    (folder / "collection.json").write_text(json.dumps(collection))
+
+
 def _tables(root: Path) -> None:
     """Write CSV files with and without coordinates, and Parquet with no geometry."""
     import duckdb
@@ -408,6 +488,7 @@ def _build(root: Path) -> dict:
     _raster(collection / "relief.tif")
     _parquet(root / "points.parquet")
     _tiles(root)
+    _yearly(root)
     _parquet_items(root)
     _tables(root)
     _images(root, collection)

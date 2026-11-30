@@ -1639,6 +1639,14 @@ msgstr ""
 msgid "To add fewer files, draw a smaller area."
 msgstr "Para añadir menos archivos, dibuje un área más pequeña."
 
+#: portolan_registry_qgis/core/loadable.py
+msgid ""
+"To add the files of every item in the area as one layer, use Add as one "
+"layer above. Or choose a dataset in the tree."
+msgstr ""
+"Para añadir los archivos de todos los ítems del área como una capa, use "
+"Añadir como una capa arriba. O seleccione un conjunto de datos en el árbol."
+
 #. A PMTiles directory is the index that locates the tiles.
 #: portolan_registry_qgis/core/pmtiles.py
 msgid "Truncated directory"
@@ -2015,6 +2023,36 @@ msgid ""
 msgstr ""
 "{task} falló después de terminar la tarea:\n"
 "{trace}"
+
+#: portolan_registry_qgis/gui/loading.py
+#, python-brace-format
+msgid ""
+"{title}: the area has {n} date of the same tiles. The commands use the "
+"latest, {period}. To use another year, set Item dates."
+msgid_plural ""
+"{title}: the area has {n} dates of the same tiles. The commands use the "
+"latest, {period}. To use another year, set Item dates."
+msgstr[0] ""
+"{title}: el área tiene {n} fecha de las mismas teselas. Los comandos usan la"
+" más reciente, {period}. Para usar otro año, defina Fechas de los ítems."
+msgstr[1] ""
+"{title}: el área tiene {n} fechas de las mismas teselas. Los comandos usan "
+"la más reciente, {period}. Para usar otro año, defina Fechas de los ítems."
+
+#: portolan_registry_qgis/gui/loading.py
+#, python-brace-format
+msgid ""
+"{title}: the area has {n} date of the same tiles. The layer shows the "
+"latest, {period}. To add another year, set Item dates."
+msgid_plural ""
+"{title}: the area has {n} dates of the same tiles. The layer shows the "
+"latest, {period}. To add another year, set Item dates."
+msgstr[0] ""
+"{title}: el área tiene {n} fecha de las mismas teselas. La capa muestra la "
+"más reciente, {period}. Para añadir otro año, defina Fechas de los ítems."
+msgstr[1] ""
+"{title}: el área tiene {n} fechas de las mismas teselas. La capa muestra la "
+"más reciente, {period}. Para añadir otro año, defina Fechas de los ítems."
 
 #: portolan_registry_qgis/qgis_io/network.py
 #, python-brace-format

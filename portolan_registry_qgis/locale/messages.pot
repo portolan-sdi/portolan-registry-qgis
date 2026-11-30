@@ -1556,6 +1556,12 @@ msgstr ""
 msgid "To add fewer files, draw a smaller area."
 msgstr ""
 
+#: portolan_registry_qgis/core/loadable.py
+msgid ""
+"To add the files of every item in the area as one layer, use Add as one "
+"layer above. Or choose a dataset in the tree."
+msgstr ""
+
 #. A PMTiles directory is the index that locates the tiles.
 #: portolan_registry_qgis/core/pmtiles.py
 msgid "Truncated directory"
@@ -1906,6 +1912,28 @@ msgid ""
 "{task} failed after the task ended:\n"
 "{trace}"
 msgstr ""
+
+#: portolan_registry_qgis/gui/loading.py
+#, python-brace-format
+msgid ""
+"{title}: the area has {n} date of the same tiles. The commands use the "
+"latest, {period}. To use another year, set Item dates."
+msgid_plural ""
+"{title}: the area has {n} dates of the same tiles. The commands use the "
+"latest, {period}. To use another year, set Item dates."
+msgstr[0] ""
+msgstr[1] ""
+
+#: portolan_registry_qgis/gui/loading.py
+#, python-brace-format
+msgid ""
+"{title}: the area has {n} date of the same tiles. The layer shows the "
+"latest, {period}. To add another year, set Item dates."
+msgid_plural ""
+"{title}: the area has {n} dates of the same tiles. The layer shows the "
+"latest, {period}. To add another year, set Item dates."
+msgstr[0] ""
+msgstr[1] ""
 
 #: portolan_registry_qgis/qgis_io/network.py
 #, python-brace-format

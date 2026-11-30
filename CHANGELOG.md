@@ -8,6 +8,8 @@
 - The star next to a collection name adds it to **Favorites**. **Recent** lists the last 10 collections you opened. Both lists show above the publishers, and QGIS keeps them between sessions.
 - **Columns** in the details lists the name, type, and description of each column from `table:columns`.
 - The default registry URL is `https://registry.portolan-sdi.org/v0.1/catalogs.json`. A saved `PortolanRegistry/registry_url` still applies.
+- **Add as one layer** works for a catalog or collection with a stac-geoparquet mirror of its items, at any depth. The mirror is a `collection-mirror` asset or a `rel: items` link to a Parquet file. A collection of year catalogs, such as GLC-FCS30D, now adds as one layer.
+- When the same tiles repeat at many dates, **Add as one layer** and **Copy as GDAL command** keep the latest date in **Item dates**. The message bar names the date. Set **Item dates** to add another year.
 
 ## 0.3.1 - 2026-10-20
 

@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import functools
 import json
+from datetime import UTC, datetime
 from http.server import SimpleHTTPRequestHandler
 
 import pytest
 
 from portolan_registry_qgis.core import mirror, parquet_query
-from portolan_registry_qgis.core.dates import DateRange
+from portolan_registry_qgis.core.dates import DASH, DateRange
 from portolan_registry_qgis.core.geoparquet import plan_read
 from portolan_registry_qgis.core.scope import Everything, MapView, Wanted
 from portolan_registry_qgis.core.stac import Asset, read_document
@@ -47,6 +48,26 @@ def test_mirror_href():
     }
     assert mirror.mirror_href(_collection(assets=assets)) == f"{BASE}/items.parquet"
     assert mirror.mirror_href(_collection()) is None
+
+
+def _linked(*links):
+    return read_document(
+        {"type": "Catalog", "id": "event", "links": list(links)}, f"{BASE}/catalog.json"
+    )
+
+
+def test_mirror_href_reads_a_parquet_items_link():
+    parquet = {"rel": "items", "href": "./items.parquet", "type": "application/vnd.apache.parquet"}
+    untyped = {"rel": "items", "href": "./index.parquet"}
+    endpoint = {"rel": "items", "href": "./items", "type": "application/geo+json"}
+    assert mirror.mirror_href(_linked(parquet)) == f"{BASE}/items.parquet"
+    assert mirror.mirror_href(_linked(untyped)) == f"{BASE}/index.parquet"
+    assert mirror.mirror_href(_linked(endpoint)) is None
+    # The asset comes before the link.
+    assets = {"mirror": {"href": "./asset.parquet", "roles": ["collection-mirror"]}}
+    assert mirror.mirror_href(_collection(assets=assets, links=[parquet])) == (
+        f"{BASE}/asset.parquet"
+    )
 
 
 def test_item_documents_come_from_the_item_links():
@@ -132,19 +153,29 @@ def test_self_href_that_cannot_resolve(monkeypatch):
     assert mirror.self_href([{"rel": "self", "href": "a.json"}], BASE) is None
 
 
-def test_row_href():
+def test_row_file():
     url = f"{BASE}/items.parquet"
     assets = json.dumps({"image": {"href": "./a.tif", "type": COG, "roles": ["data"]}})
-    row = (11.0, 44.0, 11.64, 44.64, assets, "[]", "a")
+    row = (11.0, 44.0, 11.64, 44.64, 0.0, 86400.0, assets, "[]", "a")
     items = {"a": f"{BASE}/a/a.json"}
-    assert mirror.row_href(row, url, Everything(), items) == f"{BASE}/a/a.tif"
-    assert mirror.row_href(row, url, Everything(), {}) == f"{BASE}/a.tif"
+    found = mirror.row_file(row, url, Everything(), items)
+    assert found == mirror.ItemFile(
+        f"{BASE}/a/a.tif",
+        (11.0, 44.0, 11.64, 44.64),
+        datetime(1970, 1, 1, tzinfo=UTC),
+        datetime(1970, 1, 2, tzinfo=UTC),
+    )
+    against_file = mirror.row_file(row, url, Everything(), {})
+    assert against_file is not None
+    assert against_file.href == f"{BASE}/a.tif"
     # A row out of the scope gives nothing. The query keeps rows across 180°.
-    assert mirror.row_href(row, url, EAST_AREA, items) is None
-    # A row with no bbox numbers and no ID stays, against the file.
-    blank = (None, None, None, None, assets, "not json", None)
-    assert mirror.row_href(blank, url, EAST_AREA, items) == f"{BASE}/a.tif"
-    assert mirror.row_href((*row[:4], "[]", None, "a"), url, Everything(), items) is None
+    assert mirror.row_file(row, url, EAST_AREA, items) is None
+    # A row with no bbox numbers, no dates, and no ID stays, against the file.
+    blank = (None, None, None, None, None, None, assets, "not json", None)
+    assert mirror.row_file(blank, url, EAST_AREA, items) == mirror.ItemFile(
+        f"{BASE}/a.tif", None, None, None
+    )
+    assert mirror.row_file((*row[:6], "[]", None, "a"), url, Everything(), items) is None
 
 
 @pytest.fixture(scope="module")
@@ -201,22 +232,24 @@ class _QuietHandler(SimpleHTTPRequestHandler):
         pytest.param(TRIANGLE, ("a",), id="triangle"),
     ],
 )
-def test_mirror_hrefs(con, served, scope, keys):
+def test_mirror_files(con, served, scope, keys):
     items = {"a": f"{served}/a/a.json", "b": f"{served}/b/b.json"}
-    hrefs = mirror.mirror_hrefs(con, f"{served}/items.parquet", Wanted(scope), items=items)
-    assert hrefs == [f"{served}/{key}/{key}.tif" for key in keys]
+    files = mirror.mirror_files(con, f"{served}/items.parquet", Wanted(scope), items=items)
+    assert [file.href for file in files] == [f"{served}/{key}/{key}.tif" for key in keys]
+    # The fixture items have no dates.
+    assert all(file.start is None and file.end is None for file in files)
 
 
 def test_a_mirror_without_self_links_resolves_against_the_items(con, served):
     # The GHSL mirror stores "./<file>.tif" relative to each item and no self
     # link. Resolved against the mirror file, the href gave HTTP 404.
-    wrong = mirror.mirror_hrefs(con, f"{served}/items.parquet", Wanted(Everything()))
-    assert wrong == [f"{served}/a.tif", f"{served}/b/b.tif"]
+    wrong = mirror.mirror_files(con, f"{served}/items.parquet", Wanted(Everything()))
+    assert [file.href for file in wrong] == [f"{served}/a.tif", f"{served}/b/b.tif"]
 
 
 def test_a_file_that_is_not_stac_geoparquet(con, served):
     with pytest.raises(ValueError, match="no bbox or assets"):
-        mirror.mirror_hrefs(con, f"{served}/plain.parquet", Wanted(Everything()))
+        mirror.mirror_files(con, f"{served}/plain.parquet", Wanted(Everything()))
 
 
 def test_skipped_path():
@@ -309,3 +342,116 @@ def test_mirror_query_keeps_the_items_in_the_dates(tmp_path, dates, keys):
     sql, params = mirror.mirror_query(plan, Everything(), dates)
     found = [row[-1] for row in con.execute(sql, [path, *params]).fetchall()]
     assert found == keys
+
+
+def test_mirror_query_selects_the_start_and_end_of_each_item(tmp_path):
+    con, path = _dated_items(tmp_path)
+    sql, params = mirror.mirror_query(parquet_query.read_plan(con, path), Everything())
+    dates = {row[-1]: (row[4], row[5]) for row in con.execute(sql, [path, *params]).fetchall()}
+    june_2010 = datetime(2010, 6, 1, tzinfo=UTC).timestamp()
+    assert dates["old"] == (june_2010, june_2010)
+    assert dates["span"] == (
+        datetime(2015, 1, 1, tzinfo=UTC).timestamp(),
+        datetime(2021, 1, 1, tzinfo=UTC).timestamp(),
+    )
+    assert dates["undated"] == (None, None)
+    # A file with no date column selects NULL for both.
+    undated = _plan(bbox=STRUCT_BBOX, assets="JSON")
+    assert ", NULL, NULL, to_json(assets)" in mirror.mirror_query(undated, Everything())[0]
+
+
+def _file(key, bbox, start=None, end=None):
+    return mirror.ItemFile(f"{BASE}/{key}.tif", bbox, start, end)
+
+
+def _year(year):
+    return (
+        datetime(year, 1, 1, tzinfo=UTC),
+        datetime(year, 12, 31, 23, 59, 59, tzinfo=UTC),
+    )
+
+
+WORLD = (-180.0, -39.0, 180.0, 35.0)
+TILES = [(float(west), 0.0, float(west) + 5.0, 5.0) for west in (0, 5, 10)]
+
+
+def test_latest_period_keeps_the_latest_year_of_a_global_stack():
+    files = [_file(f"extent-{year}", WORLD, *_year(year)) for year in (1996, 2025, 2010)]
+    period = mirror.latest_period(files)
+    assert period.files == (files[1],)
+    assert period.dates == 3
+    assert period.label == "2025"
+
+
+def test_latest_period_keeps_every_tile_of_the_latest_year():
+    files = [
+        _file(f"{year}-{index}", tile, *_year(year))
+        for year in (2020, 2022)
+        for index, tile in enumerate(TILES)
+    ]
+    period = mirror.latest_period(files)
+    assert period.files == tuple(files[3:])
+    assert period.dates == 2
+    assert period.label == "2022"
+
+
+def test_latest_period_leaves_tiles_with_their_own_dates():
+    # Elevation tiles: each footprint once, each with its own acquisition date.
+    files = [
+        _file(str(index), tile, datetime(2011 + index, 3, 4, tzinfo=UTC))
+        for index, tile in enumerate(TILES)
+    ]
+    period = mirror.latest_period(files)
+    assert period.files == tuple(files)
+    assert period.dates == 1
+    assert period.label == ""
+
+
+def test_latest_period_of_scenes_on_two_days():
+    first = datetime(2026, 8, 1, 10, tzinfo=UTC)
+    second = datetime(2026, 8, 11, 14, 44, tzinfo=UTC)
+    files = [_file("before", TILES[0], first), _file("after", TILES[0], second)]
+    period = mirror.latest_period(files)
+    assert period.files == (files[1],)
+    assert period.label == "2026-08-11"
+
+
+def test_latest_period_puts_undated_files_first():
+    files = [_file("undated", WORLD), _file("dated", WORLD, *_year(2001))]
+    period = mirror.latest_period(files)
+    assert period.files == (files[1],)
+    assert period.dates == 2
+
+
+def test_latest_period_of_one_file_and_of_files_without_a_bbox():
+    one = [_file("a", WORLD, *_year(2001))]
+    assert mirror.latest_period(one) == mirror.Period(tuple(one), 1, "")
+    # Files without a bbox cannot repeat a footprint.
+    boxless = [_file("a", None, *_year(2001)), _file("b", None, *_year(2002))]
+    assert mirror.latest_period(boxless).files == tuple(boxless)
+    assert mirror.latest_period([]) == mirror.Period((), 1, "")
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "label"),
+    [
+        pytest.param(*_year(1985), "1985", id="one-year"),
+        pytest.param(_year(2000)[0], _year(2004)[1], f"2000{DASH}2004", id="five-years"),
+        pytest.param(
+            datetime(2018, 1, 1, tzinfo=UTC),
+            datetime(2019, 1, 1, tzinfo=UTC),
+            "2018",
+            id="to-jan-1",
+        ),
+        pytest.param(
+            datetime(2024, 1, 1, tzinfo=UTC),
+            datetime(2024, 3, 31, tzinfo=UTC),
+            f"2024-01-01{DASH}2024-03-31",
+            id="quarter",
+        ),
+        pytest.param(datetime(2026, 8, 11, 14, tzinfo=UTC), None, "2026-08-11", id="moment"),
+        pytest.param(None, None, "", id="undated"),
+    ],
+)
+def test_period_label(start, end, label):
+    assert mirror.period_label(start, end) == label

@@ -7,6 +7,7 @@ from http.server import SimpleHTTPRequestHandler
 import pytest
 
 from portolan_registry_qgis.core import parquet_query, registry
+from portolan_registry_qgis.core.stac import read_document
 from scripts import sweep_registry
 from tests.loopback import base_url, serve
 
@@ -64,3 +65,59 @@ def test_unexpected_check_error_propagates():
 
     with pytest.raises(RuntimeError):
         sweep_registry.Sweep("sample", 1, None).record("catalog.json", "read", crash)
+
+
+def _yearly_mirror(con, path, years):
+    """Write a stac-geoparquet mirror of one global COG for each year in ``years``."""
+    selects = [
+        f"SELECT 'extent-{year}' AS id, "
+        "{'xmin': -180.0::DOUBLE, 'ymin': -39.0::DOUBLE, 'xmax': 180.0::DOUBLE, "
+        "'ymax': 35.0::DOUBLE} AS bbox, "
+        f"{{'data': {{'href': 'https://x.test/extent-{year}.tif', "
+        "'type': 'image/tiff; application=geotiff', 'roles': ['data']}} AS assets, "
+        f"TIMESTAMPTZ '{year}-01-01 00:00:00+00' AS start_datetime, "
+        f"TIMESTAMPTZ '{year}-12-31 23:59:59+00' AS end_datetime"
+        for year in years
+    ]
+    con.execute(f"COPY ({' UNION ALL '.join(selects)}) TO '{path}' (FORMAT parquet)")
+
+
+def _collection():
+    return read_document(
+        {"type": "Collection", "id": "extent", "links": []}, "https://x.test/collection.json"
+    )
+
+
+def test_one_layer_keeps_the_latest_date_and_probes_its_file(tmp_path, monkeypatch):
+    pytest.importorskip("duckdb")
+    path = tmp_path / "items.parquet"
+    _yearly_mirror(parquet_query.connection(), path, (2019, 2020, 2021))
+    sweep = sweep_registry.Sweep("sample", 1, parquet_query.connection())
+    probed = []
+
+    def probe(url, kind):
+        probed.append((url, kind))
+        return "ok"
+
+    monkeypatch.setattr(sweep, "probe", probe)
+
+    detail = sweep.one_layer(_collection(), str(path))
+
+    assert detail == "3 files, 3 dates, kept 2021; first file ok"
+    assert probed == [("https://x.test/extent-2021.tif", "cog")]
+
+
+def test_one_layer_fails_for_a_mirror_without_files(tmp_path):
+    pytest.importorskip("duckdb")
+    path = tmp_path / "items.parquet"
+    parquet_query.connection().execute(
+        "COPY (SELECT 'x' AS id, {'xmin': 0.0, 'ymin': 0.0, 'xmax': 1.0, 'ymax': 1.0} AS bbox, "
+        f"{{'a': {{'href': 'README.md'}}}} AS assets) TO '{path}' (FORMAT parquet)"
+    )
+    sweep = sweep_registry.Sweep("sample", 1, parquet_query.connection())
+    document = _collection()
+
+    sweep.record(document.href, "one layer", lambda: sweep.one_layer(document, str(path)))
+
+    assert sweep.results[-1].ok is False
+    assert "no item file" in sweep.results[-1].detail

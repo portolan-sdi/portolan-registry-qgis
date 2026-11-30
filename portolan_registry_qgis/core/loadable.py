@@ -15,6 +15,7 @@ from portolan_registry_qgis.core.hrefs import (
     vsicurl_path,
 )
 from portolan_registry_qgis.core.i18n import N_, _, count, ngettext, number
+from portolan_registry_qgis.core.mirror import mirror_href
 from portolan_registry_qgis.core.scope import Everything
 from portolan_registry_qgis.core.stac import PREFERRED_FORMATS
 
@@ -73,6 +74,15 @@ class ButtonState:
 def only_items(document: Document) -> bool:
     """Return whether every child of ``document`` is an item."""
     return bool(document.children) and all(node.kind == "item" for node in document.children)
+
+
+def has_item_files(document: Document) -> bool:
+    """Return whether "Add as one layer" can find the items of ``document``.
+
+    It can when every child is an item, or when a stac-geoparquet mirror
+    lists the items at any depth below the document.
+    """
+    return only_items(document) or mirror_href(document) is not None
 
 
 def first(loadable: tuple[Loadable, ...], formats: tuple[str, ...]) -> Loadable | None:
@@ -225,7 +235,7 @@ def button_state(
         load=load is not None
         and is_readable(load, document)
         and (load.format != "parquet" or ready),
-        mosaic=document is not None and only_items(document) and ready and not busy,
+        mosaic=document is not None and has_item_files(document) and ready and not busy,
         download_selected=selected and not busy,
         download_all=document is not None and not busy and ready,
     )
@@ -245,6 +255,11 @@ def files_hint(document: Document | None, rows: int) -> str:
         )
     if rows:
         return ""
+    if has_item_files(document):
+        return _(
+            "To add the files of every item in the area as one layer, use Add as one layer "
+            "above. Or choose a dataset in the tree."
+        )
     if document.children:
         return _("This entry has no files of its own. Choose a dataset in the tree.")
     return _("This entry lists no files QGIS can open.")

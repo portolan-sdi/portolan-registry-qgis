@@ -32,8 +32,15 @@ sys.path.insert(0, str(ROOT))
 from portolan_registry_qgis.core import parquet_query, registry, style  # noqa: E402
 from portolan_registry_qgis.core.download import files_of  # noqa: E402
 from portolan_registry_qgis.core.loadable import pick_targets, reads_items  # noqa: E402
-from portolan_registry_qgis.core.mirror import item_href, mirror_href  # noqa: E402
-from portolan_registry_qgis.core.stac import Document, read_document  # noqa: E402
+from portolan_registry_qgis.core.mirror import (  # noqa: E402
+    item_documents,
+    item_href,
+    latest_period,
+    mirror_files,
+    mirror_href,
+)
+from portolan_registry_qgis.core.scope import Everything, Wanted  # noqa: E402
+from portolan_registry_qgis.core.stac import Document, asset_format, read_document  # noqa: E402
 
 TIMEOUT = 30
 USER_AGENT = "portolan-registry-qgis-sweep"
@@ -149,15 +156,39 @@ class Sweep:
     def check(self, document: Document, raw: dict[str, Any]) -> None:
         """Run every check that applies to one document."""
         self.raw_hrefs(document, raw)
+        mirror = mirror_href(document)
+        if mirror:
+            self.record(document.href, "one layer", lambda: self.one_layer(document, mirror))
         if document.kind == "catalog":
             return
         self.targets(document)
         self.styles(document)
         self.thumbnail(document)
         self.downloads(document)
-        mirror = mirror_href(document)
         if mirror:
             self.record(document.href, "mirror", lambda: self.parquet(mirror))
+
+    def one_layer(self, document: Document, mirror: str) -> str:
+        """List the item files through the mirror as "Add as one layer" does, and probe one."""
+        import duckdb
+
+        try:
+            files = mirror_files(
+                cast("parquet_query.Connection", self.con),
+                mirror,
+                Wanted(Everything()),
+                items=item_documents(document),
+            )
+        except duckdb.Error as error:
+            raise ValueError(str(error)) from error
+        if not files:
+            msg = "the mirror lists no item file"
+            raise ValueError(msg)
+        period = latest_period(files)
+        first = period.files[0]
+        probed = self.probe(first.href, asset_format(first.href, None) or "file")
+        kept = f", kept {period.label}" if period.dates > 1 else ""
+        return f"{len(files)} files, {period.dates} dates{kept}; first file {probed}"
 
     def raw_hrefs(self, document: Document, raw: dict[str, Any]) -> None:
         """Flag the assets the plugin drops, and a collection with nothing to load."""

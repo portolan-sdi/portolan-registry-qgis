@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import tempfile
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -61,3 +62,37 @@ def test_split_files_divides_the_files_in_order(files: list[str]) -> None:
     assert all(href.endswith(".parquet") for href in tables)
     assert cogs == [href for href in hrefs if href in cogs]
     assert tables == [href for href in hrefs if href in tables]
+
+
+# A few footprints and a few years, so stacks are common.
+footprints = st.sampled_from([(0.0, 0.0, 5.0, 5.0), (5.0, 0.0, 10.0, 5.0), None])
+years = st.one_of(st.none(), st.integers(2000, 2003))
+
+
+@st.composite
+def item_files(draw: st.DrawFn) -> list[mirror.ItemFile]:
+    """Draw item files with repeated footprints and dates, each with its own href."""
+    drawn = draw(st.lists(st.tuples(footprints, years), min_size=1, max_size=10))
+    files = []
+    for index, (bbox, year) in enumerate(drawn):
+        start = None if year is None else datetime(year, 1, 1, tzinfo=UTC)
+        end = None if year is None else datetime(year, 12, 31, 23, 59, 59, tzinfo=UTC)
+        files.append(mirror.ItemFile(f"https://x.test/{index}.tif", bbox, start, end))
+    return files
+
+
+@given(item_files())
+def test_latest_period_keeps_one_date_of_each_stacked_footprint(
+    files: list[mirror.ItemFile],
+) -> None:
+    period = mirror.latest_period(files)
+    assert period.files
+    assert set(period.files) <= set(files)
+    assert [file for file in files if file in period.files] == list(period.files)
+    seen: dict[object, set[object]] = {}
+    for file in period.files:
+        if file.bbox is not None:
+            seen.setdefault(file.bbox, set()).add((file.start, file.end))
+    assert all(len(dates) == 1 for dates in seen.values())
+    if period.dates == 1:
+        assert period.files == tuple(files)

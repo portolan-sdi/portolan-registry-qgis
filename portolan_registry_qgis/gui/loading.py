@@ -42,12 +42,36 @@ CONFIRM_FEATURES = 1_000_000
 # A mosaic of more than this many files asks first. GDAL opens each file to
 # write the VRT.
 CONFIRM_FILES = 500
+# What a stack-of-dates notice says the plugin did with the latest date.
+STACK_LAYER = "layer"
+STACK_COMMANDS = "commands"
 
 
 def zoomed(message: str, *, moved: bool) -> str:
     """Return ``message``, and the note that the map moved when ``moved`` is True."""
     moved_message = _("The map moved to show it.")
     return f"{message} {moved_message}" if moved else message
+
+
+def stack_notice(stack: str, title: str, period: mirror.Period) -> str:
+    """Return the notice that a layer or the mosaic commands keep the latest date of a stack."""
+    if stack == STACK_COMMANDS:
+        text = ngettext(
+            "{title}: the area has {n} date of the same tiles. The commands use the "
+            "latest, {period}. To use another year, set Item dates.",
+            "{title}: the area has {n} dates of the same tiles. The commands use the "
+            "latest, {period}. To use another year, set Item dates.",
+            period.dates,
+        )
+    else:
+        text = ngettext(
+            "{title}: the area has {n} date of the same tiles. The layer shows the "
+            "latest, {period}. To add another year, set Item dates.",
+            "{title}: the area has {n} dates of the same tiles. The layer shows the "
+            "latest, {period}. To add another year, set Item dates.",
+            period.dates,
+        )
+    return text.format(n=number(period.dates), title=title, period=period.label)
 
 
 def duckdb_ready(parent: QWidget) -> bool:
@@ -375,7 +399,11 @@ class Loader:
 
         def found(result: object, error: BaseException | None, *, cancelled: bool) -> None:
             hrefs = self._mosaic_files(
-                result, error, title, cancelled=cancelled, confirm=not tables_only
+                result,
+                error,
+                title,
+                cancelled=cancelled,
+                stack=None if tables_only else STACK_LAYER,
             )
             cogs, tables = mirror.split_files(hrefs or [])
             if tables_only:
@@ -400,8 +428,8 @@ class Loader:
         """Find the files of the items of ``document`` in ``scope``, then call ``found``."""
         wanted = Wanted(scope, self.dates)
 
-        def find(task: Any, executor: Executor) -> list[str]:
-            return mosaic.item_hrefs_in(
+        def find(task: Any, executor: Executor) -> list[mirror.ItemFile]:
+            return mosaic.item_files_in(
                 document, wanted, fetch_document, executor, cancelled=task.isCanceled
             )
 
@@ -414,14 +442,22 @@ class Loader:
         )
 
     def list_item_files(
-        self, document: Document, scope: Scope, on_files: Callable[[list[str]], None]
+        self,
+        document: Document,
+        scope: Scope,
+        on_files: Callable[[list[str]], None],
+        *,
+        stack: str | None = None,
     ) -> None:
-        """List the files of the items of ``document`` in ``scope``, then give them to ``on_files``."""
+        """List the files of the items of ``document`` in ``scope``, then give them to ``on_files``.
+
+        With ``stack``, a stack of dates keeps its latest date, as in ``_mosaic_files``.
+        """
         title = document.title
 
         def found(result: object, error: BaseException | None, *, cancelled: bool) -> None:
             self._tasks.finish(Busy.MOSAIC)
-            hrefs = self._mosaic_files(result, error, title, cancelled=cancelled, confirm=False)
+            hrefs = self._mosaic_files(result, error, title, cancelled=cancelled, stack=stack)
             if hrefs is not None:
                 on_files(hrefs)
 
@@ -434,11 +470,13 @@ class Loader:
         title: str,
         *,
         cancelled: bool,
-        confirm: bool = True,
+        stack: str | None = None,
     ) -> list[str] | None:
         """Return the files of a mosaic search, or None when the mosaic stops.
 
-        The method says why the mosaic stops. ``confirm`` asks before a mosaic of many files.
+        The method says why the mosaic stops. With ``stack``, a stack of dates
+        keeps its latest date, and a notice says so for a layer or for the
+        commands. A layer asks first when it has many files.
         """
         # A cancelled walk returns the partial list it has. Drop it.
         if cancelled:
@@ -456,10 +494,17 @@ class Loader:
                 _("No file of {title} lies in the chosen area.").format(title=title)
             )
             return None
-        if confirm and len(result) > CONFIRM_FILES and not self._confirm_mosaic(title, len(result)):
+        files = list(result)
+        if stack is not None:
+            period = mirror.latest_period(files)
+            files = list(period.files)
+            if period.dates > 1:
+                self._messages.info(stack_notice(stack, title, period))
+        confirm = stack == STACK_LAYER
+        if confirm and len(files) > CONFIRM_FILES and not self._confirm_mosaic(title, len(files)):
             self._messages.info(_("Did not add {title}.").format(title=title))
             return None
-        return result
+        return [file.href for file in files]
 
     def _confirm_mosaic(self, title: str, files: int) -> bool:
         lie = ngettext(

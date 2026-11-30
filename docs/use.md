@@ -22,7 +22,7 @@ The search reads `collections.parquet`, the catalog index that the registry publ
 
 **Dates…** next to **In map extent** opens a choice of years. Set **From**, **To**, or both. The search keeps each collection whose temporal extent overlaps the years. It also keeps a collection with no dates, unless you clear **Keep undated data**. The button then shows the range, such as **Dates: 2020–**, and **Clear** removes it. A range of years with an empty box lists every collection from those years.
 
-The same years apply inside a collection of items. **Item dates** under **Add to map** shows them, and changes them too. **All files**, **Add as one layer**, and **Download** keep only the items whose `datetime`, or `start_datetime` and `end_datetime`, overlap the range.
+The same years apply inside a collection of items, and inside a collection whose stac-geoparquet mirror lists its items. **Item dates** under **Add to map** shows them, and changes them too. **All files**, **Add as one layer**, and **Download** keep only the items whose `datetime`, or `start_datetime` and `end_datetime`, overlap the range.
 
 ### Favorites and recent collections
 
@@ -37,6 +37,8 @@ The list shows 25 publishers at a time. Select **Show 25 more** at the end of th
 Select a publisher to open its catalog. The header shows the catalog, and the tree below lists its collections. Each collection shows its own icon when the catalog publishes one. The tree lists 50 entries at a time, with a **Show 50 more** row for the rest. **All publishers** goes back to the list.
 
 A collection whose children are all items, such as a set of image tiles, shows one row such as **240 files** instead of one row per item. Select the collection or that row, then use **Add as one layer** under **Add to map**. **All files** lists the data file of each item, such as a COG or a GeoParquet file, 50 at a time, with a **Show more** row. Select one to add or download that file alone.
+
+Some collections keep their items in sub-catalogs, such as one catalog for each year. The tree shows those sub-catalogs. When the collection has a stac-geoparquet mirror of its items, select the collection and use **Add as one layer** to add the items of every sub-catalog at once.
 
 ## See the details
 
@@ -122,7 +124,7 @@ A saved project keeps the filter, the columns, and your SQL. SQL in a project ca
 
 ## Repeat a load outside QGIS
 
-The small arrow next to **View on map** for a COG, next to **Load full data** for a FlatGeobuf, GeoJSON, or CSV file, and next to **Add as one layer** opens **Copy as GDAL command**. The command does the same work outside QGIS with `gdal_translate`, `ogr2ogr`, or `gdalbuildvrt` and `gdalwarp`. For a mosaic, the plugin first finds the COGs in the area of interest, as **Add as one layer** does, and the commands write the area to `clip.geojson` for the cut.
+The small arrow next to **View on map** for a COG, next to **Load full data** for a FlatGeobuf, GeoJSON, or CSV file, and next to **Add as one layer** opens **Copy as GDAL command**. The command does the same work outside QGIS with `gdal_translate`, `ogr2ogr`, or `gdalbuildvrt` and `gdalwarp`. For a mosaic, the plugin first finds the COGs in the area of interest, as **Add as one layer** does, with the same latest date of a stack. The commands write the area to `clip.geojson` for the cut.
 
 ## Load partitioned GeoParquet
 
@@ -134,11 +136,13 @@ PMTiles layers read through a loopback server that the plugin runs on `127.0.0.1
 
 ## Add the files of many items as one layer
 
-For a collection whose children are all items, **Add to map** shows **Add as one layer**. The plugin finds the items that intersect the area of interest and fall in the **Item dates**, and reads the first COG of each item, else its GeoParquet file. DuckDB copies GeoParquet items into one GeoPackage, as **Load full data** does. For COG items, the plugin builds a GDAL VRT. With a map extent or an area, the VRT clips the mosaic to it. The layer then shows only the pixels inside. The clip keeps the CRS and the pixels of the COGs. QGIS adds the VRT as one raster layer and reads only the tiles on screen.
+For a collection whose children are all items, **Add to map** shows **Add as one layer**. The button also shows for a catalog or collection with a stac-geoparquet mirror of its items, at any depth below it. The mirror is a `collection-mirror` asset, or a `rel: items` link to a Parquet file. The plugin finds the items that intersect the area of interest and fall in the **Item dates**, and reads the first COG of each item, else its GeoParquet file. DuckDB copies GeoParquet items into one GeoPackage, as **Load full data** does. For COG items, the plugin builds a GDAL VRT. With a map extent or an area, the VRT clips the mosaic to it. The layer then shows only the pixels inside. The clip keeps the CRS and the pixels of the COGs. QGIS adds the VRT as one raster layer and reads only the tiles on screen.
 
 While GDAL opens the COGs, the bar shows the share of files opened and the time left.
 
-When the collection has a `collection-mirror` asset in stac-geoparquet, DuckDB reads the item extents from it in one query. Without it, or without DuckDB, the plugin reads each item document. Above 500 files, the window asks first, because GDAL opens each file to build the VRT.
+When the collection has a stac-geoparquet mirror, DuckDB reads the item extents and dates from it in one query. Without it, or without DuckDB, the plugin reads each item document, down through the sub-catalogs. Above 500 files, the window asks first, because GDAL opens each file to build the VRT.
+
+Some collections repeat the same tiles at many dates, such as one world map for each year. One layer can show only one date at each place. When an item footprint repeats at different dates, **Add as one layer** keeps the latest date in the **Item dates** range. The message bar names that date and the number of dates. To add another year, set **From** and **To** in **Item dates** to that year. Tiles that each cover their own area, with different dates, all stay in the mosaic.
 
 The VRT goes into the same scratch folder as the GeoPackages, and the plugin deletes it with the last layer that reads it. A saved project keeps the COG URLs and the clip, and the plugin builds the VRT again when the project opens.
 

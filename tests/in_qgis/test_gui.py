@@ -1115,6 +1115,56 @@ def test_item_collection_adds_one_mosaic(iface, server, catalog):
     window.disconnect_canvas()
 
 
+def show_yearly(iface, server, catalog):
+    """Show the collection whose items sit in year catalogs, and wait for its mosaic button."""
+    window = open_window(iface, server, catalog)
+    open_catalog(window)
+    href = f"{catalog['base']}/yearly/collection.json"
+    window.show_document(read_document(network.fetch_json(href), href))
+    wait_for(window.details.mosaic_button.isEnabled)
+    return window
+
+
+def _yearly_sources(catalog, year):
+    return [f"{catalog['base']}/yearly/{year}/{key}/{key}.tif" for key in ("a", "b")]
+
+
+def test_year_catalogs_add_the_latest_year_as_one_layer(iface, server, catalog):
+    window = show_yearly(iface, server, catalog)
+    details = window.details
+    # The mirror lists the items below the year catalogs.
+    assert not details.mosaic_button.isHidden()
+    assert not details.mosaic_gdal.isHidden()
+    assert not details.dates_row.isHidden()
+    assert "Add as one layer" in details.no_assets.text()
+    details.scope_picker.choose(EVERYTHING)
+    details.mosaic_button.click()
+    wait_for(lambda: len(QgsProject.instance().mapLayers()) == 1, timeout=60)
+    (layer,) = QgsProject.instance().mapLayers().values()
+    assert sorted(mosaic.sources(layer)) == _yearly_sources(catalog, 2022)
+    notice = "the area has 2 dates of the same tiles. The layer shows the latest, 2022."
+    assert any(notice in item.text() for item in iface.bar.items())
+    window.disconnect_canvas()
+
+
+def test_item_dates_choose_another_year_of_the_stack(iface, server, catalog):
+    window = show_yearly(iface, server, catalog)
+    details = window.details
+    details.item_dates.start.setValue(2020)
+    details.item_dates.end.setValue(2020)
+    details.scope_picker.choose(EVERYTHING)
+    wait_for(details.mosaic_button.isEnabled)
+    iface.bar.clearWidgets()
+    details.mosaic_button.click()
+    wait_for(lambda: len(QgsProject.instance().mapLayers()) == 1, timeout=60)
+    (layer,) = QgsProject.instance().mapLayers().values()
+    assert sorted(mosaic.sources(layer)) == _yearly_sources(catalog, 2020)
+    # One year in the range is no stack, so no notice shows.
+    assert not any("dates of the same tiles" in item.text() for item in iface.bar.items())
+    details.item_dates.clear.click()
+    window.disconnect_canvas()
+
+
 def open_item_files(iface, server, catalog):
     """Open the "2 files" row of the tiles catalog, and wait until a mosaic can start."""
     window, collection = open_tiles(iface, server, catalog)
@@ -1216,7 +1266,7 @@ def _held_search(monkeypatch):
             time.sleep(0.01)
         return []
 
-    monkeypatch.setattr(mosaic, "item_hrefs_in", held)
+    monkeypatch.setattr(mosaic, "item_files_in", held)
     return searching
 
 

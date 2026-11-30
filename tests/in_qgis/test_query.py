@@ -19,7 +19,7 @@ from portolan_registry_qgis.core.query import (
     Query,
 )
 from portolan_registry_qgis.gui import sql_prompt
-from portolan_registry_qgis.gui.scope import MAP_VIEW
+from portolan_registry_qgis.gui.scope import EVERYTHING, MAP_VIEW
 from portolan_registry_qgis.qgis_io import parquet_layer
 from portolan_registry_qgis.qgis_io.filter_expression import FilterError, parse_filter
 
@@ -29,6 +29,7 @@ from .test_gui import (
     open_collection,
     open_tiles,
     open_window,
+    show_yearly,
 )
 
 # The attribute columns of the points file, in file order.
@@ -264,6 +265,14 @@ def test_the_download_keeps_the_choice(iface, server, catalog, tmp_path, asked):
 # ---------- GDAL commands ----------
 
 
+def _copied_mosaic_commands(details):
+    """Trigger Copy as GDAL command for the mosaic, and return the copied text."""
+    QApplication.clipboard().clear()
+    details.copy_mosaic_gdal.trigger()
+    wait_for(lambda: "gdalbuildvrt" in QApplication.clipboard().text(), timeout=60)
+    return QApplication.clipboard().text()
+
+
 def test_the_mosaic_menu_copies_the_gdal_commands(iface, server, catalog):
     window, collection = open_tiles(iface, server, catalog)
     window.catalog_tree.tree.setCurrentItem(collection.child(0))
@@ -274,13 +283,23 @@ def test_the_mosaic_menu_copies_the_gdal_commands(iface, server, catalog):
     assert details.copy_mosaic_gdal.text() == "Copy as GDAL command"
     iface.canvas.setExtent(QgsRectangle(10.9, 43.9, 11.5, 44.7))
     details.scope_picker.choose(MAP_VIEW)
-    QApplication.clipboard().clear()
-    details.copy_mosaic_gdal.trigger()
-    wait_for(lambda: "gdalbuildvrt" in QApplication.clipboard().text(), timeout=60)
-    text = QApplication.clipboard().text()
+    text = _copied_mosaic_commands(details)
     assert f"/vsicurl/{catalog['base']}/tiles/a/a.tif" in text
     assert "/b.tif" not in text
     assert any("mosaic of 1 file" in item.text() for item in iface.bar.items())
+    window.disconnect_canvas()
+
+
+def test_the_mosaic_commands_use_the_latest_year_of_a_stack(iface, server, catalog):
+    window = show_yearly(iface, server, catalog)
+    details = window.details
+    assert not details.mosaic_gdal.isHidden()
+    details.scope_picker.choose(EVERYTHING)
+    text = _copied_mosaic_commands(details)
+    assert f"/vsicurl/{catalog['base']}/yearly/2022/a/a.tif" in text
+    assert "/2020/" not in text
+    notice = "The commands use the latest, 2022."
+    assert any(notice in item.text() for item in iface.bar.items())
     window.disconnect_canvas()
 
 

@@ -529,6 +529,16 @@ msgstr "Fechas: {range}"
 msgid "Dates…"
 msgstr "Fechas…"
 
+#. A catalog label. The publisher asked to deprecate the catalog.
+#: portolan_registry_qgis/core/registry.py portolan_registry_qgis/gui/widgets.py
+msgid "Deprecated"
+msgstr "Obsoleto"
+
+#: portolan_registry_qgis/core/registry.py
+#, python-brace-format
+msgid "Deprecated since {date}"
+msgstr "Obsoleto desde el {date}"
+
 #: portolan_registry_qgis/gui/details.py
 msgid "Details"
 msgstr "Detalles"
@@ -1269,11 +1279,6 @@ msgstr "Quitar de Recientes"
 msgid "Remove this collection from Favorites"
 msgstr "Quitar esta colección de Favoritos"
 
-#. A catalog status. The catalog is gone from its address.
-#: portolan_registry_qgis/gui/widgets.py
-msgid "Removed"
-msgstr "Eliminado"
-
 #: portolan_registry_qgis/plugin.py
 #, python-brace-format
 msgid "Reopen {url}"
@@ -1282,6 +1287,12 @@ msgstr "Volver a abrir {url}"
 #: portolan_registry_qgis/gui/sql_tab.py
 msgid "Replace the row and column selections with a custom SELECT query."
 msgstr "Sustituya las selecciones de filas y columnas por una consulta SELECT propia."
+
+#. {title} is the title of the catalog that replaces a deprecated one.
+#: portolan_registry_qgis/core/registry.py
+#, python-brace-format
+msgid "Replaced by {title}"
+msgstr "Sustituido por {title}"
 
 #: portolan_registry_qgis/gui/report.py
 msgid "Report a bug"

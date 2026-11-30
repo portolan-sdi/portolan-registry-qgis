@@ -11,10 +11,12 @@ import pytest
 from portolan_registry_qgis.core.registry import (
     REGISTRY_URL,
     RegistryError,
+    deprecation_notes,
     filter_entries,
     parse_registry,
     parse_registry_index,
     statuses,
+    successor,
 )
 
 ANNCSU = {
@@ -186,3 +188,69 @@ def test_parse_registry_index(links, expected):
 @pytest.mark.parametrize("value", [None, [], {"type": "Catalog"}])
 def test_parse_registry_index_of_a_bad_document(value):
     assert parse_registry_index(value) is None
+
+
+def test_removed_catalogs_are_not_listed():
+    removed = {**BOLOGNA, "portolan_registry:status": "removed"}
+    assert [entry.id for entry in parse_registry(registry(ANNCSU, removed))] == ["anncsu"]
+
+
+def test_links_without_deprecation_fields_are_in_service():
+    (entry,) = parse_registry(registry(ANNCSU))
+    assert not entry.deprecated
+    assert entry.deprecated_since is None
+    assert entry.deprecated_reason is None
+    assert entry.superseded_by is None
+    assert deprecation_notes([entry], entry) == []
+
+
+def test_deprecation_fields_are_kept():
+    old = {
+        **BOLOGNA,
+        "portolan_registry:deprecated": True,
+        "portolan_registry:deprecated_since": "2026-11-02T08:30:00Z",
+        "portolan_registry:deprecated_reason": "The city moved its data.",
+        "portolan_registry:superseded_by": "anncsu",
+    }
+    entries = parse_registry(registry(ANNCSU, old))
+    anncsu, bologna = entries
+    assert bologna.deprecated
+    assert bologna.deprecated_since == "2026-11-02T08:30:00Z"
+    assert bologna.deprecated_reason == "The city moved its data."
+    assert bologna.superseded_by == "anncsu"
+    assert successor(entries, bologna) == anncsu
+    assert successor(entries, anncsu) is None
+    assert deprecation_notes(entries, bologna) == [
+        "Deprecated since 2026-11-02",
+        "The city moved its data.",
+        "Replaced by Indirizzi ANNCSU",
+    ]
+
+
+def test_an_unlisted_successor_shows_its_id():
+    old = {
+        **ANNCSU,
+        "portolan_registry:deprecated": True,
+        "portolan_registry:deprecated_since": None,
+        "portolan_registry:deprecated_reason": None,
+        "portolan_registry:superseded_by": "gone",
+    }
+    entries = parse_registry(registry(old))
+    assert deprecation_notes(entries, entries[0]) == ["Deprecated", "Replaced by gone"]
+
+
+@pytest.mark.parametrize("value", ["true", 1, None, "yes"])
+def test_only_a_boolean_true_deprecates(value):
+    (entry,) = parse_registry(registry({**ANNCSU, "portolan_registry:deprecated": value}))
+    assert not entry.deprecated
+
+
+def test_a_bad_deprecation_date_shows_no_date():
+    old = {
+        **ANNCSU,
+        "portolan_registry:deprecated": True,
+        "portolan_registry:deprecated_since": "last week",
+    }
+    entries = parse_registry(registry(old))
+    assert entries[0].deprecated_since == "last week"
+    assert deprecation_notes(entries, entries[0]) == ["Deprecated"]

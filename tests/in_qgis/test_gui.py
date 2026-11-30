@@ -132,6 +132,32 @@ def test_no_status_filter(iface, server, catalog):
     window.disconnect_canvas()
 
 
+def test_deprecated_publisher_shows_a_label_and_its_successor(iface, server, catalog):
+    window = open_window(iface, server, catalog)
+    listed = window.registry_list
+    (entry,) = listed.entries
+    new = dataclasses.replace(entry, id="new", title="New catalog", url=f"{entry.url}?new")
+    old = dataclasses.replace(
+        entry,
+        deprecated=True,
+        deprecated_since="2026-11-02T08:30:00Z",
+        deprecated_reason="Moved.",
+        superseded_by="new",
+    )
+    listed.entries = [new, old]
+    assert widgets_module.catalog_label(old) == "Deprecated"
+    assert widgets_module.catalog_label(dataclasses.replace(old, status="stale")) == (
+        "Deprecated  Stale"
+    )
+    assert widgets_module.catalog_label(new) is None
+    item = listed.catalogs.item(listed.catalogs.count() - 1)
+    assert item.data(ROLE) == old
+    tip = item.toolTip().split("<br>")
+    assert tip[-3:] == ["Deprecated since 2026-11-02", "Moved.", "Replaced by New catalog"]
+    assert listed.shown.text() == "2 publishers"
+    window.disconnect_canvas()
+
+
 def test_unreachable_registry_says_so(iface, server, catalog):
     window = RegistryWindow(iface, server, f"{catalog['base']}/gone.json")
     wait_for(

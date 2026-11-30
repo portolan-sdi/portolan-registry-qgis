@@ -12,13 +12,13 @@ from qgis.PyQt.QtWidgets import QMessageBox
 
 from portolan_registry_qgis.core import mirror, parquet_query
 from portolan_registry_qgis.core.i18n import _, count, ngettext, number
-from portolan_registry_qgis.core.loadable import parquet_name
+from portolan_registry_qgis.core.loadable import detail_name, parquet_name, preview_name
 from portolan_registry_qgis.core.scope import Everything, Wanted, clip_wkt
 from portolan_registry_qgis.core.style import archive_urls
 from portolan_registry_qgis.gui.tasks import Busy
 from portolan_registry_qgis.qgis_io import layers as layer_io
 from portolan_registry_qgis.qgis_io import mosaic, parquet_layer
-from portolan_registry_qgis.qgis_io.canvas import add_layers
+from portolan_registry_qgis.qgis_io.canvas import add_layers, mark_preview, too_coarse
 from portolan_registry_qgis.qgis_io.log import log
 from portolan_registry_qgis.qgis_io.network import fetch_bytes, fetch_document, run_task
 
@@ -42,12 +42,41 @@ CONFIRM_FEATURES = 1_000_000
 # A mosaic of more than this many files asks first. GDAL opens each file to
 # write the VRT.
 CONFIRM_FILES = 500
+# What a stack-of-dates notice says the plugin did with the latest date.
+STACK_LAYER = "layer"
+STACK_COMMANDS = "commands"
+# What a walk of the items adds: one table of the GeoParquet files, one layer
+# of all files, or one layer named as the full detail of a preview.
+ITEM_TABLES = "tables"
+ITEM_LAYER = "layer"
+ITEM_DETAIL = "detail"
 
 
 def zoomed(message: str, *, moved: bool) -> str:
     """Return ``message``, and the note that the map moved when ``moved`` is True."""
     moved_message = _("The map moved to show it.")
     return f"{message} {moved_message}" if moved else message
+
+
+def stack_notice(stack: str, title: str, period: mirror.Period) -> str:
+    """Return the notice that a layer or the mosaic commands keep the latest date of a stack."""
+    if stack == STACK_COMMANDS:
+        text = ngettext(
+            "{title}: the area has {n} date of the same tiles. The commands use the "
+            "latest, {period}. To use another year, set Item dates.",
+            "{title}: the area has {n} dates of the same tiles. The commands use the "
+            "latest, {period}. To use another year, set Item dates.",
+            period.dates,
+        )
+    else:
+        text = ngettext(
+            "{title}: the area has {n} date of the same tiles. The layer shows the "
+            "latest, {period}. To add another year, set Item dates.",
+            "{title}: the area has {n} dates of the same tiles. The layer shows the "
+            "latest, {period}. To add another year, set Item dates.",
+            period.dates,
+        )
+    return text.format(n=number(period.dates), title=title, period=period.label)
 
 
 def duckdb_ready(parent: QWidget) -> bool:
@@ -168,17 +197,20 @@ class Loader:
 
         run_task(_("Open vector tiles of {title}").format(title=document.title), prepare, done)
 
-    def add_asset(self, asset: Asset) -> None:
-        """Add ``asset`` whole, read in place. A task reads the header of a CSV first."""
+    def add_asset(self, asset: Asset, name: str | None = None) -> None:
+        """Add ``asset`` whole, read in place, as a layer named ``name`` or the asset's label.
+
+        A task reads the header of a CSV first.
+        """
         if asset.format != "csv":
-            self._add_read_asset(asset, layer_io.csv_header)
+            self._add_read_asset(asset, layer_io.csv_header, name)
             return
 
         def done(header: object, error: BaseException | None) -> None:
             if not isinstance(header, bytes):
                 self._messages.warn(str(error))
                 return
-            self._add_read_asset(asset, lambda _url: header)
+            self._add_read_asset(asset, lambda _url: header, name)
 
         run_task(
             _("Read {url}").format(url=asset.href),
@@ -187,14 +219,38 @@ class Loader:
             hidden=True,
         )
 
-    def _add_read_asset(self, asset: Asset, header: Callable[[str], bytes]) -> None:
+    def _add_read_asset(
+        self, asset: Asset, header: Callable[[str], bytes], name: str | None = None
+    ) -> None:
         try:
-            layer = layer_io.asset_layer(asset, header=header)
+            layer = layer_io.asset_layer(asset, name, header=header)
         except layer_io.LayerError as failure:
             self._messages.warn(str(failure))
             return
+        self.add_layer(layer)
+
+    def add_preview(self, document: Document, asset: Asset, *, check: bool) -> bool:
+        """Add ``asset``, the preview of ``document``, as a layer marked as its preview.
+
+        With ``check``, the method first reads the pixel size of the file. It
+        adds nothing and returns False when the pixels are too coarse for the map.
+        """
+        try:
+            layer = layer_io.asset_layer(asset, preview_name(document.title))
+        except layer_io.LayerError as failure:
+            self._messages.warn(str(failure))
+            return True
+        canvas = self._iface.mapCanvas()
+        if check and too_coarse(canvas, layer.rasterUnitsPerPixelX(), layer.crs()):
+            return False
+        mark_preview(layer, document.href, document.title)
+        self.add_layer(layer)
+        return True
+
+    def add_layer(self, layer: Any) -> None:
+        """Add an open ``layer`` to the map, and say so."""
         moved = self._add_layers([layer])
-        self._messages.info(zoomed(_("Added {name}.").format(name=asset.label), moved=moved))
+        self._messages.info(zoomed(_("Added {name}.").format(name=layer.name()), moved=moved))
 
     # ---------- GeoParquet ----------
 
@@ -216,7 +272,7 @@ class Loader:
         source = asset.read_url
         name = parquet_name(asset)
         if source is None and document is not None and document.children:
-            self._add_items(document, name, scope, limits, tables_only=True)
+            self._add_items(document, name, Wanted(scope, self.dates), limits, ITEM_TABLES)
             return
         if source is None:
             self._messages.warn(
@@ -352,31 +408,58 @@ class Loader:
 
     # ---------- mosaics ----------
 
-    def add_mosaic(self, document: Document, scope: Scope, limits: parquet_layer.Limits) -> None:
+    def add_mosaic(
+        self,
+        document: Document,
+        scope: Scope,
+        limits: parquet_layer.Limits,
+        *,
+        detail: bool = False,
+    ) -> None:
         """Add the files of the items of ``document`` in ``scope`` as one layer.
 
-        COGs become a VRT. GeoParquet files become one GeoPackage, clipped to ``limits``.
+        COGs become a VRT. GeoParquet files become one GeoPackage, clipped to
+        ``limits``. ``detail`` names the layer as the full detail of a preview.
         """
-        self._add_items(document, document.title, scope, limits, tables_only=False)
+        kind = ITEM_DETAIL if detail else ITEM_LAYER
+        self._add_items(document, document.title, Wanted(scope, self.dates), limits, kind)
+
+    def add_detail(
+        self,
+        document: Document,
+        scope: Scope,
+        limits: parquet_layer.Limits,
+        dates: DateRange | None,
+    ) -> None:
+        """Add the full-detail files of the items of ``document`` from ``dates`` in ``scope``."""
+        self._add_items(document, document.title, Wanted(scope, dates), limits, ITEM_DETAIL)
 
     def _add_items(
         self,
         document: Document,
         title: str,
-        scope: Scope,
+        wanted: Wanted,
         limits: parquet_layer.Limits,
-        *,
-        tables_only: bool,
+        kind: str,
     ) -> None:
-        """Add the files of the items of ``document`` in ``scope`` as one layer named ``title``.
+        """Add the ``wanted`` files of the items of ``document`` as one layer named ``title``.
 
-        ``tables_only`` reads only the GeoParquet files, which DuckDB copies as one table.
+        ``ITEM_TABLES`` reads only the GeoParquet files, which DuckDB copies as
+        one table. ``ITEM_DETAIL`` adds the kept dates and "(full detail)" to the name.
         """
+        scope = wanted.scope
+        tables_only = kind == ITEM_TABLES
 
         def found(result: object, error: BaseException | None, *, cancelled: bool) -> None:
-            hrefs = self._mosaic_files(
-                result, error, title, cancelled=cancelled, confirm=not tables_only
+            picked = self._mosaic_files(
+                result,
+                error,
+                title,
+                cancelled=cancelled,
+                stack=None if tables_only else STACK_LAYER,
             )
+            hrefs, label = (None, "") if picked is None else picked
+            name = detail_name(title, label) if kind == ITEM_DETAIL else title
             cogs, tables = mirror.split_files(hrefs or [])
             if tables_only:
                 cogs = []
@@ -390,18 +473,17 @@ class Loader:
                 )
             if tables and not cogs and duckdb_ready(self._parent):
                 has_tiles = bool(archive_urls(document))
-                self.add_parquet_source(tables, title, scope, limits, has_tiles=has_tiles)
+                self.add_parquet_source(tables, name, scope, limits, has_tiles=has_tiles)
             if cogs:
-                self._build_mosaic(cogs, title, clip_wkt(scope))
+                self._build_mosaic(cogs, name, clip_wkt(scope))
 
-        self._walk_items(document, title, scope, found)
+        self._walk_items(document, title, wanted, found)
 
-    def _walk_items(self, document: Document, title: str, scope: Scope, found: Walked) -> None:
-        """Find the files of the items of ``document`` in ``scope``, then call ``found``."""
-        wanted = Wanted(scope, self.dates)
+    def _walk_items(self, document: Document, title: str, wanted: Wanted, found: Walked) -> None:
+        """Find the ``wanted`` files of the items of ``document``, then call ``found``."""
 
-        def find(task: Any, executor: Executor) -> list[str]:
-            return mosaic.item_hrefs_in(
+        def find(task: Any, executor: Executor) -> list[mirror.ItemFile]:
+            return mosaic.item_files_in(
                 document, wanted, fetch_document, executor, cancelled=task.isCanceled
             )
 
@@ -414,18 +496,26 @@ class Loader:
         )
 
     def list_item_files(
-        self, document: Document, scope: Scope, on_files: Callable[[list[str]], None]
+        self,
+        document: Document,
+        scope: Scope,
+        on_files: Callable[[list[str]], None],
+        *,
+        stack: str | None = None,
     ) -> None:
-        """List the files of the items of ``document`` in ``scope``, then give them to ``on_files``."""
+        """List the files of the items of ``document`` in ``scope``, then give them to ``on_files``.
+
+        With ``stack``, a stack of dates keeps its latest date, as in ``_mosaic_files``.
+        """
         title = document.title
 
         def found(result: object, error: BaseException | None, *, cancelled: bool) -> None:
             self._tasks.finish(Busy.MOSAIC)
-            hrefs = self._mosaic_files(result, error, title, cancelled=cancelled, confirm=False)
-            if hrefs is not None:
-                on_files(hrefs)
+            picked = self._mosaic_files(result, error, title, cancelled=cancelled, stack=stack)
+            if picked is not None:
+                on_files(picked[0])
 
-        self._walk_items(document, title, scope, found)
+        self._walk_items(document, title, Wanted(scope, self.dates), found)
 
     def _mosaic_files(
         self,
@@ -434,11 +524,13 @@ class Loader:
         title: str,
         *,
         cancelled: bool,
-        confirm: bool = True,
-    ) -> list[str] | None:
-        """Return the files of a mosaic search, or None when the mosaic stops.
+        stack: str | None = None,
+    ) -> tuple[list[str], str] | None:
+        """Return the files of a mosaic search and the label of a kept date, or None.
 
-        The method says why the mosaic stops. ``confirm`` asks before a mosaic of many files.
+        None stops the mosaic, and the method says why. With ``stack``, a stack
+        of dates keeps its latest date, and a notice says so. A layer asks
+        first when it has many files.
         """
         # A cancelled walk returns the partial list it has. Drop it.
         if cancelled:
@@ -456,10 +548,19 @@ class Loader:
                 _("No file of {title} lies in the chosen area.").format(title=title)
             )
             return None
-        if confirm and len(result) > CONFIRM_FILES and not self._confirm_mosaic(title, len(result)):
+        files = list(result)
+        label = ""
+        if stack is not None:
+            period = mirror.latest_period(files)
+            files = list(period.files)
+            if period.dates > 1:
+                label = period.label
+                self._messages.info(stack_notice(stack, title, period))
+        confirm = stack == STACK_LAYER
+        if confirm and len(files) > CONFIRM_FILES and not self._confirm_mosaic(title, len(files)):
             self._messages.info(_("Did not add {title}.").format(title=title))
             return None
-        return result
+        return [file.href for file in files], label
 
     def _confirm_mosaic(self, title: str, files: int) -> bool:
         lie = ngettext(

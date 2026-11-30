@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 from portolan_registry_qgis.core import parquet_query
 from portolan_registry_qgis.core import scope as scopes
+from portolan_registry_qgis.core.dates import DASH, from_epoch, years_label
 from portolan_registry_qgis.core.geoparquet import (
     column_path,
     implicit_covering,
@@ -29,6 +32,14 @@ if TYPE_CHECKING:
 
 # The role of a collection asset that holds every item as stac-geoparquet.
 MIRROR_ROLE = "collection-mirror"
+# The rel of a link to the same file. Only a Parquet link counts, because a
+# STAC API uses the rel for its GeoJSON items endpoint.
+ITEMS_REL = "items"
+# The decimals of a bbox that identify a footprint across dates.
+_FOOTPRINT_DECIMALS = 6
+# The smallest share of footprints that repeat across dates for a time stack.
+# Below it, as for drone scenes, the plugin drops the older repeats without a notice.
+STACK_SHARE = 0.5
 
 
 # GDAL BuildVRT reports a file it cannot open with only this message. GDAL
@@ -48,10 +59,46 @@ def skipped_path(message: str) -> str | None:
     return None
 
 
-def mirror_href(collection: Document) -> str | None:
-    """Return the href of the collection's stac-geoparquet mirror, if it has one."""
+class UnresolvedHrefError(ValueError):
+    """A nested mirror row gives a relative file href and no item URL to resolve it."""
+
+
+@dataclass(frozen=True)
+class ItemFile:
+    """The file that "Add as one layer" reads from one item, with the item's extent and dates."""
+
+    href: str
+    bbox: Bbox | None
+    start: datetime | None
+    end: datetime | None
+
+
+@dataclass(frozen=True)
+class Period:
+    """The item files that "Add as one layer" keeps, and the dates of the repeated footprints.
+
+    ``dates`` is 1 when no footprint repeats across dates. ``label`` names the kept dates.
+    """
+
+    files: tuple[ItemFile, ...]
+    dates: int
+    label: str
+
+
+def mirror_href(document: Document) -> str | None:
+    """Return the href of the document's stac-geoparquet mirror, if it has one.
+
+    The mirror is a ``collection-mirror`` asset, else a ``rel: items`` link to a Parquet file.
+    """
+    asset = next((asset.href for asset in document.assets if MIRROR_ROLE in asset.roles), None)
+    if asset is not None:
+        return asset
     return next(
-        (asset.href for asset in collection.assets if MIRROR_ROLE in asset.roles),
+        (
+            link.href
+            for link in document.links
+            if link.rel == ITEMS_REL and asset_format(link.href, link.type) == "parquet"
+        ),
         None,
     )
 
@@ -89,7 +136,7 @@ def item_href(assets: Iterable[Asset]) -> str | None:
 
 
 def split_files(hrefs: list[str]) -> tuple[list[str], list[str]]:
-    """Split the files of ``item_hrefs`` into COGs and GeoParquet files."""
+    """Split item file hrefs into COGs and GeoParquet files."""
     tables = [href for href in hrefs if asset_format(href, None) == "parquet"]
     return [href for href in hrefs if href not in set(tables)], tables
 
@@ -189,16 +236,18 @@ def mirror_query(
 ) -> tuple[str, list[Any]]:
     """Build the DuckDB query for the items of a stac-geoparquet file in ``scope`` and ``dates``.
 
-    The file URL is the first ``?``. Rows that cross the antimeridian stay for
-    the caller to test.
+    The file URL is the first ``?``. A row holds the bbox, the start and end in
+    seconds since 1970, the assets, the links, and the ID. Rows that cross the
+    antimeridian stay for the caller to test.
     """
     xmin, ymin, xmax, ymax = _bbox_columns(plan)
     names = {column.name for column in plan.columns}
     links = "to_json(links)" if "links" in names else "NULL"
     ids = quote("id") if "id" in names else "NULL"
+    start, end = _date_columns(plan) or ("NULL", "NULL")
     sql = (
-        f"SELECT {xmin}, {ymin}, {xmax}, {ymax}, to_json(assets), {links}, {ids} "  # noqa: S608  # nosec B608 - the SQL holds column names only
-        "FROM read_parquet(?)"
+        f"SELECT {xmin}, {ymin}, {xmax}, {ymax}, {start}, {end}, "  # noqa: S608  # nosec B608 - the SQL holds column names only
+        f"to_json(assets), {links}, {ids} FROM read_parquet(?)"
     )
     where, params = _scope_filter(plan, scope)
     in_dates = date_filter(plan, dates)
@@ -210,30 +259,48 @@ def mirror_query(
     return f"{sql} WHERE {' AND '.join(where)}", params
 
 
-def mirror_hrefs(
+def nested_items(document: Document) -> bool:
+    """Return whether the document links a catalog or collection, whose items a mirror can list."""
+    return any(node.kind in ("catalog", "collection") for node in document.children)
+
+
+def mirror_files(
     con: parquet_query.Connection,
     url: str,
     wanted: Wanted,
     cancelled: Callable[[], bool] | None = None,
-    items: dict[str, str] | None = None,
-) -> list[str]:
-    """Return the files of the ``wanted`` items of a stac-geoparquet file.
+    document: Document | None = None,
+) -> list[ItemFile]:
+    """Return the files of the ``wanted`` items of a stac-geoparquet file, once each.
 
-    A relative href resolves against the item's ``self`` link, else its URL
-    in ``items``, else the file.
+    A relative href resolves against the item's ``self`` link, else the item
+    link of ``document``, else the file. Below a sub-catalog of ``document``,
+    a relative href without an item URL raises UnresolvedHrefError instead.
     """
+    items = item_documents(document) if document is not None else {}
+    nested = document is not None and nested_items(document)
     plan = parquet_query.read_plan(con, url, cancelled)
     sql, params = mirror_query(plan, wanted.scope, wanted.dates)
     # The cursor stops the running query when ``cancelled`` returns True.
     with parquet_query.cursor(con, cancelled) as cursor:
         rows = cursor.execute(sql, [url, *params]).fetchall()
-    found = (row_href(row, url, wanted.scope, items or {}) for row in rows)
-    return list(dict.fromkeys(href for href in found if href is not None))
+    found: dict[str, ItemFile] = {}
+    for row in rows:
+        file = row_file(row, url, wanted.scope, items, nested=nested)
+        if file is not None:
+            found.setdefault(file.href, file)
+    return list(found.values())
 
 
-def row_href(row: tuple[Any, ...], url: str, scope: Scope, items: dict[str, str]) -> str | None:
-    """Return the file of one row of ``mirror_query``, or None to skip the row."""
-    xmin, ymin, xmax, ymax, assets, links, item_id = row
+def row_file(
+    row: tuple[Any, ...], url: str, scope: Scope, items: dict[str, str], *, nested: bool = False
+) -> ItemFile | None:
+    """Return the file of one row of ``mirror_query``, or None to skip the row.
+
+    Raises:
+        UnresolvedHrefError: ``nested`` is set, and a relative href has no item URL.
+    """
+    xmin, ymin, xmax, ymax, start, end, assets, links, item_id = row
     corners = (xmin, ymin, xmax, ymax)
     box: Bbox | None = None
     if all(isinstance(value, (int, float)) for value in corners):
@@ -241,9 +308,84 @@ def row_href(row: tuple[Any, ...], url: str, scope: Scope, items: dict[str, str]
     if not scopes.intersects(box, scope):
         return None
     base = self_href(parse_json(links), url)
-    if base is None:
-        base = items.get(str(item_id), url) if item_id is not None else url
-    return item_href(assets_of({"assets": parse_json(assets)}, base))
+    if base is None and item_id is not None:
+        base = items.get(str(item_id))
+    raw = {"assets": parse_json(assets)}
+    href = item_href(assets_of(raw, base or url))
+    if href is None:
+        return None
+    # A nested item can sit in any folder, so the mirror file is no safe base.
+    if base is None and nested and item_href(assets_of(raw, urljoin(url, "nested/"))) != href:
+        raise UnresolvedHrefError(_("The mirror gives no item URL for its relative file hrefs"))
+    return ItemFile(href, box, from_epoch(start), from_epoch(end))
+
+
+def _footprint(bbox: Bbox) -> tuple[float, ...]:
+    return tuple(round(value, _FOOTPRINT_DECIMALS) for value in bbox)
+
+
+def _period(file: ItemFile) -> tuple[datetime | None, datetime | None]:
+    """Return the start and end of an item, each filled from the other when one is missing."""
+    return (file.start or file.end, file.end or file.start)
+
+
+def _newness(period: tuple[datetime | None, datetime | None]) -> tuple[int, float, float]:
+    """Return a sort key that puts an undated period first and the latest end last."""
+    start, end = period
+    if start is None or end is None:
+        return (0, 0.0, 0.0)
+    return (1, end.timestamp(), start.timestamp())
+
+
+def latest_period(files: list[ItemFile]) -> Period:
+    """Keep the latest date of each footprint that repeats across dates.
+
+    A footprint is a bbox. Files whose footprint has one date only, and files
+    without a bbox, all stay. The result is a time stack, with dates and a
+    label, only when ``STACK_SHARE`` of the footprints repeat.
+    """
+    by_footprint: defaultdict[tuple[float, ...], set[tuple[Any, Any]]] = defaultdict(set)
+    for file in files:
+        if file.bbox is not None:
+            by_footprint[_footprint(file.bbox)].add(_period(file))
+    latest = {
+        footprint: max(periods, key=_newness)
+        for footprint, periods in by_footprint.items()
+        if len(periods) > 1
+    }
+    if not latest:
+        return Period(tuple(files), 1, "")
+    kept = tuple(
+        file
+        for file in files
+        if file.bbox is None or latest.get(_footprint(file.bbox), _period(file)) == _period(file)
+    )
+    if len(latest) < STACK_SHARE * len(by_footprint):
+        return Period(kept, 1, "")
+    dates = set().union(*(by_footprint[footprint] for footprint in latest))
+    chosen = set(latest.values())
+    first = min(start for start, _end in chosen)
+    last = max(end for _start, end in chosen)
+    return Period(kept, len(dates), period_label(first, last))
+
+
+def _at_new_year(moment: datetime) -> bool:
+    return (moment.month, moment.day, moment.hour, moment.minute, moment.second) == (1, 1, 0, 0, 0)
+
+
+def period_label(start: datetime | None, end: datetime | None) -> str:
+    """Return a period as whole years, such as ``2022``, else as one date or two dates."""
+    first = start or end
+    last = end or start
+    if first is None or last is None:
+        return ""
+    end_year = last.year - 1 if _at_new_year(last) and last > first else last.year
+    whole_end = end_year < last.year or (last.month, last.day) == (12, 31)
+    if _at_new_year(first) and whole_end and end_year >= first.year:
+        return years_label(first.year, end_year)
+    if first.date() == last.date():
+        return first.date().isoformat()
+    return f"{first.date().isoformat()}{DASH}{last.date().isoformat()}"
 
 
 def self_href(links: object, base: str) -> str | None:

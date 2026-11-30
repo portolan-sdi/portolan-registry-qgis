@@ -7,7 +7,12 @@
 - **Item dates** in a collection of items keeps only the items from a range of years. The item list, **Add as one layer**, and **Download** use the range.
 - The star next to a collection name adds it to **Favorites**. **Recent** lists the last 10 collections you opened. Both lists show above the publishers, and QGIS keeps them between sessions.
 - **Columns** in the details lists the name, type, and description of each column from `table:columns`.
+- **View on map** adds a collection's `overview` COG when the collection has no PMTiles and no data COG of its own. Copernicus DEM, GLC-FCS30D, and Global Surface Water show their whole-world preview in one click. **All files** lists the overview too.
+- When the items of a collection give full detail, **View on map** picks by zoom. Zoomed out, it adds the preview, named **(preview)**. Zoomed in, it adds the item files on screen as one layer, named **(full detail)**. A zoom past a preview layer's pixels offers **Show full detail here** in the message bar.
 - The default registry URL is `https://registry.portolan-sdi.org/v0.1/catalogs.json`. A saved `PortolanRegistry/registry_url` still applies.
+- **Add as one layer** works for a catalog or collection with a stac-geoparquet mirror of its items, at any depth. The mirror is a `collection-mirror` asset or a `rel: items` link to a Parquet file. A collection of year catalogs, such as GLC-FCS30D, now adds as one layer.
+- When the same tiles repeat at many dates, **Add as one layer** and **Copy as GDAL command** keep the latest date in **Item dates**. The message bar names the date. Set **Item dates** to add another year.
+- **Load full data** loads the GeoParquet file with geometry when a collection also holds Parquet tables, as the Argentine census does. When one `table:columns` list covers several files, the plugin reads the metadata of each file first, and the button waits until it knows. The badges in **All files** say which file is a table.
 
 ## 0.3.1 - 2026-10-20
 

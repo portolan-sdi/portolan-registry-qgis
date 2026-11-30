@@ -7,6 +7,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, NamedTuple
 from urllib.parse import urlsplit
 
+from portolan_registry_qgis.core.dates import in_range
 from portolan_registry_qgis.core.format import format_label, human_size
 from portolan_registry_qgis.core.hrefs import (
     folder_name,
@@ -15,10 +16,14 @@ from portolan_registry_qgis.core.hrefs import (
     vsicurl_path,
 )
 from portolan_registry_qgis.core.i18n import N_, _, count, ngettext, number
+from portolan_registry_qgis.core.mirror import mirror_href
 from portolan_registry_qgis.core.scope import Everything
 from portolan_registry_qgis.core.stac import PREFERRED_FORMATS
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from portolan_registry_qgis.core.dates import DateRange
     from portolan_registry_qgis.core.download import Plan
     from portolan_registry_qgis.core.scope import Scope
     from portolan_registry_qgis.core.stac import Asset, Document, Loadable
@@ -40,6 +45,12 @@ LOAD_KINDS = {
 }
 VIEW_FORMATS = ("pmtiles", "cog")
 LOAD_FORMATS = ("parquet", "flatgeobuf", "geojson", "csv")
+# The most GeoParquet files of one document that the window reads for a
+# geometry column.
+MAX_PROBES = 8
+# View on map adds full detail in place of the preview when one preview
+# pixel covers more than this many screen pixels.
+PREVIEW_ZOOM = 2.0
 
 
 @dataclass(frozen=True)
@@ -75,6 +86,55 @@ def only_items(document: Document) -> bool:
     return bool(document.children) and all(node.kind == "item" for node in document.children)
 
 
+def has_item_files(document: Document) -> bool:
+    """Return whether "Add as one layer" can find the items of ``document``.
+
+    It can when every child is an item, or when a stac-geoparquet mirror
+    lists the items at any depth below the document.
+    """
+    return only_items(document) or mirror_href(document) is not None
+
+
+def uses_preview(document: Document | None, target: Loadable | None) -> bool:
+    """Return whether View on map picks between the preview and full detail by zoom.
+
+    It does when ``target`` is an overview and the items of ``document`` give full detail.
+    """
+    return (
+        document is not None
+        and target is not None
+        and target.asset is not None
+        and target.asset.is_overview
+        and has_item_files(document)
+    )
+
+
+def preview_fits(preview_pixel: float, view_pixel: float) -> bool:
+    """Return whether a preview pixel is at most ``PREVIEW_ZOOM`` screen pixels wide.
+
+    Both sizes are in the units of the preview's CRS.
+    """
+    return preview_pixel <= view_pixel * PREVIEW_ZOOM
+
+
+def preview_in_dates(asset: Asset, dates: DateRange | None) -> bool:
+    """Return whether the dates of a preview overlap the Item dates ``dates``."""
+    return in_range(asset.start, asset.end, dates)
+
+
+def preview_name(title: str) -> str:
+    """Return the layer name of the preview of ``title``."""
+    # Translators: The layer name of a quick, low-resolution view of a whole dataset.
+    return _("{title} (preview)").format(title=title)
+
+
+def detail_name(title: str, period: str = "") -> str:
+    """Return the layer name of the full-detail files of ``title``, with their ``period``."""
+    named = f"{title} {period}" if period else title
+    # Translators: The layer name of the full-resolution files of a dataset.
+    return _("{title} (full detail)").format(title=named)
+
+
 def first(loadable: tuple[Loadable, ...], formats: tuple[str, ...]) -> Loadable | None:
     """Return the first file of the first format in ``formats`` that has one."""
     for wanted in formats:
@@ -91,7 +151,11 @@ def item_cog(item: Document) -> Asset | None:
 
 def item_file(item: Document) -> Loadable | None:
     """Return the file an item row adds: its first data file, in ``PREFERRED_FORMATS`` order."""
-    files = tuple(found for found in item.loadable() if found.asset is not None)
+    files = tuple(
+        found
+        for found in item.loadable()
+        if found.asset is not None and not found.asset.is_overview
+    )
     picked = first(files, PREFERRED_FORMATS)
     return replace(picked, title=item.title) if picked is not None else None
 
@@ -148,8 +212,40 @@ def pick_targets(loadable: tuple[Loadable, ...], *, duckdb_ok: bool) -> Targets:
     install DuckDB.
     """
     formats = LOAD_FORMATS if duckdb_ok else LOAD_FORMATS[1:]
-    load = first(loadable, formats) or first(loadable, ("parquet",))
+    # A stable sort keeps the order of the files, with the tables last.
+    spatial_first = tuple(sorted(loadable, key=is_table))
+    load = first(spatial_first, formats) or first(spatial_first, ("parquet",))
     return Targets(first(loadable, VIEW_FORMATS), load)
+
+
+def needs_probe(document: Document) -> tuple[str, ...]:
+    """Return the GeoParquet files of ``document`` to read for a geometry column.
+
+    A document with two or more single GeoParquet files needs the read,
+    because a collection's ``table:columns`` can describe one file only.
+    """
+    hrefs = tuple(
+        dict.fromkeys(
+            item.asset.href
+            for item in document.loadable()
+            if item.asset is not None and item.format == "parquet" and item.asset.glob is None
+        )
+    )
+    return hrefs[:MAX_PROBES] if len(hrefs) > 1 else ()
+
+
+def with_geometry(document: Document, flags: Mapping[str, bool]) -> Document:
+    """Return ``document`` with each GeoParquet file in ``flags`` marked a table or not.
+
+    ``flags`` maps a file's href to whether the file has a geometry column.
+    """
+    assets = tuple(
+        replace(asset, tabular=not flags[asset.href])
+        if asset.format == "parquet" and asset.href in flags
+        else asset
+        for asset in document.assets
+    )
+    return replace(document, assets=assets)
 
 
 def button_tip(target: Loadable, *, view: bool, document: Document | None = None) -> str:
@@ -169,6 +265,15 @@ def button_tip(target: Loadable, *, view: bool, document: Document | None = None
     # Translators: {title} names a file, and {format} its format, such as GeoParquet.
     file_line = _("File: {title} ({format})")
     lines = [lead, _(tip), file_line.format(title=target.title, format=format_name(target))]
+    if uses_preview(document, target):
+        lines.append(
+            _(
+                "A quick preview of the whole dataset. Zoomed in, the button adds full "
+                "detail for the area on screen."
+            )
+        )
+    elif target.asset is not None and target.asset.is_overview:
+        lines.append(_("A quick preview of the whole dataset."))
     if glob is not None and reads_items(document, target):
         lines.append(_("Reads the GeoParquet file of each item in the area."))
     elif glob is not None:
@@ -225,7 +330,7 @@ def button_state(
         load=load is not None
         and is_readable(load, document)
         and (load.format != "parquet" or ready),
-        mosaic=document is not None and only_items(document) and ready and not busy,
+        mosaic=document is not None and has_item_files(document) and ready and not busy,
         download_selected=selected and not busy,
         download_all=document is not None and not busy and ready,
     )
@@ -245,6 +350,11 @@ def files_hint(document: Document | None, rows: int) -> str:
         )
     if rows:
         return ""
+    if has_item_files(document):
+        return _(
+            "To add the files of every item in the area as one layer, use Add as one layer "
+            "above. Or choose a dataset in the tree."
+        )
     if document.children:
         return _("This entry has no files of its own. Choose a dataset in the tree.")
     return _("This entry lists no files QGIS can open.")

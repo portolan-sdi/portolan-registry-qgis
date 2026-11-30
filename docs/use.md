@@ -22,7 +22,7 @@ The search reads `collections.parquet`, the catalog index that the registry publ
 
 **Dates…** next to **In map extent** opens a choice of years. Set **From**, **To**, or both. The search keeps each collection whose temporal extent overlaps the years. It also keeps a collection with no dates, unless you clear **Keep undated data**. The button then shows the range, such as **Dates: 2020–**, and **Clear** removes it. A range of years with an empty box lists every collection from those years.
 
-The same years apply inside a collection of items. **Item dates** under **Add to map** shows them, and changes them too. **All files**, **Add as one layer**, and **Download** keep only the items whose `datetime`, or `start_datetime` and `end_datetime`, overlap the range.
+The same years apply inside a collection of items, and inside a collection whose stac-geoparquet mirror lists its items. **Item dates** under **Add to map** shows them, and changes them too. **All files**, **Add as one layer**, and **Download** keep only the items whose `datetime`, or `start_datetime` and `end_datetime`, overlap the range.
 
 ### Favorites and recent collections
 
@@ -37,6 +37,8 @@ The list shows 25 publishers at a time. Select **Show 25 more** at the end of th
 Select a publisher to open its catalog. The header shows the catalog, and the tree below lists its collections. Each collection shows its own icon when the catalog publishes one. The tree lists 50 entries at a time, with a **Show 50 more** row for the rest. **All publishers** goes back to the list.
 
 A collection whose children are all items, such as a set of image tiles, shows one row such as **240 files** instead of one row per item. Select the collection or that row, then use **Add as one layer** under **Add to map**. **All files** lists the data file of each item, such as a COG or a GeoParquet file, 50 at a time, with a **Show more** row. Select one to add or download that file alone.
+
+Some collections keep their items in sub-catalogs, such as one catalog for each year. The tree shows those sub-catalogs. When the collection has a stac-geoparquet mirror of its items, select the collection and use **Add as one layer** to add the items of every sub-catalog at once.
 
 ## See the details
 
@@ -54,7 +56,11 @@ Select the catalog header to see the catalog's own details again.
 
 ## Add data to the map
 
-**Add to map** shows the buttons that fit the node. **View on map** adds the PMTiles, or a COG when there are no PMTiles. Use it to look at the data, because it reads only the tiles on screen and draws with the publisher's style. **Load full data** adds the GeoParquet, else the FlatGeobuf, GeoJSON, or CSV. Use it for analysis, because it gives every feature with its full attributes. When the collection's `table:columns` name no geometry column, the badge says **Parquet** instead of **GeoParquet**, and the button reads **Load table**. Hold the pointer over a button to see the format it adds and the file.
+**Add to map** shows the buttons that fit the node. **View on map** adds the PMTiles, or a COG when there are no PMTiles. When a collection has no data COG of its own, such as a collection of image tiles, it adds the COG with the `overview` role. That file is a preview. It shows the whole dataset at low resolution. Use **View on map** to look at the data, because it reads only the tiles on screen and draws with the publisher's style. **Load full data** adds the GeoParquet, else the FlatGeobuf, GeoJSON, or CSV. Use it for analysis, because it gives every feature with its full attributes. When the collection's `table:columns` name no geometry column, the badge says **Parquet** instead of **GeoParquet**, and the button reads **Load table**. Hold the pointer over a button to see the format it adds and the file.
+
+When the items of the collection give the full data, **View on map** picks the preview or full detail by zoom, and a note under the buttons says so. Zoomed out, it adds the preview, named after the collection with **(preview)** at the end. Zoomed in, the preview looks blurry. The button then adds the item files on screen as one layer, as **Add as one layer** does. That layer ends in **(full detail)**, after the year it keeps from a stack of dates. The preview is too coarse when one of its pixels covers more than 2 pixels of the screen. The plugin reads the pixel size from the `proj:transform` of the preview asset, with its CRS from `proj:code`, `proj:epsg`, or `proj:wkt2`. Without them, it reads the file. Away from the collection, **View on map** adds the preview, and the map moves to it. **View on map** also adds full detail when the dates of the preview fall outside **Item dates**. When you zoom into a preview layer past its pixels, the message bar offers **Show full detail here**. The offer shows once each time you zoom in.
+
+Some collections store more than one Parquet file, such as a table of census figures and a GeoParquet file of the census tracts. When the collection gives one `table:columns` list for these files, the catalog does not say which file has the geometry. The plugin then reads the metadata of each file, up to 8 files. While it reads, **Load full data** is off and its tooltip says **Checking which file holds the geometry…**. **Load full data** then takes a GeoParquet file before a table, and the badges in **All files** show which file is which.
 
 To add a different file, open **All files**, select one or more rows, then select **Add selected**. A double-click on a row adds it too. **Add selected** adds each file whole, whatever the area of interest. **All files** lists each file once, and leaves out styles, thumbnails, upstream `source` files, earlier `archive` extracts, and the `collection-mirror` index.
 
@@ -122,7 +128,7 @@ A saved project keeps the filter, the columns, and your SQL. SQL in a project ca
 
 ## Repeat a load outside QGIS
 
-The small arrow next to **View on map** for a COG, next to **Load full data** for a FlatGeobuf, GeoJSON, or CSV file, and next to **Add as one layer** opens **Copy as GDAL command**. The command does the same work outside QGIS with `gdal_translate`, `ogr2ogr`, or `gdalbuildvrt` and `gdalwarp`. For a mosaic, the plugin first finds the COGs in the area of interest, as **Add as one layer** does, and the commands write the area to `clip.geojson` for the cut.
+The small arrow next to **View on map** for a COG, next to **Load full data** for a FlatGeobuf, GeoJSON, or CSV file, and next to **Add as one layer** opens **Copy as GDAL command**. The command does the same work outside QGIS with `gdal_translate`, `ogr2ogr`, or `gdalbuildvrt` and `gdalwarp`. For a mosaic, the plugin first finds the COGs in the area of interest, as **Add as one layer** does, with the same latest date of a stack. The commands write the area to `clip.geojson` for the cut.
 
 ## Load partitioned GeoParquet
 
@@ -134,11 +140,13 @@ PMTiles layers read through a loopback server that the plugin runs on `127.0.0.1
 
 ## Add the files of many items as one layer
 
-For a collection whose children are all items, **Add to map** shows **Add as one layer**. The plugin finds the items that intersect the area of interest and fall in the **Item dates**, and reads the first COG of each item, else its GeoParquet file. DuckDB copies GeoParquet items into one GeoPackage, as **Load full data** does. For COG items, the plugin builds a GDAL VRT. With a map extent or an area, the VRT clips the mosaic to it. The layer then shows only the pixels inside. The clip keeps the CRS and the pixels of the COGs. QGIS adds the VRT as one raster layer and reads only the tiles on screen.
+For a collection whose children are all items, **Add to map** shows **Add as one layer**. The button also shows for a catalog or collection with a stac-geoparquet mirror of its items, at any depth below it. The mirror is a `collection-mirror` asset, or a `rel: items` link to a Parquet file. The plugin finds the items that intersect the area of interest and fall in the **Item dates**, and reads the first COG of each item, else its GeoParquet file. DuckDB copies GeoParquet items into one GeoPackage, as **Load full data** does. For COG items, the plugin builds a GDAL VRT. With a map extent or an area, the VRT clips the mosaic to it. The layer then shows only the pixels inside. The clip keeps the CRS and the pixels of the COGs. QGIS adds the VRT as one raster layer and reads only the tiles on screen.
 
 While GDAL opens the COGs, the bar shows the share of files opened and the time left.
 
-When the collection has a `collection-mirror` asset in stac-geoparquet, DuckDB reads the item extents from it in one query. Without it, or without DuckDB, the plugin reads each item document. Above 500 files, the window asks first, because GDAL opens each file to build the VRT.
+When the collection has a stac-geoparquet mirror, DuckDB reads the item extents and dates from it in one query. Without it, or without DuckDB, the plugin reads each item document, down through the sub-catalogs. Above 500 files, the window asks first, because GDAL opens each file to build the VRT.
+
+Some collections store one set of tiles at many dates, such as one world map for each year. One layer can show only one date at each place. When an item footprint repeats at different dates, **Add as one layer** keeps the latest date of that footprint in the **Item dates** range. When half of the footprints or more repeat, the message bar names that date and the number of dates. To add another year, set **From** and **To** in **Item dates** to that year. Tiles that each cover their own area, with different dates, all stay in the mosaic.
 
 The VRT goes into the same scratch folder as the GeoPackages, and the plugin deletes it with the last layer that reads it. A saved project keeps the COG URLs and the clip, and the plugin builds the VRT again when the project opens.
 

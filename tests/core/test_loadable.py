@@ -1,19 +1,23 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
 
 from portolan_registry_qgis.core import loadable
+from portolan_registry_qgis.core.dates import DateRange
 from portolan_registry_qgis.core.download import Plan, PlannedFile
 from portolan_registry_qgis.core.loadable import (
     ButtonState,
     Targets,
     button_state,
     button_tip,
+    detail_name,
     files_hint,
     first,
     format_name,
+    has_item_files,
     has_parquet,
     is_on_map,
     is_readable,
@@ -21,13 +25,19 @@ from portolan_registry_qgis.core.loadable import (
     item_cog,
     item_file,
     loadable_tip,
+    needs_probe,
     only_items,
     parquet_name,
     parquet_to_clip,
     pick_targets,
     plan_summary,
+    preview_fits,
+    preview_in_dates,
+    preview_name,
     reads_items,
     split_plan,
+    uses_preview,
+    with_geometry,
 )
 from portolan_registry_qgis.core.scope import Area, Everything, MapView
 from portolan_registry_qgis.core.stac import Asset, Loadable, read_document
@@ -50,7 +60,7 @@ def _asset(href, fmt, **extra):
     return Asset("key", href, format=fmt, **fields)
 
 
-def _file(fmt, title="file", **extra):
+def _file(fmt, title="file", **extra) -> Loadable:
     if fmt == "pmtiles":
         return Loadable(f"{BASE}/{title}.pmtiles", title, "pmtiles")
     href = f"{BASE}/{title}.{fmt}"
@@ -227,6 +237,40 @@ def test_files_hint():
     assert files_hint(_collection(), 2) == ""
     assert "Choose a dataset in the tree" in files_hint(_children("collection"), 0)
     assert files_hint(_collection(), 0) == "This entry lists no files QGIS can open."
+    # A mirror over sub-catalogs offers the layer and the tree.
+    nested = _mirrored()
+    assert "Add as one layer" in files_hint(nested, 0)
+    assert "choose a dataset in the tree" in files_hint(nested, 0)
+    assert files_hint(nested, 1) == ""
+
+
+MIRROR_ASSET = {"href": "./items.parquet", "type": PARQUET, "roles": ["collection-mirror"]}
+ITEMS_LINK = {"rel": "items", "href": "./items.parquet", "type": PARQUET}
+
+
+def _mirrored(*, link=False):
+    """Return a collection of yearly sub-catalogs whose mirror lists the items below them."""
+    links = [{"rel": "child", "href": f"./{year}/catalog.json"} for year in (1985, 1990)]
+    if link:
+        return _collection(links=[*links, ITEMS_LINK])
+    return _collection(links=links, assets={"mirror": MIRROR_ASSET})
+
+
+def test_has_item_files():
+    assert has_item_files(_children("item", "item"))
+    assert has_item_files(_mirrored())
+    assert has_item_files(_mirrored(link=True))
+    assert not has_item_files(_children("catalog", "catalog"))
+    assert not has_item_files(_collection())
+
+
+def test_button_state_of_a_mirror_over_sub_catalogs():
+    targets = Targets(None, None)
+    for document in (_mirrored(), _mirrored(link=True)):
+        assert button_state(document, targets, selected=False, ready=True, busy=False).mosaic
+        assert not button_state(document, targets, selected=False, ready=False, busy=False).mosaic
+    plain = _children("catalog", "catalog")
+    assert not button_state(plain, targets, selected=False, ready=True, busy=False).mosaic
 
 
 def test_parquet_to_clip_keeps_the_geoparquet_files():
@@ -377,6 +421,130 @@ def test_item_file_takes_any_data_format():
     assert item_file(read_document(make_item_doc({}), f"{BASE}/a/a.json")) is None
 
 
+OVERVIEW = {
+    "href": "./overview.tif",
+    "type": COG,
+    "title": "Hillshade",
+    "roles": ["visual", "overview"],
+}
+
+
+def test_view_on_map_adds_the_overview_of_a_collection_of_items():
+    links = [{"rel": "item", "href": "./a/a.json"}]
+    assets = {
+        "items": {"href": "./items.parquet", "type": PARQUET, "roles": ["collection-mirror"]},
+        "thumbnail": {"href": "./t.png", "type": "image/png", "roles": ["thumbnail"]},
+        "overview": OVERVIEW,
+    }
+    document = _collection(links=links, assets=assets)
+    targets = pick_targets(document.loadable(), duckdb_ok=True)
+    assert targets.view is not None
+    assert targets.view.href == f"{BASE}/overview.tif"
+    assert targets.load is None
+    state = button_state(document, targets, selected=False, ready=True, busy=False)
+    assert (state.view, state.mosaic) == (True, True)
+    tip = button_tip(targets.view, view=True, document=document).split("\n")
+    assert tip == [
+        "Adds the raster (Cloud Optimized GeoTIFF), read in place over HTTP.",
+        loadable.VIEW_TIP,
+        "File: Hillshade (COG)",
+        (
+            "A quick preview of the whole dataset. Zoomed in, the button adds full detail "
+            "for the area on screen."
+        ),
+    ]
+    assert files_hint(document, len(document.loadable())).startswith("To add every file")
+    assert uses_preview(document, targets.view)
+    # Without items, the overview is the whole dataset, so no zoom applies.
+    alone = _collection(assets={"overview": OVERVIEW})
+    view = pick_targets(alone.loadable(), duckdb_ok=True).view
+    assert view is not None
+    assert not uses_preview(alone, view)
+    assert button_tip(view, view=True, document=alone).endswith(
+        "\nA quick preview of the whole dataset."
+    )
+
+
+def test_uses_preview_needs_an_overview_target_and_items():
+    links = [{"rel": "item", "href": "./a/a.json"}]
+    document = _collection(links=links, assets={"overview": OVERVIEW})
+    overview = pick_targets(document.loadable(), duckdb_ok=True).view
+    assert uses_preview(document, overview)
+    assert not uses_preview(None, overview)
+    assert not uses_preview(document, None)
+    assert not uses_preview(document, _file("pmtiles"))
+    assert not uses_preview(document, _file("cog"))
+
+
+def test_preview_fits_up_to_the_zoom_limit():
+    assert loadable.PREVIEW_ZOOM == 2.0
+    assert preview_fits(1.0, 1.0)
+    assert preview_fits(2.0, 1.0)
+    assert not preview_fits(2.0001, 1.0)
+    assert preview_fits(0.001, 10.0)
+
+
+def test_preview_in_dates():
+    dated = _asset(
+        f"{BASE}/o.tif",
+        "cog",
+        start=datetime(2022, 1, 1, tzinfo=UTC),
+        end=datetime(2022, 12, 31, tzinfo=UTC),
+    )
+    assert preview_in_dates(dated, None)
+    assert preview_in_dates(dated, DateRange())
+    assert preview_in_dates(dated, DateRange(2020, 2022))
+    assert not preview_in_dates(dated, DateRange(2000, 2010))
+    assert not preview_in_dates(dated, DateRange(2023, None))
+    undated = _asset(f"{BASE}/o.tif", "cog")
+    assert preview_in_dates(undated, DateRange(2000, 2010))
+    assert not preview_in_dates(undated, DateRange(2000, 2010, keep_undated=False))
+
+
+def test_layer_names_say_preview_or_full_detail():
+    assert preview_name("GLC-FCS30D") == "GLC-FCS30D (preview)"
+    assert detail_name("GLC-FCS30D") == "GLC-FCS30D (full detail)"
+    assert detail_name("GLC-FCS30D", "2022") == "GLC-FCS30D 2022 (full detail)"
+
+
+def test_data_comes_before_the_overview():
+    tiles = _collection(
+        links=[{"rel": "pmtiles", "href": "./main.pmtiles"}], assets={"overview": OVERVIEW}
+    )
+    view = pick_targets(tiles.loadable(), duckdb_ok=True).view
+    assert view is not None
+    assert view.format == "pmtiles"
+    raster = _collection(
+        assets={"overview": OVERVIEW, "data": {"href": "./d.tif", "type": COG, "roles": ["data"]}}
+    )
+    view = pick_targets(raster.loadable(), duckdb_ok=True).view
+    assert view is not None
+    assert view.href == f"{BASE}/d.tif"
+    assert "preview" not in button_tip(view, view=True)
+
+
+def test_item_file_skips_an_overview():
+    item = read_document(
+        make_item_doc({"overview": OVERVIEW, "data": {"href": "./a.parquet", "roles": ["data"]}}),
+        f"{BASE}/a/a.json",
+    )
+    found = item_file(item)
+    assert found is not None
+    assert found.format == "parquet"
+    assert (
+        item_file(read_document(make_item_doc({"overview": OVERVIEW}), f"{BASE}/a/a.json")) is None
+    )
+
+
+def test_parquet_to_clip_skips_an_overview():
+    document = _collection(
+        assets={"overview": OVERVIEW, "data": {"href": "./d.parquet", "roles": ["data"]}}
+    )
+    clip = parquet_to_clip(document, MapView((0, 0, 1, 1)))
+    assert [asset.href for asset in clip] == [f"{BASE}/d.parquet"]
+    assert has_parquet(document.loadable())
+
+
 def make_item_doc(assets):
     return {
         "type": "Feature",
@@ -386,3 +554,69 @@ def make_item_doc(assets):
         "links": [],
         "assets": assets,
     }
+
+
+def _census():
+    """A collection like the Argentine census: two tables, then the tracts, with shared columns."""
+    assets = {
+        name: {"href": f"./{name}.parquet", "type": "application/x-parquet", "roles": ["data"]}
+        for name in ("metadata", "census-data", "radios")
+    }
+    assets["overview"] = {
+        "href": "./overview.pmtiles",
+        "type": "application/vnd.pmtiles",
+        "roles": ["data"],
+    }
+    columns = [{"name": "COD_2022", "type": "string"}, {"name": "geometry", "type": "binary"}]
+    return _collection(assets=assets, columns=columns)
+
+
+def test_pick_targets_puts_geoparquet_before_a_table():
+    table = _file("parquet", "labels", tabular=True)
+    spatial = _file("parquet", "tracts")
+    assert pick_targets((table, spatial), duckdb_ok=True).load is spatial
+    # A document with tables alone still loads one.
+    assert pick_targets((table,), duckdb_ok=True).load is table
+    # The format order stays: a table comes before a GeoJSON file.
+    geojson = _file("geojson")
+    assert pick_targets((table, geojson), duckdb_ok=True).load is table
+
+
+def test_needs_probe_lists_two_or_more_single_geoparquet_files():
+    census = _census()
+    assert needs_probe(census) == tuple(
+        f"{BASE}/{name}.parquet" for name in ("metadata", "census-data", "radios")
+    )
+    one = _collection(assets={"data": {"href": "./a.parquet", "type": PARQUET}})
+    assert needs_probe(one) == ()
+    many = _collection(
+        assets={f"f{i}": {"href": f"./{i}.parquet", "type": PARQUET} for i in range(12)}
+    )
+    assert len(needs_probe(many)) == loadable.MAX_PROBES
+    # A partitioned asset reads many files, so the window does not read it.
+    globbed = _collection(
+        assets={
+            "a": {"href": "./a.parquet", "type": PARQUET},
+            "b": {"href": "./b/*.parquet", "type": PARQUET},
+        }
+    )
+    assert needs_probe(globbed) == ()
+
+
+def test_with_geometry_makes_load_full_data_take_the_tracts():
+    census = _census()
+    before = pick_targets(census.loadable(), duckdb_ok=True)
+    assert before.load is not None
+    assert before.load.title == "metadata"
+    flags = {f"{BASE}/metadata.parquet": False, f"{BASE}/census-data.parquet": False}
+    flags[f"{BASE}/radios.parquet"] = True
+    probed = with_geometry(census, flags)
+    after = pick_targets(probed.loadable(), duckdb_ok=True)
+    assert after.load is not None
+    assert after.load.title == "radios"
+    assert after.view is not None
+    assert after.view.format == "pmtiles"
+    tables = {asset.key: asset.tabular for asset in probed.assets}
+    assert tables == {"metadata": True, "census-data": True, "radios": False, "overview": False}
+    # A file the read left out keeps what the catalog says.
+    assert with_geometry(census, {}).assets == census.assets

@@ -30,6 +30,16 @@ msgstr ""
 msgid "A layer in the project already reads this file."
 msgstr ""
 
+#: portolan_registry_qgis/core/loadable.py
+msgid "A quick preview of the whole dataset."
+msgstr ""
+
+#: portolan_registry_qgis/core/loadable.py
+msgid ""
+"A quick preview of the whole dataset. Zoomed in, the button adds full detail"
+" for the area on screen."
+msgstr ""
+
 #: portolan_registry_qgis/core/geoparquet.py
 msgid "A table has no geometry column"
 msgstr ""
@@ -53,6 +63,11 @@ msgstr ""
 
 #: portolan_registry_qgis/gui/details.py
 msgid "Add the data to the map, or download it."
+msgstr ""
+
+#: portolan_registry_qgis/gui/window.py
+#, python-brace-format
+msgid "Add the full-detail files of {title} for the area on screen as one layer."
 msgstr ""
 
 #: portolan_registry_qgis/gui/loading.py
@@ -234,6 +249,10 @@ msgctxt "docs"
 msgid "Changelog"
 msgstr ""
 
+#: portolan_registry_qgis/gui/details.py
+msgid "Checking which file holds the geometry…"
+msgstr ""
+
 #: portolan_registry_qgis/qgis_io/downloader.py
 #, python-brace-format
 msgid "Checksum check failed: {error}"
@@ -373,6 +392,11 @@ msgstr ""
 msgid "Could not copy {url} again: {error}"
 msgstr ""
 
+#: portolan_registry_qgis/gui/window.py
+#, python-brace-format
+msgid "Could not find the full-detail files of {title}: {error}"
+msgstr ""
+
 #: portolan_registry_qgis/gui/loading.py
 #, python-brace-format
 msgid "Could not list the files of {title}: {error}"
@@ -425,6 +449,11 @@ msgstr ""
 #: portolan_registry_qgis/qgis_io/layers.py
 #, python-brace-format
 msgid "Could not read the style {url}: {error}"
+msgstr ""
+
+#: portolan_registry_qgis/gui/window.py
+#, python-brace-format
+msgid "Could not read which GeoParquet file has geometry: {error}"
 msgstr ""
 
 #: portolan_registry_qgis/qgis_io/mosaic.py
@@ -628,6 +657,10 @@ msgstr ""
 
 #: portolan_registry_qgis/gui/registry_list.py
 msgid "Find publishers by name or license"
+msgstr ""
+
+#: portolan_registry_qgis/gui/window.py
+msgid "Find the GeoParquet file with geometry"
 msgstr ""
 
 #: portolan_registry_qgis/gui/loading.py
@@ -1270,6 +1303,10 @@ msgstr ""
 msgid "Show data from every year"
 msgstr ""
 
+#: portolan_registry_qgis/gui/window.py
+msgid "Show full detail here"
+msgstr ""
+
 #: portolan_registry_qgis/gui/dates.py
 msgid ""
 "Show only data from these years. Data that gives no dates stays, unless you "
@@ -1495,9 +1532,46 @@ msgstr ""
 msgid "The map moved to show it."
 msgstr ""
 
+#: portolan_registry_qgis/gui/window.py
+#, python-brace-format
+msgid ""
+"The map shows more detail than the preview of {title} holds. View on map "
+"adds full detail for the area on screen."
+msgstr ""
+
+#: portolan_registry_qgis/core/mirror.py
+msgid "The mirror gives no item URL for its relative file hrefs"
+msgstr ""
+
 #: portolan_registry_qgis/qgis_io/mosaic.py
 #, python-brace-format
 msgid "The mosaic left out {url}: {reason}"
+msgstr ""
+
+#: portolan_registry_qgis/gui/details.py
+msgid ""
+"The preview is one small file for the whole dataset. It loads fast, but it "
+"looks blurry up close. Full detail reads only the files in the area on "
+"screen."
+msgstr ""
+
+#: portolan_registry_qgis/gui/window.py
+#, python-brace-format
+msgid ""
+"The preview of {title} does not cover the Item dates. View on map adds full "
+"detail for the area on screen."
+msgstr ""
+
+#: portolan_registry_qgis/gui/window.py
+#, python-brace-format
+msgid ""
+"The preview of {title} does not cover the Item dates. Zoom in on the data, "
+"then use View on map again for full detail."
+msgstr ""
+
+#: portolan_registry_qgis/gui/window.py
+#, python-brace-format
+msgid "The preview of {title} is coarse at this zoom."
 msgstr ""
 
 #: portolan_registry_qgis/plugin.py
@@ -1554,6 +1628,12 @@ msgstr ""
 
 #: portolan_registry_qgis/gui/loading.py
 msgid "To add fewer files, draw a smaller area."
+msgstr ""
+
+#: portolan_registry_qgis/core/loadable.py
+msgid ""
+"To add the files of every item in the area as one layer, use Add as one "
+"layer above. Or choose a dataset in the tree."
 msgstr ""
 
 #. A PMTiles directory is the index that locates the tiles.
@@ -1647,6 +1727,12 @@ msgstr ""
 msgid "Zoom to"
 msgstr ""
 
+#: portolan_registry_qgis/gui/details.py
+msgid ""
+"Zoomed out, View on map shows a quick preview of the whole dataset. Zoomed "
+"in, it shows full detail for the area on screen."
+msgstr ""
+
 #: portolan_registry_qgis/core/progress.py
 #, python-brace-format
 msgid "about {n} hour left"
@@ -1668,6 +1754,10 @@ msgstr ""
 
 #: portolan_registry_qgis/gui/dates.py
 msgid "dated only"
+msgstr ""
+
+#: portolan_registry_qgis/gui/window.py
+msgid "the catalog lists no items"
 msgstr ""
 
 #: portolan_registry_qgis/qgis_io/layers.py
@@ -1906,6 +1996,40 @@ msgid ""
 "{task} failed after the task ended:\n"
 "{trace}"
 msgstr ""
+
+#. The layer name of the full-resolution files of a dataset.
+#: portolan_registry_qgis/core/loadable.py
+#, python-brace-format
+msgid "{title} (full detail)"
+msgstr ""
+
+#. The layer name of a quick, low-resolution view of a whole dataset.
+#: portolan_registry_qgis/core/loadable.py
+#, python-brace-format
+msgid "{title} (preview)"
+msgstr ""
+
+#: portolan_registry_qgis/gui/loading.py
+#, python-brace-format
+msgid ""
+"{title}: the area has {n} date of the same tiles. The commands use the "
+"latest, {period}. To use another year, set Item dates."
+msgid_plural ""
+"{title}: the area has {n} dates of the same tiles. The commands use the "
+"latest, {period}. To use another year, set Item dates."
+msgstr[0] ""
+msgstr[1] ""
+
+#: portolan_registry_qgis/gui/loading.py
+#, python-brace-format
+msgid ""
+"{title}: the area has {n} date of the same tiles. The layer shows the "
+"latest, {period}. To add another year, set Item dates."
+msgid_plural ""
+"{title}: the area has {n} dates of the same tiles. The layer shows the "
+"latest, {period}. To add another year, set Item dates."
+msgstr[0] ""
+msgstr[1] ""
 
 #: portolan_registry_qgis/qgis_io/network.py
 #, python-brace-format

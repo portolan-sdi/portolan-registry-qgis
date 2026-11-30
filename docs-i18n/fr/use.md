@@ -1,5 +1,5 @@
 ---
-source_sha256: bbb9462ab0b3ec655caa3bf14aa3abf79af5249efe59266f11238bae26fefb49
+source_sha256: 0456736885b9189be9eaba1faedd633201bd5511b7d1a4b32c3af7a6d69e7b2a
 ---
 
 <!-- vale off -->
@@ -28,7 +28,7 @@ La recherche lit `collections.parquet`, l'index des catalogues que publie le reg
 
 **Dates…**, à côté de **Dans l'emprise de la carte**, ouvre un choix d'années. Définissez **De**, **À** ou les deux. La recherche garde chaque collection dont l'emprise temporelle recoupe les années. Elle garde aussi une collection sans dates, sauf si vous décochez **Garder les données sans date**. Le bouton affiche alors la plage, comme **Dates : 2020–**, et **Effacer** la retire. Une plage d'années avec une zone vide liste toutes les collections de ces années.
 
-Les mêmes années s'appliquent dans une collection d'items. **Dates des items**, sous **Ajouter à la carte**, les affiche et les change aussi. **Tous les fichiers**, **Ajouter en une seule couche** et **Télécharger** gardent seulement les items dont le `datetime`, ou le `start_datetime` et le `end_datetime`, recoupe la plage.
+Les mêmes années s'appliquent dans une collection d'items, et dans une collection dont le miroir stac-geoparquet liste les items. **Dates des items**, sous **Ajouter à la carte**, les affiche et les change aussi. **Tous les fichiers**, **Ajouter en une seule couche** et **Télécharger** gardent seulement les items dont le `datetime`, ou le `start_datetime` et le `end_datetime`, recoupe la plage.
 
 ### Favoris et collections récentes
 
@@ -43,6 +43,8 @@ La liste affiche 25 éditeurs à la fois. Sélectionnez **Afficher 25 de plus** 
 Sélectionnez un éditeur pour ouvrir son catalogue. L'en-tête affiche le catalogue, et l'arborescence en dessous liste ses collections. Chaque collection affiche sa propre icône quand le catalogue en publie une. L'arborescence liste 50 entrées à la fois, avec une ligne **Afficher 50 de plus** pour le reste. **Tous les éditeurs** revient à la liste.
 
 Une collection dont les enfants sont tous des items, comme un ensemble de tuiles d'images, affiche une seule ligne comme **240 fichiers** au lieu d'une ligne par item. Sélectionnez la collection ou cette ligne, puis utilisez **Ajouter en une seule couche** sous **Ajouter à la carte**. **Tous les fichiers** liste le fichier de données de chaque item, comme un COG ou un fichier GeoParquet, 50 à la fois, avec une ligne **Afficher plus**. Sélectionnez-en un pour ajouter ou télécharger ce seul fichier.
+
+Certaines collections rangent leurs items dans des sous-catalogues, comme un catalogue par année. L'arborescence affiche ces sous-catalogues. Quand la collection a un miroir stac-geoparquet de ses items, sélectionnez la collection et utilisez **Ajouter en une seule couche** pour ajouter d'un coup les items de tous les sous-catalogues.
 
 ## Voir les détails
 
@@ -60,7 +62,11 @@ Sélectionnez l'en-tête du catalogue pour revoir les détails du catalogue lui-
 
 ## Ajouter des données à la carte
 
-**Ajouter à la carte** affiche les boutons qui conviennent au nœud. **Voir sur la carte** ajoute les PMTiles, ou un COG quand il n'y a pas de PMTiles. Utilisez-le pour regarder les données, car il ne lit que les tuiles à l'écran et dessine avec le style de l'éditeur. **Charger toutes les données** ajoute le GeoParquet, sinon le FlatGeobuf, le GeoJSON ou le CSV. Utilisez-le pour l'analyse, car il donne chaque entité avec tous ses attributs. Quand les `table:columns` de la collection ne nomment aucune colonne de géométrie, le badge indique **Parquet** au lieu de **GeoParquet**, et le bouton devient **Charger la table**. Placez le pointeur sur un bouton pour voir le format qu'il ajoute et le fichier.
+**Ajouter à la carte** affiche les boutons qui conviennent au nœud. **Voir sur la carte** ajoute les PMTiles, ou un COG quand il n'y a pas de PMTiles. Quand une collection n'a pas de COG de données propre, comme une collection de tuiles d'image, il ajoute le COG qui a le rôle `overview`. Ce fichier est un aperçu. Il montre tout le jeu de données à basse résolution. Utilisez **Voir sur la carte** pour regarder les données, car il ne lit que les tuiles à l'écran et dessine avec le style de l'éditeur. **Charger toutes les données** ajoute le GeoParquet, sinon le FlatGeobuf, le GeoJSON ou le CSV. Utilisez-le pour l'analyse, car il donne chaque entité avec tous ses attributs. Quand les `table:columns` de la collection ne nomment aucune colonne de géométrie, le badge indique **Parquet** au lieu de **GeoParquet**, et le bouton devient **Charger la table**. Placez le pointeur sur un bouton pour voir le format qu'il ajoute et le fichier.
+
+Quand les items de la collection donnent les données complètes, **Voir sur la carte** choisit entre l'aperçu et le détail complet selon le zoom, et une note sous les boutons le dit. Carte éloignée, il ajoute l'aperçu, nommé d'après la collection avec **(aperçu)** à la fin. Carte agrandie, l'aperçu paraît flou. Le bouton ajoute alors les fichiers des items à l'écran en une seule couche, comme **Ajouter en une seule couche**. Cette couche se termine par **(détail complet)**, après l'année qu'elle garde d'une pile de dates. L'aperçu est trop grossier quand un de ses pixels couvre plus de 2 pixels de l'écran. L'extension lit la taille du pixel dans le `proj:transform` de la ressource de l'aperçu, avec son SCR dans `proj:code`, `proj:epsg` ou `proj:wkt2`. Sans eux, il lit le fichier. Loin de la collection, **Voir sur la carte** ajoute l'aperçu, et la carte se déplace vers lui. **Voir sur la carte** ajoute aussi le détail complet quand les dates de l'aperçu sont hors des **Dates des items**. Quand vous agrandissez une couche d'aperçu au-delà de ses pixels, la barre de messages propose **Afficher le détail complet ici**. L'offre apparaît une fois à chaque agrandissement.
+
+Certaines collections stockent plus d'un fichier Parquet, comme une table de chiffres du recensement et un fichier GeoParquet des secteurs de recensement. Quand la collection donne une seule liste `table:columns` pour ces fichiers, le catalogue ne dit pas quel fichier contient la géométrie. L'extension lit alors les métadonnées de chaque fichier, jusqu'à 8 fichiers. Pendant cette lecture, **Charger toutes les données** est désactivé et son info-bulle indique **Recherche du fichier qui contient la géométrie…**. **Charger toutes les données** prend ensuite un fichier GeoParquet avant une table, et les badges de **Tous les fichiers** montrent quel fichier est lequel.
 
 Pour ajouter un autre fichier, ouvrez **Tous les fichiers**, sélectionnez une ou plusieurs lignes, puis sélectionnez **Ajouter la sélection**. Un double-clic sur une ligne l'ajoute aussi. **Ajouter la sélection** ajoute chaque fichier en entier, quelle que soit la zone d'intérêt. **Tous les fichiers** liste chaque fichier une seule fois, et laisse de côté les styles, les vignettes, les fichiers `source` amont, les extraits `archive` antérieurs et l'index `collection-mirror`.
 
@@ -128,7 +134,7 @@ Un projet enregistré garde le filtre, les colonnes et votre SQL. Le SQL d'un pr
 
 ## Répéter un chargement hors de QGIS
 
-La petite flèche à côté de **Voir sur la carte** pour un COG, à côté de **Charger toutes les données** pour un fichier FlatGeobuf, GeoJSON ou CSV, et à côté de **Ajouter en une seule couche** ouvre **Copier comme commande GDAL**. La commande fait le même travail hors de QGIS avec `gdal_translate`, `ogr2ogr`, ou `gdalbuildvrt` et `gdalwarp`. Pour une mosaïque, l'extension trouve d'abord les COG de la zone d'intérêt, comme **Ajouter en une seule couche**, et les commandes écrivent la zone dans `clip.geojson` pour la découpe.
+La petite flèche à côté de **Voir sur la carte** pour un COG, à côté de **Charger toutes les données** pour un fichier FlatGeobuf, GeoJSON ou CSV, et à côté de **Ajouter en une seule couche** ouvre **Copier comme commande GDAL**. La commande fait le même travail hors de QGIS avec `gdal_translate`, `ogr2ogr`, ou `gdalbuildvrt` et `gdalwarp`. Pour une mosaïque, l'extension trouve d'abord les COG de la zone d'intérêt, comme **Ajouter en une seule couche**, avec la même date la plus récente d'une pile. Les commandes écrivent la zone dans `clip.geojson` pour la découpe.
 
 ## Charger du GeoParquet partitionné
 
@@ -140,11 +146,13 @@ Les couches PMTiles lisent par un serveur local que l'extension exécute sur `12
 
 ## Ajouter les fichiers de plusieurs items en une seule couche
 
-Pour une collection dont les enfants sont tous des items, **Ajouter à la carte** affiche **Ajouter en une seule couche**. L'extension trouve les items qui intersectent la zone d'intérêt et se trouvent dans les **Dates des items**, et lit le premier COG de chaque item, sinon son fichier GeoParquet. DuckDB copie les items GeoParquet dans un seul GeoPackage, comme le fait **Charger toutes les données**. Pour les items COG, l'extension construit un VRT GDAL. Avec une emprise de la carte ou une zone, le VRT découpe la mosaïque selon celle-ci. La couche n'affiche alors que les pixels à l'intérieur. Le découpage conserve le SCR et les pixels des COG. QGIS ajoute le VRT comme une seule couche raster et ne lit que les tuiles à l'écran.
+Pour une collection dont les enfants sont tous des items, **Ajouter à la carte** affiche **Ajouter en une seule couche**. Le bouton s'affiche aussi pour un catalogue ou une collection avec un miroir stac-geoparquet de ses items, à n'importe quelle profondeur en dessous. Le miroir est une ressource `collection-mirror`, ou un lien `rel: items` vers un fichier Parquet. L'extension trouve les items qui intersectent la zone d'intérêt et se trouvent dans les **Dates des items**, et lit le premier COG de chaque item, sinon son fichier GeoParquet. DuckDB copie les items GeoParquet dans un seul GeoPackage, comme le fait **Charger toutes les données**. Pour les items COG, l'extension construit un VRT GDAL. Avec une emprise de la carte ou une zone, le VRT découpe la mosaïque selon celle-ci. La couche n'affiche alors que les pixels à l'intérieur. Le découpage conserve le SCR et les pixels des COG. QGIS ajoute le VRT comme une seule couche raster et ne lit que les tuiles à l'écran.
 
 Pendant que GDAL ouvre les COG, la barre montre la part des fichiers ouverts et le temps restant.
 
-Quand la collection a une ressource `collection-mirror` en stac-geoparquet, DuckDB y lit les emprises des items en une seule requête. Sans elle, ou sans DuckDB, l'extension lit chaque document d'item. Au-delà de 500 fichiers, la fenêtre demande d'abord, car GDAL ouvre chaque fichier pour construire le VRT.
+Quand la collection a un miroir stac-geoparquet, DuckDB y lit les emprises et les dates des items en une seule requête. Sans lui, ou sans DuckDB, l'extension lit chaque document d'item, y compris dans les sous-catalogues. Au-delà de 500 fichiers, la fenêtre demande d'abord, car GDAL ouvre chaque fichier pour construire le VRT.
+
+Certaines collections stockent un ensemble de tuiles à plusieurs dates, comme une carte du monde par année. Une couche ne peut afficher qu'une date à chaque endroit. Quand l'empreinte d'un item revient à des dates différentes, **Ajouter en une seule couche** garde la date la plus récente de cette empreinte dans la plage des **Dates des items**. Quand la moitié des empreintes ou plus se répètent, la barre de messages indique cette date et le nombre de dates. Pour ajouter une autre année, mettez cette année dans **De** et **À** des **Dates des items**. Les tuiles qui couvrent chacune leur propre zone, à des dates différentes, restent toutes dans la mosaïque.
 
 Le VRT va dans le même dossier temporaire que les GeoPackages, et l'extension le supprime avec la dernière couche qui le lit. Un projet enregistré conserve les URL des COG et le découpage, et l'extension reconstruit le VRT à l'ouverture du projet.
 

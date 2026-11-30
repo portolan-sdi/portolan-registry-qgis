@@ -56,17 +56,17 @@ class MosaicCancelledError(LayerError):
     """The user cancelled the VRT while GDAL read the files."""
 
 
-def item_hrefs_in(
+def item_files_in(
     collection: Document,
     wanted: Wanted,
     fetch_json: FetchJson,
     executor: Executor | None = None,
     cancelled: Callable[[], bool] | None = None,
-) -> list[str]:
-    """Return the file of each ``wanted`` item of ``collection``: its COG, else its GeoParquet.
+) -> list[mirrors.ItemFile]:
+    """Return the file of each ``wanted`` item below ``collection``: its COG, else its GeoParquet.
 
-    A ``collection-mirror`` asset answers through DuckDB when it can. Else the
-    function walks the items. Safe off the main thread.
+    A stac-geoparquet mirror answers through DuckDB when it can. Else the
+    function walks the items at any depth. Safe off the main thread.
     """
     mirror = mirrors.mirror_href(collection)
     if mirror is not None and parquet_query.duckdb_status()[0]:
@@ -74,8 +74,7 @@ def item_hrefs_in(
 
         try:
             con = parquet_query.connection(parquet_layer.extension_directory())
-            items = mirrors.item_documents(collection)
-            return mirrors.mirror_hrefs(con, mirror, wanted, cancelled, items)
+            return mirrors.mirror_files(con, mirror, wanted, cancelled, collection)
         except (duckdb.Error, OSError, ValueError) as error:
             if cancelled is not None and cancelled():
                 return []
@@ -84,19 +83,19 @@ def item_hrefs_in(
                     url=mirror, error=error
                 )
             )
-    return walked_hrefs(collection.href, wanted, fetch_json, executor, cancelled)
+    return walked_files(collection.href, wanted, fetch_json, executor, cancelled)
 
 
-def walked_hrefs(
+def walked_files(
     start: str,
     wanted: Wanted,
     fetch_json: FetchJson,
     executor: Executor | None = None,
     cancelled: Callable[[], bool] | None = None,
-) -> list[str]:
-    """Read every item below ``start`` and return the files of the ``wanted`` ones."""
+) -> list[mirrors.ItemFile]:
+    """Read every item below ``start`` and return the files of the ``wanted`` ones, once each."""
     failures: list[tuple[str, str]] = []
-    hrefs: list[str] = []
+    found: dict[str, mirrors.ItemFile] = {}
     for document in walk(fetch_json, start, failures, Walk(MAX_DOCUMENTS, cancelled, executor)):
         if document.kind != "item" or not scopes.intersects(document.bbox, wanted.scope):
             continue
@@ -104,7 +103,9 @@ def walked_hrefs(
             continue
         href = mirrors.item_href(document.assets)
         if href is not None:
-            hrefs.append(href)
+            found.setdefault(
+                href, mirrors.ItemFile(href, document.bbox, document.start, document.end)
+            )
     if failures:
         log(
             ngettext(
@@ -113,7 +114,7 @@ def walked_hrefs(
                 len(failures),
             ).format(n=number(len(failures)), start=start, first=failures[0][0])
         )
-    return list(dict.fromkeys(hrefs))
+    return list(found.values())
 
 
 def write_vrt(

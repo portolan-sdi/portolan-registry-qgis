@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal
 
-from portolan_registry_qgis.core.dates import temporal_extent
+from portolan_registry_qgis.core.dates import parse_datetime, temporal_extent
 from portolan_registry_qgis.core.geoparquet import GEOMETRY_NAMES
 from portolan_registry_qgis.core.hrefs import (
     absolute_href,
@@ -53,6 +53,9 @@ PREFERRED_FORMATS: tuple[AssetFormat, ...] = (
 _NOT_LOADABLE_ROLES = frozenset({"source", "collection-mirror", "archive"})
 # Asset roles that do not hold the data.
 _NOT_DATA_ROLES = frozenset({"thumbnail", "overview", "metadata"})
+# An ``overview`` COG previews the whole dataset in one file, so the plugin
+# adds it after the data. An overview with one of these roles stays out.
+_NOT_OVERVIEW_ROLES = _NOT_LOADABLE_ROLES | {"thumbnail", "metadata"}
 
 
 def is_image(href: str, media_type: str | None) -> bool:
@@ -89,6 +92,14 @@ class Node:
 
 
 @dataclass(frozen=True)
+class Grid:
+    """The pixel width of a raster, in the units of its CRS, and the CRS as text."""
+
+    pixel: float
+    crs: str
+
+
+@dataclass(frozen=True)
 class Asset:
     """A STAC asset with its href resolved and its format detected."""
 
@@ -105,6 +116,11 @@ class Asset:
     tabular: bool = False
     # The ``partition:glob`` of a partitioned asset, resolved like an href.
     glob: str | None = None
+    # The pixel grid from the projection extension, when the asset gives it.
+    grid: Grid | None = None
+    # The dates of the asset's own data, such as the year of an overview.
+    start: datetime | None = None
+    end: datetime | None = None
 
     @property
     def read_url(self) -> str | None:
@@ -118,6 +134,11 @@ class Asset:
     def label(self) -> str:
         """The asset's title, or its key when it has none."""
         return self.title or self.key
+
+    @property
+    def is_overview(self) -> bool:
+        """Whether the asset is a COG with the ``overview`` role."""
+        return self.format == "cog" and "overview" in self.roles
 
     @property
     def is_style(self) -> bool:
@@ -198,10 +219,22 @@ class Document:
         """Assets other than styles, thumbnails, and metadata sidecars."""
         return only_data(self.assets)
 
+    @property
+    def overviews(self) -> tuple[Asset, ...]:
+        """The COG assets with the ``overview`` role, which preview the whole dataset."""
+        return tuple(
+            asset
+            for asset in self.assets
+            if asset.is_overview
+            and not asset.is_style
+            and not _NOT_OVERVIEW_ROLES.intersection(asset.roles)
+        )
+
     def loadable(self) -> tuple[Loadable, ...]:
         """Return the files the plugin can add, with no duplicates.
 
-        PMTiles links come first, then the data assets with a known format.
+        PMTiles links come first, then the data assets with a known format,
+        then the overview COGs.
         """
         shared = self.pmtiles_duplicates
         found = [
@@ -216,6 +249,11 @@ class Document:
             and asset.href not in shared
             and not _NOT_LOADABLE_ROLES.intersection(asset.roles)
         ]
+        hrefs = {item.href for item in found}
+        for asset in self.overviews:
+            if asset.format is not None and asset.href not in hrefs:
+                hrefs.add(asset.href)
+                found.append(Loadable(asset.href, asset.label, asset.format, asset=asset))
         return tuple(found)
 
     @property
@@ -231,18 +269,19 @@ class Document:
         """Return the href of the asset to add when the user picks nothing else.
 
         The first PMTiles link wins, else the first data asset in
-        ``PREFERRED_FORMATS`` order.
+        ``PREFERRED_FORMATS`` order, else the first overview COG.
         """
         if self.pmtiles:
             return self.pmtiles[0].href
         candidates = self.loadable()
+        data = [item for item in candidates if item.asset is None or not item.asset.is_overview]
         for wanted in PREFERRED_FORMATS:
             if wanted == "parquet" and not parquet:
                 continue
-            for candidate in candidates:
+            for candidate in data:
                 if candidate.format == wanted:
                     return candidate.href
-        return None
+        return next((item.href for item in candidates if item not in data), None)
 
     @property
     def icon(self) -> str | None:
@@ -445,6 +484,34 @@ def _roles(raw: object) -> tuple[str, ...]:
     return tuple(r for r in raw if isinstance(r, str)) if isinstance(raw, list) else ()
 
 
+def grid_of(raw: dict[str, Any]) -> Grid | None:
+    """Return the pixel grid of an asset from ``proj:transform`` and its CRS, or None.
+
+    The CRS is ``proj:code``, else ``proj:epsg``, else ``proj:wkt2``.
+    """
+    transform = raw.get("proj:transform")  # i18n: skip - a STAC key
+    if not isinstance(transform, list) or len(transform) < 6 or not _finite(transform[0]):
+        return None
+    pixel = abs(float(transform[0]))
+    epsg = int_or_none(raw.get("proj:epsg"))  # i18n: skip - a STAC key
+    crs = (
+        str_or_none(raw.get("proj:code"), empty_ok=False)  # i18n: skip - a STAC key
+        or (f"EPSG:{epsg}" if epsg is not None else None)
+        or str_or_none(raw.get("proj:wkt2"), empty_ok=False)  # i18n: skip - a STAC key
+    )
+    return Grid(pixel, crs) if pixel > 0 and crs is not None else None
+
+
+def _asset_dates(raw: dict[str, Any]) -> tuple[datetime | None, datetime | None]:
+    """Return an asset's ``start_datetime`` and ``end_datetime``, else ``datetime`` for both."""
+    start = parse_datetime(raw.get("start_datetime"))
+    end = parse_datetime(raw.get("end_datetime"))
+    if start is None and end is None:
+        moment = parse_datetime(raw.get("datetime"))
+        return moment, moment
+    return start, end
+
+
 def _asset(
     key: object, raw: dict[str, Any], href: str, shared_columns: object, glob: str | None
 ) -> Asset:
@@ -452,6 +519,7 @@ def _asset(
     media = str_or_none(raw.get("type"))
     detected = asset_format(href, media)
     columns = raw.get("table:columns", shared_columns)  # i18n: skip - a STAC key
+    start, end = _asset_dates(raw)
     return Asset(
         key=str(key),
         href=href,
@@ -463,6 +531,9 @@ def _asset(
         format=detected,
         tabular=detected == "parquet" and is_tabular(columns),
         glob=glob or (href if is_glob(href) else None),
+        grid=grid_of(raw),
+        start=start,
+        end=end,
     )
 
 

@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from qgis.core import Qgis, QgsMessageLog
+from qgis.PyQt.QtWidgets import QPushButton
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 # The tab in the QGIS message log, and the title of the plugin's messages.
 LOG_TAG = "Portolan Registry"
+# The seconds that a message with a button stays on the message bar.
+OFFER_SECONDS = 20
 
 
 def log(message: str, level: Qgis.MessageLevel = Qgis.MessageLevel.Warning) -> None:
@@ -29,3 +35,17 @@ class Messages:
         """Log ``text`` as a warning, and show it for 10 seconds."""
         log(text, Qgis.MessageLevel.Warning)
         self._iface.messageBar().pushMessage(LOG_TAG, text, Qgis.MessageLevel.Warning, 10)
+
+    def offer(self, text: str, button: str, tip: str, action: Callable[[], None]) -> Any:
+        """Show ``text`` with one button that runs ``action``, and return the message.
+
+        ``tip`` is the tooltip of the button. The message stays for ``OFFER_SECONDS``.
+        """
+        bar = self._iface.messageBar()
+        item = bar.createMessage(LOG_TAG, text)
+        push = QPushButton(button, item)
+        push.setToolTip(tip)
+        push.clicked.connect(lambda _checked=False: action())
+        item.layout().addWidget(push)
+        bar.pushWidget(item, Qgis.MessageLevel.Info, OFFER_SECONDS)
+        return item

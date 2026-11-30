@@ -46,6 +46,7 @@ from portolan_registry_qgis.gui.window import RegistryWindow
 from portolan_registry_qgis.plugin import BROWSER_URL_SETTING, REGISTRY_URL_SETTING
 from portolan_registry_qgis.qgis_io import layers as layer_io
 from portolan_registry_qgis.qgis_io import mosaic, network, parquet_layer
+from portolan_registry_qgis.qgis_io.canvas import PREVIEW_OF, PREVIEW_TITLE
 from portolan_registry_qgis.qgis_io.downloader import DownloadJob
 from portolan_registry_qgis.qgis_io.layers import PMTILES_PROPERTY
 from portolan_registry_qgis.qgis_io.log import Messages
@@ -469,18 +470,24 @@ def test_a_layer_outside_the_map_moves_the_map(iface, server, catalog):
     window.disconnect_canvas()
 
 
+def _points_without_tiles(catalog, **roles):
+    """Return the points collection without its PMTiles, with new roles for some assets."""
+    href = f"{catalog['base']}/points/collection.json"
+    raw = network.fetch_json(href)
+    assert isinstance(raw, dict)
+    raw["links"] = [link for link in raw["links"] if link["rel"] != "pmtiles"]
+    raw["assets"].pop("visual")
+    for key, asset_roles in roles.items():
+        raw["assets"][key]["roles"] = asset_roles
+    return read_document(raw, href)
+
+
 def test_buttons_fall_back_to_other_formats(iface, server, catalog, monkeypatch):
     # Without PMTiles, View on map adds the COG. Without DuckDB, Load full
     # data adds the GeoJSON instead of the GeoParquet.
     monkeypatch.setattr(parquet_query, "duckdb_status", lambda: (False, None))
     window = open_window(iface, server, catalog)
-    base = catalog["base"]
-    href = f"{base}/points/collection.json"
-    raw = network.fetch_json(href)
-    assert isinstance(raw, dict)
-    raw["links"] = [link for link in raw["links"] if link["rel"] != "pmtiles"]
-    raw["assets"].pop("visual")
-    window.show_document(read_document(raw, href))
+    window.show_document(_points_without_tiles(catalog))
     assert window.details.view_button.toolTip().endswith("relief (COG)")
     assert window.details.load_button.toolTip().endswith("geojson (GeoJSON)")
     assert window.details.tile_styles.isHidden()
@@ -488,6 +495,208 @@ def test_buttons_fall_back_to_other_formats(iface, server, catalog, monkeypatch)
     window.details.load_button.click()
     names = sorted(layer.name() for layer in QgsProject.instance().mapLayers().values())
     assert names == ["geojson", "relief"]
+    window.disconnect_canvas()
+
+
+def test_view_on_map_adds_an_overview_cog(iface, server, catalog):
+    # A collection whose only raster is an overview adds it with View on map.
+    window = open_window(iface, server, catalog)
+    window.show_document(_points_without_tiles(catalog, relief=["visual", "overview"]))
+    tip = window.details.view_button.toolTip()
+    assert "relief (COG)" in tip
+    assert tip.endswith("\nA quick preview of the whole dataset.")
+    # No item gives full detail, so the zoom does not matter and no note shows.
+    assert window.details.preview_note.isHidden()
+    iface.canvas.setExtent(ZOOMED_IN)
+    window.details.view_button.click()
+    (layer,) = QgsProject.instance().mapLayers().values()
+    assert layer.name() == "Test points (preview)"
+    assert not layer.customProperty(PREVIEW_OF)
+    iface.bar.clearWidgets()
+    iface.canvas.setExtent(QgsRectangle(11.0, 44.5, 11.2, 44.7))
+    QgsApplication.processEvents()
+    assert _offers(iface) == []
+    window.disconnect_canvas()
+
+
+# The relief COG has 0.01 degree pixels. A 400 pixel canvas over 40 degrees
+# has 0.1 degree pixels, and over 0.4 degrees, 0.001 degree pixels.
+ZOOMED_OUT = QgsRectangle(-10, 30, 30, 70)
+ZOOMED_IN = QgsRectangle(11.0, 44.0, 11.4, 44.4)
+PREVIEW_TEXT = "The preview of Yearly tiles is coarse at this zoom."
+
+
+def _offers(iface):
+    """Return the texts of the message bar items that offer full detail."""
+    return [item.text() for item in iface.bar.items() if item.findChildren(QPushButton)]
+
+
+def show_preview(iface, server, catalog, **overview):
+    """Show the yearly collection with the relief COG as its preview, and wait for its buttons."""
+    window = open_window(iface, server, catalog)
+    open_catalog(window)
+    href = f"{catalog['base']}/yearly/collection.json"
+    raw = network.fetch_json(href)
+    assert isinstance(raw, dict)
+    raw["assets"]["overview"] = {
+        "href": f"{catalog['base']}/points/relief.tif",
+        "type": "image/tiff; application=geotiff; profile=cloud-optimized",
+        "title": "Whole area (COG)",
+        "roles": ["visual", "overview"],
+        **overview,
+    }
+    window.show_document(read_document(raw, href))
+    wait_for(window.details.mosaic_button.isEnabled)
+    return window
+
+
+def _detail_layer(name):
+    """Wait for the full-detail layer ``name``, and return it."""
+    wait_for(lambda: bool(QgsProject.instance().mapLayersByName(name)), timeout=60)
+    (layer,) = QgsProject.instance().mapLayersByName(name)
+    return layer
+
+
+def test_view_on_map_adds_the_preview_when_zoomed_out(iface, server, catalog):
+    window = show_preview(iface, server, catalog)
+    details = window.details
+    assert not details.preview_note.isHidden()
+    assert details.preview_note.text().startswith("Zoomed out, View on map shows a quick preview")
+    assert details.preview_note.toolTip()
+    assert details.view_button.toolTip().endswith(
+        "Zoomed in, the button adds full detail for the area on screen."
+    )
+    iface.canvas.setExtent(ZOOMED_OUT)
+    details.view_button.click()
+    (layer,) = QgsProject.instance().mapLayers().values()
+    assert layer.name() == "Yearly tiles (preview)"
+    assert layer.customProperty(PREVIEW_OF) == f"{catalog['base']}/yearly/collection.json"
+    assert layer.customProperty(PREVIEW_TITLE) == "Yearly tiles"
+    window.disconnect_canvas()
+
+
+def test_view_on_map_adds_full_detail_when_zoomed_in(iface, server, catalog):
+    window = show_preview(iface, server, catalog)
+    iface.canvas.setExtent(ZOOMED_IN)
+    window.details.view_button.click()
+    layer = _detail_layer("Yearly tiles 2022 (full detail)")
+    # The map view covers tile a only, and the stack keeps its latest year.
+    assert mosaic.sources(layer) == [f"{catalog['base']}/yearly/2022/a/a.tif"]
+    assert len(QgsProject.instance().mapLayers()) == 1
+    texts = [item.text() for item in iface.bar.items()]
+    assert any("more detail than the preview of Yearly tiles" in text for text in texts)
+    window.disconnect_canvas()
+
+
+def test_view_on_map_away_from_the_collection_adds_the_preview(iface, server, catalog):
+    # Zoomed in far from the tiles, full detail would find no file. The
+    # preview comes instead, and the map moves to it.
+    window = show_preview(
+        iface,
+        server,
+        catalog,
+        start_datetime="2022-01-01T00:00:00Z",
+        end_datetime="2022-12-31T23:59:59Z",
+    )
+    details = window.details
+    iface.canvas.setExtent(QgsRectangle(100.0, 0.0, 100.4, 0.4))
+    details.view_button.click()
+    (layer,) = QgsProject.instance().mapLayers().values()
+    assert layer.name() == "Yearly tiles (preview)"
+    assert iface.canvas.extent().intersects(layer.extent())
+    assert not any("Item dates" in item.text() for item in iface.bar.items())
+    # Outside the Item dates, a note says how to get full detail.
+    QgsProject.instance().clear()
+    details.item_dates.start.setValue(2020)
+    details.item_dates.end.setValue(2020)
+    wait_for(details.mosaic_button.isEnabled)
+    iface.canvas.setExtent(QgsRectangle(100.0, 0.0, 100.4, 0.4))
+    details.view_button.click()
+    assert QgsProject.instance().mapLayersByName("Yearly tiles (preview)")
+    texts = [item.text() for item in iface.bar.items()]
+    assert any("Zoom in on the data, then use View on map again" in text for text in texts)
+    details.item_dates.clear.click()
+    window.disconnect_canvas()
+
+
+def test_the_catalog_pixel_size_decides_without_a_read(iface, server, catalog):
+    # The catalog says the preview has 1 degree pixels, too coarse even zoomed
+    # out. The window does not open the file, which does not exist.
+    window = show_preview(
+        iface,
+        server,
+        catalog,
+        href=f"{catalog['base']}/yearly/missing.tif",
+        **{"proj:transform": [1.0, 0, -180, 0, -1.0, 90], "proj:code": "EPSG:4326"},
+    )
+    iface.canvas.setExtent(ZOOMED_OUT)
+    window.details.view_button.click()
+    layer = _detail_layer("Yearly tiles 2022 (full detail)")
+    assert sorted(mosaic.sources(layer)) == _yearly_sources(catalog, 2022)
+    window.disconnect_canvas()
+
+
+def test_view_on_map_adds_full_detail_outside_the_preview_dates(iface, server, catalog):
+    window = show_preview(
+        iface,
+        server,
+        catalog,
+        start_datetime="2022-01-01T00:00:00Z",
+        end_datetime="2022-12-31T23:59:59Z",
+    )
+    details = window.details
+    details.item_dates.start.setValue(2020)
+    details.item_dates.end.setValue(2020)
+    wait_for(details.mosaic_button.isEnabled)
+    iface.canvas.setExtent(ZOOMED_OUT)
+    details.view_button.click()
+    # One year in the range is no stack, so the name has no year.
+    layer = _detail_layer("Yearly tiles (full detail)")
+    assert sorted(mosaic.sources(layer)) == _yearly_sources(catalog, 2020)
+    texts = [item.text() for item in iface.bar.items()]
+    assert any("does not cover the Item dates" in text for text in texts)
+    details.item_dates.clear.click()
+    window.disconnect_canvas()
+
+
+def test_zooming_past_a_preview_offers_full_detail_once(iface, server, catalog):
+    window = show_preview(iface, server, catalog)
+    iface.canvas.setExtent(ZOOMED_OUT)
+    window.details.view_button.click()
+    assert QgsProject.instance().mapLayersByName("Yearly tiles (preview)")
+    iface.bar.clearWidgets()
+    iface.canvas.setExtent(ZOOMED_IN)
+    wait_for(lambda: _offers(iface) == [PREVIEW_TEXT])
+    # A pan at the same zoom does not offer again.
+    iface.canvas.setExtent(QgsRectangle(11.1, 44.1, 11.5, 44.5))
+    QgsApplication.processEvents()
+    assert _offers(iface) == [PREVIEW_TEXT]
+    # Back at a zoom that fits, the offer leaves. A new zoom-in offers again.
+    iface.canvas.setExtent(ZOOMED_OUT)
+    wait_for(lambda: _offers(iface) == [])
+    iface.canvas.setExtent(ZOOMED_IN)
+    wait_for(lambda: _offers(iface) == [PREVIEW_TEXT])
+    (item,) = [item for item in iface.bar.items() if item.findChildren(QPushButton)]
+    (button,) = item.findChildren(QPushButton)
+    assert button.text() == "Show full detail here"
+    assert button.toolTip()
+    button.click()
+    layer = _detail_layer("Yearly tiles 2022 (full detail)")
+    assert mosaic.sources(layer) == [f"{catalog['base']}/yearly/2022/a/a.tif"]
+    assert _offers(iface) == []
+    window.disconnect_canvas()
+
+
+def test_a_hidden_preview_offers_nothing(iface, server, catalog):
+    window = show_preview(iface, server, catalog)
+    iface.canvas.setExtent(ZOOMED_OUT)
+    window.details.view_button.click()
+    (layer,) = QgsProject.instance().mapLayersByName("Yearly tiles (preview)")
+    QgsProject.instance().layerTreeRoot().findLayer(layer.id()).setItemVisibilityChecked(False)
+    iface.bar.clearWidgets()
+    iface.canvas.setExtent(ZOOMED_IN)
+    QgsApplication.processEvents()
+    assert _offers(iface) == []
     window.disconnect_canvas()
 
 
@@ -989,6 +1198,171 @@ def test_plain_parquet_is_a_table(iface, server, catalog):
     window.disconnect_canvas()
 
 
+def _census(catalog):
+    """A collection like the Argentine census: a lookup table first, then the tracts.
+
+    The collection's ``table:columns`` name a geometry column, so the catalog
+    alone does not tell the table from the GeoParquet file.
+    """
+    raw = {
+        "type": "Collection",
+        "id": "2022",
+        "links": [],
+        "table:columns": [
+            {"name": "id", "type": "int64"},
+            {"name": "geometry", "type": "binary"},
+        ],
+        "assets": {
+            "metadata": {"href": "plain.parquet", "type": "application/x-parquet"},
+            "radios": {"href": "../points.parquet", "type": "application/x-parquet"},
+        },
+    }
+    return read_document(raw, f"{catalog['base']}/table/collection.json")
+
+
+def _show_census(iface, server, catalog):
+    """Open a window and show the census-like collection. Return the window and the document."""
+    window = open_window(iface, server, catalog)
+    # The catalog document shows in the details when its read ends. Wait for
+    # it, so that it does not replace the census while the test waits.
+    open_catalog(window)
+    wait_for(lambda: window.document is not None)
+    census = _census(catalog)
+    window.show_document(census)
+    return window, census
+
+
+def test_load_full_data_takes_the_file_with_geometry(iface, server, catalog):
+    window, census = _show_census(iface, server, catalog)
+    # The button waits while the window reads which file has geometry.
+    assert not window.details.load_button.isEnabled()
+    assert window.details.load_button.toolTip() == "Checking which file holds the geometry…"
+    wait_for(lambda: window.details.targets.load.title == "radios")
+    assert asset_row(window, "metadata").data(0, BADGE_ROLE)[0] == "Parquet"
+    assert asset_row(window, "radios").data(0, BADGE_ROLE)[0] == "GeoParquet"
+    assert "radios (GeoParquet)" in window.details.load_button.toolTip()
+    wait_for(window.details.load_button.isEnabled)
+    # The window keeps the answer, so the same document shows it at once.
+    window.show_document(census)
+    assert window.details.targets.load.title == "radios"
+    assert window.details.load_button.isEnabled()
+    window.details.load_button.click()
+    wait_for(lambda: len(QgsProject.instance().mapLayers()) == 1, timeout=60)
+    (layer,) = QgsProject.instance().mapLayers().values()
+    assert layer.isSpatial()
+    assert layer.featureCount() == 200
+    window.disconnect_canvas()
+
+
+def test_a_late_geometry_read_leaves_the_open_document_alone(iface, server, catalog):
+    window, _census_document = _show_census(iface, server, catalog)
+    other = read_document(
+        {"type": "Collection", "id": "other", "title": "Other", "links": [], "assets": {}},
+        f"{catalog['base']}/other/collection.json",
+    )
+    window.show_document(other)
+    wait_for(lambda: not window.reading_geometry())
+    assert window.document is other
+    assert window.details.title.text() == "Other"
+    window.disconnect_canvas()
+
+
+def test_an_unreadable_file_does_not_start_the_read_again(iface, server, catalog, monkeypatch):
+    reads = []
+
+    def fail(con, urls, cancelled=None):
+        reads.append(list(urls))
+        return {}
+
+    monkeypatch.setattr(parquet_query, "geometry_flags", fail)
+    window, _census_document = _show_census(iface, server, catalog)
+    wait_for(lambda: reads and not window.reading_geometry())
+    # The window marks the files once. That starts no second read.
+    wait_for(window.details.load_button.isEnabled)
+    assert len(reads) == 1
+    # The catalog's own columns decide, so the first file loads.
+    assert window.details.targets.load.title == "metadata"
+    window.disconnect_canvas()
+
+
+@pytest.fixture
+def held_geometry(monkeypatch):
+    """Hold each geometry read that covers ``plain.parquet`` until the test sets the event."""
+    release = threading.Event()
+
+    def flags(con, urls, cancelled=None):
+        urls = list(urls)
+        if any(url.endswith("plain.parquet") for url in urls):
+            release.wait(30)
+        return {url: not url.endswith("plain.parquet") for url in urls}
+
+    monkeypatch.setattr(parquet_query, "geometry_flags", flags)
+    yield release
+    release.set()
+
+
+def test_the_end_of_a_geometry_read_keeps_the_users_choices(iface, server, catalog, held_geometry):
+    window, census = _show_census(iface, server, catalog)
+    asset_row(window, "radios").setSelected(True)
+    sql = window.details.sql_tab
+    sql.file.setCurrentIndex(1)
+    held_geometry.set()
+    wait_for(lambda: window.details.targets.load.title == "radios")
+    assert window.document is census
+    assert asset_row(window, "radios").isSelected()
+    assert asset_row(window, "radios").data(0, BADGE_ROLE)[0] == "GeoParquet"
+    assert asset_row(window, "metadata").data(0, BADGE_ROLE)[0] == "Parquet"
+    assert sql.file.currentIndex() == 1
+    window.disconnect_canvas()
+
+
+def test_a_read_for_another_document_ends_the_wait(iface, server, catalog, held_geometry):
+    # The census read covers points.parquet. The second collection shares that
+    # file, so it waits for the census read too.
+    window, _census_document = _show_census(iface, server, catalog)
+    raw = {
+        "type": "Collection",
+        "id": "shared",
+        "links": [],
+        "assets": {
+            "points": {"href": "../points.parquet", "type": "application/x-parquet"},
+            "part": {"href": "../parts/a/a.parquet", "type": "application/x-parquet"},
+        },
+    }
+    shared = read_document(raw, f"{catalog['base']}/shared/collection.json")
+    window.show_document(shared)
+    # The read of a.parquet ends, but points.parquet is still unknown.
+    wait_for(lambda: f"{catalog['base']}/parts/a/a.parquet" in window.known_geometry(shared))
+    assert not window.details.load_button.isEnabled()
+    held_geometry.set()
+    wait_for(window.details.load_button.isEnabled)
+    assert window.details.targets.load.title == "points"
+    window.disconnect_canvas()
+
+
+def test_a_download_saves_a_read_table_whole(iface, server, catalog, monkeypatch):
+    planned = []
+    monkeypatch.setattr(
+        downloads_module.Downloads,
+        "download_all",
+        lambda _self, document, _root, wanted, _limits: planned.append((document, wanted.scope)),
+    )
+    window, census = _show_census(iface, server, catalog)
+    wait_for(lambda: window.details.targets.load.title == "radios")
+    iface.canvas.setExtent(QgsRectangle(11.0, 44.0, 13.0, 45.0))
+    window.details.scope_picker.choose(MAP_VIEW)
+    window.start_download()
+    [(document, scope)] = planned
+    # The table downloads whole. Only the GeoParquet file clips to the map view.
+    clipped = [asset.href for asset in loadable.parquet_to_clip(document, scope)]
+    assert clipped == [f"{catalog['base']}/points.parquet"]
+    assert [asset.href for asset in loadable.parquet_to_clip(census, scope)] == [
+        f"{catalog['base']}/table/plain.parquet",
+        f"{catalog['base']}/points.parquet",
+    ]
+    window.disconnect_canvas()
+
+
 def test_an_https_glob_disables_load_full_data(iface, server, catalog):
     # Partitions that only HTTPS serves cannot be listed, so the button says why.
     window = open_window(iface, server, catalog)
@@ -1115,6 +1489,56 @@ def test_item_collection_adds_one_mosaic(iface, server, catalog):
     window.disconnect_canvas()
 
 
+def show_yearly(iface, server, catalog):
+    """Show the collection whose items sit in year catalogs, and wait for its mosaic button."""
+    window = open_window(iface, server, catalog)
+    open_catalog(window)
+    href = f"{catalog['base']}/yearly/collection.json"
+    window.show_document(read_document(network.fetch_json(href), href))
+    wait_for(window.details.mosaic_button.isEnabled)
+    return window
+
+
+def _yearly_sources(catalog, year):
+    return [f"{catalog['base']}/yearly/{year}/{key}/{key}.tif" for key in ("a", "b")]
+
+
+def test_year_catalogs_add_the_latest_year_as_one_layer(iface, server, catalog):
+    window = show_yearly(iface, server, catalog)
+    details = window.details
+    # The mirror lists the items below the year catalogs.
+    assert not details.mosaic_button.isHidden()
+    assert not details.mosaic_gdal.isHidden()
+    assert not details.dates_row.isHidden()
+    assert "Add as one layer" in details.no_assets.text()
+    details.scope_picker.choose(EVERYTHING)
+    details.mosaic_button.click()
+    wait_for(lambda: len(QgsProject.instance().mapLayers()) == 1, timeout=60)
+    (layer,) = QgsProject.instance().mapLayers().values()
+    assert sorted(mosaic.sources(layer)) == _yearly_sources(catalog, 2022)
+    notice = "the area has 2 dates of the same tiles. The layer shows the latest, 2022."
+    assert any(notice in item.text() for item in iface.bar.items())
+    window.disconnect_canvas()
+
+
+def test_item_dates_choose_another_year_of_the_stack(iface, server, catalog):
+    window = show_yearly(iface, server, catalog)
+    details = window.details
+    details.item_dates.start.setValue(2020)
+    details.item_dates.end.setValue(2020)
+    details.scope_picker.choose(EVERYTHING)
+    wait_for(details.mosaic_button.isEnabled)
+    iface.bar.clearWidgets()
+    details.mosaic_button.click()
+    wait_for(lambda: len(QgsProject.instance().mapLayers()) == 1, timeout=60)
+    (layer,) = QgsProject.instance().mapLayers().values()
+    assert sorted(mosaic.sources(layer)) == _yearly_sources(catalog, 2020)
+    # One year in the range is no stack, so no notice shows.
+    assert not any("dates of the same tiles" in item.text() for item in iface.bar.items())
+    details.item_dates.clear.click()
+    window.disconnect_canvas()
+
+
 def open_item_files(iface, server, catalog):
     """Open the "2 files" row of the tiles catalog, and wait until a mosaic can start."""
     window, collection = open_tiles(iface, server, catalog)
@@ -1216,7 +1640,7 @@ def _held_search(monkeypatch):
             time.sleep(0.01)
         return []
 
-    monkeypatch.setattr(mosaic, "item_hrefs_in", held)
+    monkeypatch.setattr(mosaic, "item_files_in", held)
     return searching
 
 

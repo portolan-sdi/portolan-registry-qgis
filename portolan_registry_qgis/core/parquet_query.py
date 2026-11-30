@@ -45,7 +45,7 @@ from portolan_registry_qgis.core.query import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Iterable, Iterator
 
     class Connection(Protocol):
         """The DuckDB connection methods used by the core."""
@@ -365,6 +365,26 @@ def read_plan(
             "SELECT value FROM parquet_kv_metadata(?) WHERE key = 'geo' LIMIT 1", [url]
         ).fetchall()
     return plan_read(schema, geo[0][0] if geo else None)
+
+
+def geometry_flags(
+    con: Connection, urls: Iterable[str], cancelled: Callable[[], bool] | None = None
+) -> dict[str, bool]:
+    """Return whether each file at ``urls`` has a geometry column.
+
+    A file that DuckDB cannot read is left out. A cancel stops the reads.
+    """
+    import duckdb
+
+    flags: dict[str, bool] = {}
+    for url in urls:
+        if cancelled is not None and cancelled():
+            break
+        try:
+            flags[url] = read_plan(con, url, cancelled).has_geometry
+        except (duckdb.Error, OSError, ValueError):
+            continue
+    return flags
 
 
 @dataclass(frozen=True)

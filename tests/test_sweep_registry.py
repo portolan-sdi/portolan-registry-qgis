@@ -121,3 +121,27 @@ def test_one_layer_fails_for_a_mirror_without_files(tmp_path):
 
     assert sweep.results[-1].ok is False
     assert "no item file" in sweep.results[-1].detail
+
+
+def test_one_layer_notes_the_walk_for_nested_item_relative_hrefs(tmp_path):
+    # The rows give no self link, and the items sit below a year catalog.
+    pytest.importorskip("duckdb")
+    path = tmp_path / "items.parquet"
+    parquet_query.connection().execute(
+        "COPY (SELECT 'x' AS id, {'xmin': 0.0::DOUBLE, 'ymin': 0.0::DOUBLE, "
+        "'xmax': 1.0::DOUBLE, 'ymax': 1.0::DOUBLE} AS bbox, "
+        "{'data': {'href': './x.tif', 'type': 'image/tiff; application=geotiff', "
+        f"'roles': ['data']}}}} AS assets) TO '{path}' (FORMAT parquet)"
+    )
+    sweep = sweep_registry.Sweep("sample", 1, parquet_query.connection())
+    with serve(partial(SimpleHTTPRequestHandler, directory=tmp_path)) as server:
+        base = base_url(server)
+        years = read_document(
+            {"type": "Collection", "id": "c", "links": [{"rel": "child", "href": "./2020/c.json"}]},
+            f"{base}/collection.json",
+        )
+        mirror = f"{base}/items.parquet"
+        sweep.record(years.href, "one layer", lambda: sweep.one_layer(years, mirror))
+
+    assert sweep.results[-1].ok is True
+    assert sweep.results[-1].detail.startswith("the plugin walks the items: ")

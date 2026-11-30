@@ -168,7 +168,10 @@ class Sweep:
             self.record(document.href, "mirror", lambda: self.parquet(mirror))
 
     def one_layer(self, document: Document, mirror: str) -> str:
-        """List the item files through the mirror as "Add as one layer" does, and probe one."""
+        """List the item files through the mirror as "Add as one layer" does, and probe one.
+
+        A mirror that the plugin cannot use, but reads without error, passes with a note.
+        """
         import duckdb
 
         try:
@@ -180,6 +183,8 @@ class Sweep:
             )
         except duckdb.Error as error:
             raise ValueError(str(error)) from error
+        except ValueError as error:
+            return f"the plugin walks the items: {error}"
         if not files:
             msg = "the mirror lists no item file"
             raise ValueError(msg)

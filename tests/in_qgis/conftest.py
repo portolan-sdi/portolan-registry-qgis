@@ -536,7 +536,7 @@ def _search_catalog(root: Path, base: str) -> None:
         {"name": "year_built", "type": "int32", "description": "The year of construction"},
         {"name": "geometry", "type": "binary"},
     ]
-    collection = make_collection(
+    collection: dict[str, Any] = make_collection(
         "buildings",
         title="Edifici particellari",
         description="Building footprints.",
@@ -546,8 +546,8 @@ def _search_catalog(root: Path, base: str) -> None:
             "spatial": {"bbox": [[11.2, 44.4, 11.5, 44.6]]},
             "temporal": {"interval": [["2019-01-01T00:00:00Z", "2024-12-31T00:00:00Z"]]},
         },
-        **{"table:columns": columns},
     )
+    collection["table:columns"] = columns
     (folder / "themes" / "buildings" / "collection.json").write_text(json.dumps(collection))
     entries = [
         Entry("search", top, "Search catalog", type="Catalog"),

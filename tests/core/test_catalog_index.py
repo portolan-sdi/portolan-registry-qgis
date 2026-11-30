@@ -197,7 +197,7 @@ def test_row_of_skips_a_row_without_an_href():
 def test_row_of_resolves_hrefs_as_registry_links_do():
     base = "https://registry.test/v0.1/collections.parquet"
     website = "http://example.s3-website-us-west-2.amazonaws.com/catalog.json"
-    values = ("c", "./c/collection.json", "C", "", [], None, [website])
+    values: tuple[object, ...] = ("c", "./c/collection.json", "C", "", [], None, [website])
     row = row_of((*values, None, None, None, None, None, None), base)
     assert row is not None
     assert row.href == "https://registry.test/v0.1/c/collection.json"

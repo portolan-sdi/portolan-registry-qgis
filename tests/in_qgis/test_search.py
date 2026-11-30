@@ -81,7 +81,8 @@ def test_a_newer_reveal_wins(iface, server, catalog, monkeypatch):
     real_open = DocumentCache.open
     waiting = []
     monkeypatch.setattr(DocumentCache, "open", lambda *args: waiting.append(args))
-    older, newer = [], []
+    older: list[bool] = []
+    newer: list[bool] = []
     tree.reveal(f"{base}/catalog.json", (themes, buildings), older.append)
     tree.reveal(f"{base}/catalog.json", (themes,), newer.append)
     # The reads end in the reverse order, so the older reveal ends last.

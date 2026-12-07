@@ -8,7 +8,7 @@ from http.server import SimpleHTTPRequestHandler
 
 import pytest
 
-from portolan_registry_qgis.core import catalog_index, parquet_query
+from portolan_registry_qgis.core import catalog_index
 from portolan_registry_qgis.core.catalog_index import (
     IndexLayoutError,
     IndexRow,
@@ -222,14 +222,6 @@ def test_row_of_fills_missing_text():
     assert row.parents == ()
     assert row.bbox is None
     assert row.start is None
-
-
-@pytest.fixture(scope="module")
-def con():
-    pytest.importorskip("duckdb")
-    connection = parquet_query.connection()
-    yield connection
-    parquet_query.close()
 
 
 class _QuietHandler(SimpleHTTPRequestHandler):

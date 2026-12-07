@@ -825,3 +825,22 @@ def test_is_item_index():
     assert stac.is_item_index([{"name": "assets"}, {"name": "links"}, {"name": "bbox"}])
     assert not stac.is_item_index([{"name": "assets"}, {"name": "geometry"}])
     assert not stac.is_item_index(None)
+
+
+@pytest.mark.parametrize(
+    ("properties", "top", "expected"),
+    [
+        ({"gsd": 0.3}, {}, 0.3),
+        ({"gsd": 10}, {}, 10.0),
+        ({}, {"gsd": 30}, 30.0),
+        ({"gsd": 0}, {}, None),
+        ({"gsd": -1}, {}, None),
+        ({"gsd": True}, {}, None),
+        ({"gsd": "5"}, {}, None),
+        ({}, {}, None),
+    ],
+)
+def test_gsd_reads_a_positive_number(properties, top, expected):
+    raw = make_item("i", [1, 2, 3, 4], properties={"datetime": None, **properties})
+    document = read_document({**raw, **top}, "https://example.com/i.json")
+    assert document.gsd == expected

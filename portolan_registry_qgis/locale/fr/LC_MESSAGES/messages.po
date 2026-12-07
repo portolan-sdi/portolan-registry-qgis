@@ -1,6 +1,7 @@
 # French translations for portolan-registry-qgis.
 # Copyright (C) 2026 ORGANIZATION
-# This file is distributed under the same license as the portolan-registry-qgis
+# This file is distributed under the same license as the
+# portolan-registry-qgis
 # project.
 # FIRST AUTHOR <EMAIL@ADDRESS>, 2026.
 #
@@ -280,6 +281,10 @@ msgstr "Choisissez une couche de polygones."
 msgid "Choose a publisher on the left to see its data here."
 msgstr "Choisissez un éditeur à gauche pour voir ses données ici."
 
+#: portolan_registry_qgis/gui/details.py
+msgid "Choose an area of interest above to keep only the items in it."
+msgstr "Choisissez une zone d'intérêt ci-dessus pour ne garder que ses items."
+
 #: portolan_registry_qgis/gui/sql_tab.py
 msgid "Choose the GeoParquet file to query."
 msgstr "Choisissez le fichier GeoParquet à interroger."
@@ -416,6 +421,11 @@ msgstr "Impossible de trouver les fichiers en détail complet de {title} : {erro
 msgid "Could not list the files of {title}: {error}"
 msgstr "Impossible de lister les fichiers de {title} : {error}"
 
+#: portolan_registry_qgis/gui/details.py
+#, python-brace-format
+msgid "Could not list the items: {error}"
+msgstr "Impossible de lister les items : {error}"
+
 #: portolan_registry_qgis/gui/downloads.py
 #, python-brace-format
 msgid "Could not list the partitions: {error}"
@@ -472,6 +482,7 @@ msgstr "Impossible de lire le style {url} : {error}"
 msgid "Could not read which GeoParquet file has geometry: {error}"
 msgstr "Impossible de lire quel fichier GeoParquet a une géométrie : {error}"
 
+#: portolan_registry_qgis/qgis_io/items.py
 #: portolan_registry_qgis/qgis_io/mosaic.py
 #, python-brace-format
 msgid "Could not read {n} document below {start}, first {first}"
@@ -479,6 +490,7 @@ msgid_plural "Could not read {n} documents below {start}, first {first}"
 msgstr[0] "Impossible de lire {n} document sous {start}, le premier étant {first}"
 msgstr[1] "Impossible de lire {n} documents sous {start}, le premier étant {first}"
 
+#: portolan_registry_qgis/qgis_io/items.py
 #: portolan_registry_qgis/qgis_io/mosaic.py
 #, python-brace-format
 msgid "Could not read {url}, so the plugin reads each item: {error}"
@@ -701,6 +713,15 @@ msgstr "Trouver le fichier GeoParquet avec géométrie"
 msgid "Finding the files of {title} in the area…"
 msgstr "Recherche des fichiers de {title} dans la zone…"
 
+#: portolan_registry_qgis/gui/details.py
+#, python-brace-format
+msgid "Finding the items in {area}…"
+msgstr "Recherche des items dans {area}…"
+
+#: portolan_registry_qgis/gui/details.py
+msgid "Finding the items…"
+msgstr "Recherche des items…"
+
 #: portolan_registry_qgis/gui/scope.py
 msgid "Finish the area on the map first."
 msgstr "Terminez d'abord la zone sur la carte."
@@ -828,6 +849,11 @@ msgstr "Licence"
 #, python-brace-format
 msgid "List the files of {title}"
 msgstr "Lister les fichiers de {title}"
+
+#: portolan_registry_qgis/gui/details.py
+#, python-brace-format
+msgid "List the items of {title}"
+msgstr "Lister les items de {title}"
 
 #: portolan_registry_qgis/gui/downloads.py
 msgid "List the partitions"
@@ -1025,6 +1051,10 @@ msgstr "Pas un Polygon ni un MultiPolygon : {wkt}"
 #, python-brace-format
 msgid "Not a STAC catalog, collection, or item (type is {kind})"
 msgstr "Pas un catalogue, une collection ni un item STAC (le type est {kind})"
+
+#: portolan_registry_qgis/gui/details.py
+msgid "Only items in the area of interest"
+msgstr "Seulement les items de la zone d'intérêt"
 
 #: portolan_registry_qgis/gui/window.py
 msgid "Open data registry"
@@ -1371,6 +1401,10 @@ msgstr "Sélectionnez une ou plusieurs entités dans {layer}."
 msgid "Selected features only"
 msgstr "Entités sélectionnées uniquement"
 
+#: portolan_registry_qgis/gui/details.py
+msgid "Show all"
+msgstr "Tout afficher"
+
 #: portolan_registry_qgis/gui/dates.py
 msgid "Show data from every year"
 msgstr "Afficher les données de toutes les années"
@@ -1390,6 +1424,11 @@ msgstr ""
 #: portolan_registry_qgis/gui/registry_list.py
 msgid "Show only data that overlaps the map"
 msgstr "Afficher seulement les données qui recouvrent la carte"
+
+#: portolan_registry_qgis/gui/details.py
+#, python-brace-format
+msgid "Show only the items whose extent overlaps {area}."
+msgstr "Afficher seulement les items dont l'emprise recoupe {area}."
 
 #: portolan_registry_qgis/gui/registry_list.py
 msgid "Show or hide these collections"
@@ -1413,10 +1452,10 @@ msgstr[1] "Afficher {shown} de plus sur {total} collections"
 
 #: portolan_registry_qgis/gui/widgets.py
 #, python-brace-format
-msgid "Show {shown} more of {total} file"
-msgid_plural "Show {shown} more of {total} files"
-msgstr[0] "Afficher {shown} de plus sur {total} fichier"
-msgstr[1] "Afficher {shown} de plus sur {total} fichiers"
+msgid "Show {shown} more of {total} item"
+msgid_plural "Show {shown} more of {total} items"
+msgstr[0] "Afficher {shown} de plus sur {total} item"
+msgstr[1] "Afficher {shown} de plus sur {total} items"
 
 #: portolan_registry_qgis/gui/widgets.py
 #, python-brace-format
@@ -1622,6 +1661,11 @@ msgstr ""
 msgid "The link did not return a STAC document"
 msgstr "Le lien n'a pas renvoyé de document STAC"
 
+#: portolan_registry_qgis/core/items.py
+#, python-brace-format
+msgid "The list shows the newest {n}."
+msgstr "La liste montre les {n} plus récents."
+
 #: portolan_registry_qgis/core/loadable.py
 msgid "The listing stopped at its document limit."
 msgstr "La liste s'est arrêtée à sa limite de documents."
@@ -1639,7 +1683,7 @@ msgstr ""
 "La carte montre plus de détail que l'aperçu de {title} n'en contient. Voir "
 "sur la carte ajoute le détail complet de la zone à l'écran."
 
-#: portolan_registry_qgis/core/mirror.py
+#: portolan_registry_qgis/core/items.py portolan_registry_qgis/core/mirror.py
 msgid "The mirror gives no item URL for its relative file hrefs"
 msgstr "Le miroir ne donne pas l'URL des items pour ses href de fichier relatifs"
 
@@ -1891,6 +1935,26 @@ msgstr "elle donne {n} fichiers de bande, et les autres sources en donnent {widt
 msgid "the catalog lists no items"
 msgstr "le catalogue ne liste aucun item"
 
+#: portolan_registry_qgis/gui/details.py
+msgid "the chosen dates"
+msgstr "les dates choisies"
+
+#. the area of interest in a sentence, as in "12 items in the drawn area".
+#: portolan_registry_qgis/gui/scope.py
+msgid "the drawn area"
+msgstr "la zone dessinée"
+
+#. the area of interest in a sentence, as in "12 items in the map extent".
+#: portolan_registry_qgis/gui/scope.py
+msgid "the map extent"
+msgstr "l'emprise de la carte"
+
+#. the area of interest in a sentence. {layer} is a layer name.
+#: portolan_registry_qgis/gui/scope.py
+#, python-brace-format
+msgid "the selected features of {layer}"
+msgstr "les entités sélectionnées de {layer}"
+
 #: portolan_registry_qgis/qgis_io/layers.py
 #, python-brace-format
 msgid "the server answered HTTP {status}"
@@ -2080,6 +2144,34 @@ msgid_plural "{n} files, at least {size}."
 msgstr[0] "{n} fichier, au moins {size}."
 msgstr[1] "{n} fichiers, au moins {size}."
 
+#: portolan_registry_qgis/core/items.py
+#, python-brace-format
+msgid "{n} item"
+msgid_plural "{n} items"
+msgstr[0] "{n} item"
+msgstr[1] "{n} items"
+
+#: portolan_registry_qgis/core/items.py
+#, python-brace-format
+msgid "{n} item from {years}, of {total}"
+msgid_plural "{n} items from {years}, of {total}"
+msgstr[0] "{n} item de {years}, sur {total}"
+msgstr[1] "{n} items de {years}, sur {total}"
+
+#: portolan_registry_qgis/core/items.py
+#, python-brace-format
+msgid "{n} item in {area} from {years}, of {total}"
+msgid_plural "{n} items in {area} from {years}, of {total}"
+msgstr[0] "{n} item dans {area} de {years}, sur {total}"
+msgstr[1] "{n} items dans {area} de {years}, sur {total}"
+
+#: portolan_registry_qgis/core/items.py
+#, python-brace-format
+msgid "{n} item in {area}, of {total}"
+msgid_plural "{n} items in {area}, of {total}"
+msgstr[0] "{n} item dans {area}, sur {total}"
+msgstr[1] "{n} items dans {area}, sur {total}"
+
 #: portolan_registry_qgis/core/loadable.py
 #, python-brace-format
 msgid "{n} item outside the chosen area is left out."
@@ -2223,3 +2315,15 @@ msgstr "{url} : le serveur ignore les requêtes HTTP Range"
 #, python-brace-format
 msgid "{url}: {error}"
 msgstr "{url} : {error}"
+
+#. a ground sample distance in centimeters, such as "5 cm".
+#: portolan_registry_qgis/core/items.py
+#, python-brace-format
+msgid "{value} cm"
+msgstr "{value} cm"
+
+#. a ground sample distance in meters, such as "10 m".
+#: portolan_registry_qgis/core/items.py
+#, python-brace-format
+msgid "{value} m"
+msgstr "{value} m"

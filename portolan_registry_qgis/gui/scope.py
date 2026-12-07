@@ -434,6 +434,26 @@ class ScopePicker(QWidget):
             return self._layer_area
         return Everything()
 
+    def area_name(self) -> str | None:
+        """Return the chosen area as words in a sentence, such as "the map extent".
+
+        None for "Everything".
+        """
+        if self._current == MAP_VIEW:
+            # Translators: the area of interest in a sentence, as in "12 items in the map extent".
+            return _("the map extent")
+        if self._current == DRAW:
+            # Translators: the area of interest in a sentence, as in "12 items in the drawn area".
+            return _("the drawn area")
+        if self._current == FROM_LAYER:
+            layer = self.layer_combo.currentLayer()
+            name = layer.name() if layer is not None else ""
+            if self.selected.isChecked():
+                # Translators: the area of interest in a sentence. {layer} is a layer name.
+                return _("the selected features of {layer}").format(layer=name)
+            return name
+        return None
+
     def problem(self) -> str | None:
         """Return why ``scope`` cannot give a scope now, or None when it can."""
         try:

@@ -183,14 +183,6 @@ def test_row_file():
 
 
 @pytest.fixture(scope="module")
-def con():
-    pytest.importorskip("duckdb")
-    connection = parquet_query.connection()
-    yield connection
-    parquet_query.close()
-
-
-@pytest.fixture(scope="module")
 def served(tmp_path_factory, con):
     """Write the stac-geoparquet mirror of two COG items, as in the in-QGIS catalog.
 

@@ -1,5 +1,5 @@
 ---
-source_sha256: 01553b092465a2cb58758b31a901795071c2289ae4a99690d922ae1d0e2f8a3d
+source_sha256: c193b545dd89cd753e2bb05aff2623363357cbfd640cba89825f042787668f7e
 ---
 
 <!-- vale off -->
@@ -46,7 +46,15 @@ Seleccione un publicador para abrir su catálogo. El encabezado muestra el catá
 
 Una colección cuyos hijos son todos ítems, como un conjunto de teselas de imagen, muestra una fila como **240 archivos** en lugar de una fila por ítem. Seleccione la colección o esa fila y luego use **Añadir como una capa** en **Añadir al mapa**. **Todos los archivos** lista el archivo de datos de cada ítem, como un COG o un archivo GeoParquet, 50 cada vez, con una fila **Mostrar más**. Seleccione uno para añadir o descargar solo ese archivo.
 
-Algunas colecciones guardan sus ítems en subcatálogos, como un catálogo por año. El árbol muestra esos subcatálogos. Cuando la colección tiene un espejo stac-geoparquet de sus ítems, seleccione la colección y use **Añadir como una capa** para añadir a la vez los ítems de todos los subcatálogos.
+Algunas colecciones guardan sus ítems en subcatálogos, como un catálogo por año. El árbol muestra esos subcatálogos. Cuando la colección tiene un espejo stac-geoparquet de sus ítems, seleccione la colección y use **Añadir como una capa** para añadir a la vez los ítems de todos los subcatálogos. **Todos los archivos** lista entonces también los ítems de todos los subcatálogos.
+
+### Listar los ítems de un área
+
+Cada fila de **Todos los archivos** puede mostrar la fecha y el título de su ítem, y la distancia de muestreo en el terreno cuando el catálogo la da. Un ejemplo es **2024-05-12 · Levantamiento norte · 5 cm**. Las filas se ven así cuando se aplica un filtro, o cuando un espejo stac-geoparquet lista los ítems. Los ítems más recientes van primero. Una línea encima de las filas cuenta los ítems.
+
+Para listar solo los ítems de un área, elija un área de interés en **Añadir al mapa**. **Solo los ítems del área de interés**, arriba de **Todos los archivos**, se activa entonces. La línea dice entonces qué área se aplica, y el número total de ítems se mantiene en ella, como en **37 ítems en la extensión del mapa, de 19.336**. Seleccione **Mostrar todos**, o desactive la casilla, para listar de nuevo todos los ítems. **Todo** desactiva el filtro. Cuando el área es la extensión del mapa, mover el mapa lista de nuevo los ítems. La lista también conserva solo los ítems de **Fechas de los ítems**.
+
+Con un espejo stac-geoparquet, DuckDB encuentra los ítems en una sola consulta, y la lista muestra los 10.000 más recientes. Sin el espejo, o sin DuckDB, el complemento lee hasta 5.000 documentos de ítems, bajando por los subcatálogos. La búsqueda empieza cuando **Todos los archivos** está abierta.
 
 ## Ver los detalles
 

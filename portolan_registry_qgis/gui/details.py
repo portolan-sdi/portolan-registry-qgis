@@ -11,11 +11,12 @@ from typing import TYPE_CHECKING, Any
 
 from qgis.core import QgsProject
 from qgis.gui import QgsCollapsibleGroupBox
-from qgis.PyQt.QtCore import Qt, pyqtSignal
+from qgis.PyQt.QtCore import QSignalBlocker, Qt, QTimer, pyqtSignal
 from qgis.PyQt.QtGui import QBrush, QColor
 from qgis.PyQt.QtWidgets import (
     QAbstractItemView,
     QAction,
+    QCheckBox,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -32,9 +33,11 @@ from qgis.PyQt.QtWidgets import (
 
 from portolan_registry_qgis.core import parquet_query
 from portolan_registry_qgis.core.dates import in_range
+from portolan_registry_qgis.core.download import WALK_WORKERS
 from portolan_registry_qgis.core.facts import document_extent, document_size, facts_html
 from portolan_registry_qgis.core.format import format_label, human_size
 from portolan_registry_qgis.core.i18n import _, count, number
+from portolan_registry_qgis.core.items import ItemList, ListedItem, heading, row_text
 from portolan_registry_qgis.core.loadable import (
     Targets,
     button_state,
@@ -47,23 +50,24 @@ from portolan_registry_qgis.core.loadable import (
     is_table,
     item_file,
     loadable_tip,
-    only_items,
     pick_targets,
     uses_preview,
     with_index_globs,
 )
+from portolan_registry_qgis.core.mirror import mirror_href
 from portolan_registry_qgis.core.query import Query, load_text
-from portolan_registry_qgis.core.scope import Everything, Scope
+from portolan_registry_qgis.core.scope import Everything, Scope, Wanted
 from portolan_registry_qgis.core.stac import Asset, Column, Document, Loadable, Node
 from portolan_registry_qgis.core.style import archive_urls
 from portolan_registry_qgis.gui import widgets
 from portolan_registry_qgis.gui.dates import DatesButton
 from portolan_registry_qgis.gui.pictures import ACCENT, mix, muted
-from portolan_registry_qgis.gui.scope import ScopePicker
+from portolan_registry_qgis.gui.scope import EVERYTHING, ScopeError, ScopePicker
 from portolan_registry_qgis.gui.sql_tab import SqlTab
 from portolan_registry_qgis.gui.widgets import (
     BADGE_ROLE,
     EXTERNAL,
+    ITEM_ROW_ROLE,
     ON_MAP_ROLE,
     ROLE,
     AssetDelegate,
@@ -73,9 +77,13 @@ from portolan_registry_qgis.gui.widgets import (
     theme_icon,
 )
 from portolan_registry_qgis.qgis_io.canvas import on_map
+from portolan_registry_qgis.qgis_io.items import find_items
+from portolan_registry_qgis.qgis_io.network import QtExecutor, fetch_document, run_task
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    from qgis.core import QgsTask
 
     from portolan_registry_qgis.core.dates import DateRange
     from portolan_registry_qgis.core.registry import CatalogEntry
@@ -84,6 +92,8 @@ if TYPE_CHECKING:
 
 # The sections keep their open state in the QGIS settings under this group.
 SETTINGS_GROUP = "PortolanRegistry"
+# The item list searches again this long after the area last changed.
+ITEMS_DELAY_MS = 400
 
 
 def section(
@@ -213,6 +223,19 @@ class DetailsPanel(QScrollArea):
         # Counts the times the panel showed a document. An item read that
         # ends after the panel showed it again finds its row gone, and stops.
         self._shown = 0
+        # Counts the searches for items. A search that ends after a newer one does nothing.
+        self._items_search = 0
+        self._items_task: QgsTask | None = None
+        # True while the item list waits for the user to open "All files".
+        self._items_waiting = False
+        # The area choice and the document of the last item list. A new
+        # choice or a new document sets the item filter again.
+        self._choice = EVERYTHING
+        self._items_href: str | None = None
+        # The map moves in many small steps. The list waits until it stops.
+        self._items_timer = QTimer(self)
+        self._items_timer.setSingleShot(True)
+        self._items_timer.setInterval(ITEMS_DELAY_MS)
         body = QWidget()
         layout = QVBoxLayout(body)
         layout.setContentsMargins(8, 8, 8, 8)
@@ -419,6 +442,16 @@ class DetailsPanel(QScrollArea):
         # starts closed. A new setting name lets the closed start reach users
         # who opened the section before.
         self.files_box, files = section(_("All files"), "all_files", collapsed=True)
+        self.items_filter = QCheckBox(_("Only items in the area of interest"))
+        self.items_filter.hide()
+        files.addWidget(self.items_filter)
+        # Names the filter and the count of all items, so a short list does
+        # not read as a small collection.
+        self.items_line = QLabel()
+        self.items_line.setWordWrap(True)
+        self.items_line.setTextFormat(Qt.TextFormat.RichText)
+        self.items_line.hide()
+        files.addWidget(self.items_line)
         self.assets = QTreeWidget()
         self.assets.setHeaderHidden(True)
         self.assets.setRootIsDecorated(False)
@@ -482,6 +515,11 @@ class DetailsPanel(QScrollArea):
         self.assets.itemSelectionChanged.connect(self.state_changed)
         self.assets.itemClicked.connect(self._asset_clicked)
         self.scope_picker.changed.connect(self.state_changed)
+        self.scope_picker.changed.connect(self._scope_changed)
+        self.items_filter.toggled.connect(self._items_changed)
+        self.items_line.linkActivated.connect(lambda _link: self.items_filter.setChecked(False))
+        self.files_box.collapsedStateChanged.connect(self._files_opened)
+        self._items_timer.timeout.connect(self._items_changed)
         self.query_line.linkActivated.connect(lambda _link: self.sql_tab.clear())
         self.sql_tab.changed.connect(self._show_query)
         self.sql_tab.changed.connect(self.state_changed)
@@ -495,6 +533,7 @@ class DetailsPanel(QScrollArea):
 
     def release(self) -> None:
         """Stop following the project and the map. Call before the panel is deleted."""
+        self._stop_items()
         project = QgsProject.instance()
         with contextlib.suppress(TypeError):
             project.layersAdded.disconnect(self.mark_on_map)
@@ -563,6 +602,9 @@ class DetailsPanel(QScrollArea):
         self.show_browser_link(link)
         self.report.hide()
         self._shown += 1
+        self._stop_items()
+        self.items_filter.hide()
+        self.items_line.hide()
         self.title.setText(title)
         self.description.setText(_("Reading…"))
         self.facts.clear()
@@ -635,13 +677,18 @@ class DetailsPanel(QScrollArea):
             row.setData(0, ROLE, item)
             row.setData(0, BADGE_ROLE, _badge(item))
             self.assets.addTopLevelItem(row)
-        if only_items(document):
-            # The rows let the user pick single files. "Add as one layer" in
-            # "Add to map" covers every file in the area.
-            self._add_item_rows(document, document.children)
         self.mark_on_map()
         self.fit_assets()
         self._show_actions(document, loadable)
+        if document.href != self._items_href:
+            # A new document starts the filter from the chosen area.
+            self._items_href = document.href
+            self._choice = self.scope_picker.choice()
+            with QSignalBlocker(self.items_filter):
+                self.items_filter.setChecked(self._choice != EVERYTHING)
+        # The item rows let the user pick single files. "Add as one layer" in
+        # "Add to map" covers every file in the area.
+        self._list_items(document)
         self.show_sections(visible=True)
 
     def apply_kinds(self, document: Document, *, probing: bool) -> None:
@@ -656,7 +703,7 @@ class DetailsPanel(QScrollArea):
         for i in reversed(range(self.assets.topLevelItemCount())):
             row = self.assets.topLevelItem(i)
             old = row.data(0, ROLE)
-            if not isinstance(old, Loadable) or old.asset is None:
+            if row.data(0, ITEM_ROW_ROLE) or not isinstance(old, Loadable) or old.asset is None:
                 continue
             new = by_href.get(old.href)
             if new is not None:
@@ -775,19 +822,38 @@ class DetailsPanel(QScrollArea):
         for node in nodes[:page]:
             row = QTreeWidgetItem([node.title])
             row.setData(0, ROLE, node)
+            row.setData(0, ITEM_ROW_ROLE, True)
             row.setToolTip(0, _("Reading…"))
             self.assets.addTopLevelItem(row)
             self._documents.open(node.href, self._item_read(document, row), quiet=True)
-        rest = nodes[page:]
-        if rest:
-            more = More(rest)
-            row = QTreeWidgetItem([more.label(page, "file")])
-            row.setData(0, ROLE, more)
-            row.setForeground(0, QBrush(ACCENT))
-            # The row is a button, so a selection skips it.
-            row.setFlags(Qt.ItemFlag.ItemIsEnabled)
-            self.assets.addTopLevelItem(row)
+        self._add_more(nodes[page:])
         self.fit_assets()
+
+    def _add_listed_rows(self, listed: tuple[ListedItem, ...]) -> None:
+        """Add one page of the items that a search found, and a row that lists the rest."""
+        page = widgets.NODE_PAGE
+        for entry in listed[:page]:
+            row = QTreeWidgetItem([row_text(entry)])
+            row.setData(0, ROLE, entry.file)
+            row.setData(0, BADGE_ROLE, _badge(entry.file))
+            row.setData(0, ITEM_ROW_ROLE, True)
+            self.assets.addTopLevelItem(row)
+        self._add_more(listed[page:])
+        self.mark_on_map()
+        self.fit_assets()
+
+    def _add_more(self, rest: tuple[object, ...]) -> None:
+        """Add the row that lists the next page of ``rest``, when ``rest`` holds any."""
+        if not rest:
+            return
+        more = More(rest)
+        row = QTreeWidgetItem([more.label(widgets.NODE_PAGE, "item")])
+        row.setData(0, ROLE, more)
+        row.setData(0, ITEM_ROW_ROLE, True)
+        row.setForeground(0, QBrush(ACCENT))
+        # The row is a button, so a selection skips it.
+        row.setFlags(Qt.ItemFlag.ItemIsEnabled)
+        self.assets.addTopLevelItem(row)
 
     def _item_read(
         self, document: Document, row: QTreeWidgetItem
@@ -822,7 +888,10 @@ class DetailsPanel(QScrollArea):
         if row is None or document is None or not isinstance(more := row.data(0, ROLE), More):
             return
         self.assets.takeTopLevelItem(self.assets.indexOfTopLevelItem(row))
-        self._add_item_rows(document, more.rest)
+        if more.rest and isinstance(more.rest[0], ListedItem):
+            self._add_listed_rows(more.rest)
+        else:
+            self._add_item_rows(document, more.rest)
 
     def mark_on_map(self, *_args: object) -> None:
         """Mark the file rows that a layer in the project already reads."""
@@ -840,13 +909,16 @@ class DetailsPanel(QScrollArea):
         """Size the file list to its rows, so the details panel scrolls instead."""
         rows = self.assets.topLevelItemCount()
         self.assets.setVisible(rows > 0)
+        document = self._current()
+        # The line over the item rows counts the items. A count of the rows
+        # in the title would read as the size of the collection.
+        counted = rows and (document is None or not has_item_files(document))
         self.files_box.setTitle(
-            _("All files ({count})").format(count=number(rows)) if rows else _("All files")
+            _("All files ({count})").format(count=number(rows)) if counted else _("All files")
         )
         if rows:
             height = sum(self.assets.sizeHintForRow(i) for i in range(rows))
             self.assets.setFixedHeight(height + 2 * self.assets.frameWidth() + 2)
-        document = self._current()
         text = files_hint(document, rows)
         if text:
             self.no_assets.setText(text)
@@ -856,6 +928,141 @@ class DetailsPanel(QScrollArea):
             self.no_assets.hide()
         if document is None:
             self.hide_actions()
+
+    # ---------- the item list ----------
+
+    def _stop_items(self) -> None:
+        """Stop the running search for items, so that its answer does nothing."""
+        self._items_search += 1
+        self._items_timer.stop()
+        self._items_waiting = False
+        task, self._items_task = self._items_task, None
+        if task is not None:
+            with contextlib.suppress(RuntimeError):
+                task.cancel()
+
+    def _take_item_rows(self) -> None:
+        """Remove the item rows, and keep the rows of the document's own files."""
+        for i in reversed(range(self.assets.topLevelItemCount())):
+            if self.assets.topLevelItem(i).data(0, ITEM_ROW_ROLE):
+                self.assets.takeTopLevelItem(i)
+
+    def _area_filter(self) -> tuple[Scope, str | None]:
+        """Return the area that the item list keeps and its name, or Everything and None."""
+        if not self.items_filter.isChecked() or self.scope_row.isHidden():
+            return Everything(), None
+        try:
+            scope = self.scope_picker.scope()
+        except ScopeError:
+            return Everything(), None
+        return scope, self.scope_picker.area_name()
+
+    def _sync_items_filter(self) -> None:
+        """Turn on the item filter when an area is chosen, and name the area in its tooltip."""
+        area = self.scope_picker.area_name() if self.scope_picker.problem() is None else None
+        self.items_filter.setEnabled(area is not None)
+        if area is None:
+            tip = _("Choose an area of interest above to keep only the items in it.")
+        else:
+            tip = _("Show only the items whose extent overlaps {area}.").format(area=area)
+        self.items_filter.setToolTip(tip)
+
+    def _list_items(self, document: Document) -> None:
+        """List the items of ``document``: a page of item documents, or the answer of a search.
+
+        A search runs when a filter is on or an index lists the items. It
+        waits until "All files" is open.
+        """
+        self._stop_items()
+        self._take_item_rows()
+        listed = has_item_files(document)
+        self.items_filter.setVisible(listed)
+        self.items_line.setVisible(listed)
+        self._sync_items_filter()
+        if not listed:
+            self.fit_assets()
+            return
+        scope, area = self._area_filter()
+        dates = self._dates if self._dates is not None and self._dates.active else None
+        years = (dates.label() or _("the chosen dates")) if dates is not None else None
+        if area is None and dates is None and mirror_href(document) is None:
+            # Each row reads its item document when it shows.
+            total = len(document.children)
+            self.items_line.setText(html.escape(heading(ItemList((), total, total), None, None)))
+            self._add_item_rows(document, document.children)
+            return
+        if self.files_box.isCollapsed():
+            self._items_waiting = True
+            self.items_line.clear()
+            self.fit_assets()
+            return
+        self._search_items(document, Wanted(scope, dates), area, years)
+
+    def _search_items(
+        self, document: Document, wanted: Wanted, area: str | None, years: str | None
+    ) -> None:
+        """Find the ``wanted`` items of ``document`` in a background task, then list them."""
+        self._items_search += 1
+        search = self._items_search
+        finding = (
+            _("Finding the items…")
+            if area is None
+            else _("Finding the items in {area}…").format(area=area)
+        )
+        self.items_line.setText(html.escape(finding))
+        self.fit_assets()
+
+        def work(task: QgsTask) -> object:
+            executor = QtExecutor(WALK_WORKERS)
+            try:
+                return find_items(document, wanted, fetch_document, executor, task.isCanceled)
+            finally:
+                executor.shutdown(cancel_futures=True)
+
+        def done(result: object, error: BaseException | None) -> None:
+            if search != self._items_search or self._current() is not document:
+                return
+            self._items_task = None
+            if not isinstance(result, ItemList):
+                failed = _("Could not list the items: {error}").format(error=error)
+                self.items_line.setText(html.escape(failed))
+                return
+            text = html.escape(heading(result, area, years))
+            if area is not None:
+                show_all = html.escape(_("Show all"))
+                text = f'{text} \u00b7 <a href="all">{show_all}</a>'  # i18n: skip - HTML
+            self.items_line.setText(text)
+            self._add_listed_rows(result.items)
+            self.state_changed.emit()
+
+        title = _("List the items of {title}").format(title=document.title)
+        self._items_task = run_task(title, work, done, hidden=True)
+
+    def _scope_changed(self) -> None:
+        """Turn the item filter on when the user picks an area, and list the items again.
+
+        "Everything" turns the filter off. A move of the map extent lists the items again.
+        """
+        choice = self.scope_picker.choice()
+        if choice != self._choice:
+            self._choice = choice
+            with QSignalBlocker(self.items_filter):
+                self.items_filter.setChecked(choice != EVERYTHING)
+            self._items_timer.start()
+        elif self.items_filter.isChecked():
+            self._items_timer.start()
+        self._sync_items_filter()
+
+    def _items_changed(self, *_args: object) -> None:
+        """List the items of the open document again, after a change to the filter."""
+        document = self._current()
+        if document is not None and has_item_files(document):
+            self._list_items(document)
+
+    def _files_opened(self, collapsed: bool) -> None:  # noqa: FBT001 - the signal's argument
+        """Start the search that waits for "All files" to open."""
+        if not collapsed and self._items_waiting:
+            self._items_changed()
 
     # ---------- choices ----------
 

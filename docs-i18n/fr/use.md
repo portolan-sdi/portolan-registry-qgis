@@ -1,5 +1,5 @@
 ---
-source_sha256: 01553b092465a2cb58758b31a901795071c2289ae4a99690d922ae1d0e2f8a3d
+source_sha256: c193b545dd89cd753e2bb05aff2623363357cbfd640cba89825f042787668f7e
 ---
 
 <!-- vale off -->
@@ -46,7 +46,15 @@ Sélectionnez un éditeur pour ouvrir son catalogue. L'en-tête affiche le catal
 
 Une collection dont les enfants sont tous des items, comme un ensemble de tuiles d'images, affiche une seule ligne comme **240 fichiers** au lieu d'une ligne par item. Sélectionnez la collection ou cette ligne, puis utilisez **Ajouter en une seule couche** sous **Ajouter à la carte**. **Tous les fichiers** liste le fichier de données de chaque item, comme un COG ou un fichier GeoParquet, 50 à la fois, avec une ligne **Afficher plus**. Sélectionnez-en un pour ajouter ou télécharger ce seul fichier.
 
-Certaines collections rangent leurs items dans des sous-catalogues, comme un catalogue par année. L'arborescence affiche ces sous-catalogues. Quand la collection a un miroir stac-geoparquet de ses items, sélectionnez la collection et utilisez **Ajouter en une seule couche** pour ajouter d'un coup les items de tous les sous-catalogues.
+Certaines collections rangent leurs items dans des sous-catalogues, comme un catalogue par année. L'arborescence affiche ces sous-catalogues. Quand la collection a un miroir stac-geoparquet de ses items, sélectionnez la collection et utilisez **Ajouter en une seule couche** pour ajouter d'un coup les items de tous les sous-catalogues. **Tous les fichiers** liste alors aussi les items de tous les sous-catalogues.
+
+### Lister les items d'une zone
+
+Chaque ligne de **Tous les fichiers** peut afficher la date et le titre de son item, et la distance d'échantillonnage au sol quand le catalogue la donne. Un exemple est **2024-05-12 · Relevé nord · 5 cm**. Les lignes ont cette forme quand un filtre s'applique, ou quand un miroir stac-geoparquet liste les items. Les items les plus récents viennent en premier. Une ligne au-dessus des lignes compte les items.
+
+Pour lister seulement les items d'une zone, choisissez une zone d'intérêt sous **Ajouter à la carte**. **Seulement les items de la zone d'intérêt**, en haut de **Tous les fichiers**, s'active alors. La ligne indique alors quelle zone s'applique, et le nombre total d'items y reste, comme dans **37 items dans l'emprise de la carte, sur 19 336**. Sélectionnez **Tout afficher**, ou décochez la case, pour lister de nouveau tous les items. **Tout** désactive le filtre. Quand la zone est l'emprise de la carte, un déplacement de la carte liste de nouveau les items. La liste garde aussi seulement les items de **Dates des items**.
+
+Avec un miroir stac-geoparquet, DuckDB trouve les items en une seule requête, et la liste affiche les 10 000 plus récents. Sans le miroir, ou sans DuckDB, l'extension lit jusqu'à 5 000 documents d'items, en descendant dans les sous-catalogues. La recherche commence quand **Tous les fichiers** est ouverte.
 
 ## Voir les détails
 

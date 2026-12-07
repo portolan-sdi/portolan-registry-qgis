@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import uuid
 from collections import Counter
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -21,6 +22,7 @@ from portolan_registry_qgis.core import scope as scopes
 from portolan_registry_qgis.core.dates import in_range
 from portolan_registry_qgis.core.download import Walk, walk
 from portolan_registry_qgis.core.i18n import _, ngettext, number
+from portolan_registry_qgis.core.loadable import index_globs, with_index_globs
 from portolan_registry_qgis.core.stac import read_fetched
 from portolan_registry_qgis.qgis_io import parquet_layer
 from portolan_registry_qgis.qgis_io.layers import (
@@ -72,8 +74,8 @@ def item_files_in(
     The stac-geoparquet files of items answer through DuckDB when they can.
     Else the function walks the items at any depth. Safe off the main thread.
     """
-    names = _band_names(collection, fetch_json)
-    indexes = mirrors.mirror_hrefs(collection)
+    names, globs = _start_context(collection, fetch_json)
+    indexes = mirrors.mirror_hrefs(with_index_globs(collection, globs))
     if indexes and parquet_query.duckdb_status()[0]:
         import duckdb
 
@@ -104,19 +106,51 @@ def _once(files: list[mirrors.ItemFile]) -> list[mirrors.ItemFile]:
     return list(first.values())
 
 
-def _band_names(document: Document, fetch_json: FetchJson) -> dict[str, tuple[str, ...]]:
-    """Return the band names of the ``item_assets`` of ``document``, or of an item's collection."""
+def _start_context(
+    document: Document, fetch_json: FetchJson
+) -> tuple[dict[str, tuple[str, ...]], tuple[str, ...]]:
+    """Return the band names and the index globs of ``document``, or of an item's collection."""
     names = mirrors.band_names(document)
-    if names or document.kind != "item":
-        return names
+    if document.kind != "item":
+        return names, index_globs(document)
     link = next((link for link in document.links if link.rel == "collection"), None)
     if link is None:
-        return {}
+        return names, ()
     try:
-        return mirrors.band_names(read_fetched(fetch_json(link.href), link.href))
+        collection = read_fetched(fetch_json(link.href), link.href)
     except (OSError, ValueError) as error:
         log(_("Could not read {url}: {error}").format(url=link.href, error=error))
-        return {}
+        return names, ()
+    return names or mirrors.band_names(collection), index_globs(collection)
+
+
+@dataclass
+class _Walked:
+    """What a walk of the items found: item files, index files, undescribed files, and band names."""
+
+    found: dict[str, mirrors.ItemFile] = field(default_factory=dict)
+    indexes: list[str] = field(default_factory=list)
+    # The undescribed GeoParquet files of each asset key, which can be indexes.
+    unknown: dict[str, list[str]] = field(default_factory=dict)
+    bands: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    globs: dict[str, None] = field(default_factory=dict)
+
+    def add(self, document: Document, wanted: Wanted) -> None:
+        """Keep the file of ``document`` when it is a ``wanted`` item."""
+        self.globs.update(dict.fromkeys(index_globs(document)))
+        if document.kind != "item" or not scopes.intersects(document.bbox, wanted.scope):
+            return
+        if not in_range(document.start, document.end, wanted.dates):
+            return
+        item = with_index_globs(document, self.globs)
+        self.indexes += mirrors.mirror_hrefs(item)
+        href = mirrors.item_href(item.assets, self.bands)
+        if href is None:
+            return
+        self.found.setdefault(href, mirrors.ItemFile(href, item.bbox, item.start, item.end))
+        key = next((a.key for a in item.assets if a.href == href and not a.described), None)
+        if key is not None:
+            self.unknown.setdefault(key, []).append(href)
 
 
 def walked_files(
@@ -131,26 +165,17 @@ def walked_files(
     An item whose file is a stac-geoparquet index of items gives the files of its rows.
     """
     failures: list[tuple[str, str]] = []
-    bands: dict[str, tuple[str, ...]] = {}
-    found: dict[str, mirrors.ItemFile] = {}
-    indexes: list[str] = []
-    unknown: dict[str, list[str]] = {}
+    walked = _Walked()
     documents = walk(fetch_json, start, failures, Walk(MAX_DOCUMENTS, cancelled, executor))
     for count, document in enumerate(documents):
-        # An item at ``start`` takes the band names of its collection.
-        bands.update(_band_names(document, fetch_json) if count == 0 else document.item_bands)
-        if document.kind != "item" or not scopes.intersects(document.bbox, wanted.scope):
-            continue
-        if not in_range(document.start, document.end, wanted.dates):
-            continue
-        indexes += mirrors.mirror_hrefs(document)
-        href = mirrors.item_href(document.assets, bands)
-        if href is None:
-            continue
-        found.setdefault(href, mirrors.ItemFile(href, document.bbox, document.start, document.end))
-        key = next((a.key for a in document.assets if a.href == href and not a.described), None)
-        if key is not None:
-            unknown.setdefault(key, []).append(href)
+        if count == 0:
+            # An item at ``start`` takes the band names and the index globs of its collection.
+            names, globs = _start_context(document, fetch_json)
+            walked.globs.update(dict.fromkeys(globs))
+        else:
+            names = dict(document.item_bands)
+        walked.bands.update(names)
+        walked.add(document, wanted)
     if failures:
         log(
             ngettext(
@@ -159,14 +184,16 @@ def walked_files(
                 len(failures),
             ).format(n=number(len(failures)), start=start, first=failures[0][0])
         )
-    files = list(found.values())
-    if not (indexes or unknown) or not parquet_query.duckdb_status()[0]:
+    files = list(walked.found.values())
+    if not (walked.indexes or walked.unknown) or not parquet_query.duckdb_status()[0]:
         return files
     con = parquet_query.connection(parquet_layer.extension_directory())
-    urls = list(dict.fromkeys([*indexes, *_indexes_among(con, unknown, cancelled)]))
+    among = _indexes_among(con, walked.unknown, cancelled)
+    urls = list(dict.fromkeys([*walked.indexes, *among]))
     kept = [file for file in files if file.href not in set(urls)]
     if urls and not (cancelled is not None and cancelled()):
-        kept += _index_rows(con, urls, wanted, cancelled, mirrors.IndexContext(names=bands))
+        context = mirrors.IndexContext(names=walked.bands)
+        kept += _index_rows(con, urls, wanted, cancelled, context)
     return _once(kept)
 
 
@@ -180,6 +207,8 @@ def _indexes_among(
     ``unknown`` maps an asset key to its undescribed GeoParquet files. A read of
     the first file of each key tells the kind of all the files of the key.
     """
+    if not unknown:
+        return []
     kinds = parquet_query.parquet_kinds(con, [hrefs[0] for hrefs in unknown.values()], cancelled)
     return [href for hrefs in unknown.values() if kinds.get(hrefs[0]) == "index" for href in hrefs]
 

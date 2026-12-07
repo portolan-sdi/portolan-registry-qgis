@@ -692,6 +692,59 @@ def test_a_glob_only_https_serves_has_no_read_url():
     assert document.assets[0].read_url is None
 
 
+SOURCE_COOP_SCHEMES = {
+    "source-coop": {
+        "type": "custom-s3",
+        "platform": "https://data.source.coop",
+        "bucket": "tge-labs",
+        "region": "us-west-2",
+    }
+}
+
+
+def test_a_storage_scheme_resolves_the_collection_glob():
+    # The Sentinel-2 quarterly mosaics give an s3:// glob on the Source
+    # Cooperative endpoint. The AWS host of that bucket answers 404.
+    fields: dict[str, Any] = {
+        "partition:glob": "s3://tge-labs/s2/mosaics/quarter=*/items.parquet",
+        "storage:schemes": SOURCE_COOP_SCHEMES,
+        "table:columns": [{"name": "assets"}, {"name": "links"}],
+    }
+    document = read_document(
+        make_collection("mosaics", **fields),
+        "https://data.source.coop/tge-labs/s2/mosaics/collection.json",
+    )
+    (asset,) = document.assets
+    assert asset.glob == "https://data.source.coop/tge-labs/s2/mosaics/quarter=*/items.parquet"
+    assert asset.index
+
+
+def test_a_storage_scheme_resolves_an_asset_href_and_glob():
+    item = make_item(
+        "a",
+        properties={"datetime": None, "storage:schemes": SOURCE_COOP_SCHEMES},
+        assets={
+            "image": {
+                "href": "s3://tge-labs/s2/a.tif",
+                "type": "image/tiff; application=geotiff",
+                "roles": ["data"],
+                "storage:refs": ["source-coop"],
+            },
+            "table": {
+                "href": "./t/*.parquet",
+                "type": PARQUET,
+                "roles": ["data"],
+                "partition:glob": "s3://tge-labs/s2/t/*.parquet",
+            },
+        },
+    )
+    document = read_document(item, "https://data.source.coop/tge-labs/s2/a.json")
+    image, table = document.assets
+    assert image.href == "https://data.source.coop/tge-labs/s2/a.tif"
+    assert image.format == "cog"
+    assert table.glob == "https://data.source.coop/tge-labs/s2/t/*.parquet"
+
+
 def test_hrefs_resolve_against_the_url_after_a_redirect():
     collection = make_collection(
         "col", assets={"data": {"href": "./a.parquet", "type": PARQUET, "roles": ["data"]}}

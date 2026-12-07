@@ -14,11 +14,13 @@ from portolan_registry_qgis.core.hrefs import (
     catalog_href,
     extension_blocked,
     folder_name,
+    glob_matches,
     glob_root,
     is_glob,
     is_http_url,
     plain_vsicurl_path,
     same_href,
+    scheme_https,
     url_extension,
     vsicurl_path,
 )
@@ -356,3 +358,135 @@ def test_glob_root(href, root):
 )
 def test_same_href(first, second, expected):
     assert same_href(first, second) is expected
+
+
+SOURCE_COOP = {
+    "type": "custom-s3",
+    "platform": "https://data.source.coop",
+    "bucket": "tge-labs",
+    "region": "us-west-2",
+}
+AWS = {
+    "type": "aws-s3",
+    "platform": "https://{bucket}.s3.{region}.amazonaws.com",
+    "bucket": "my-bucket",
+    "region": "eu-west-1",
+}
+
+
+@pytest.mark.parametrize(
+    ("href", "schemes", "refs", "expected"),
+    [
+        pytest.param(
+            "s3://tge-labs/s2/quarter=*/items.parquet",
+            {"source-coop": SOURCE_COOP},
+            (),
+            "https://data.source.coop/tge-labs/s2/quarter=*/items.parquet",
+            id="custom-endpoint-is-path-style",
+        ),
+        pytest.param(
+            "s3://my-bucket/k/a.tif",
+            {"aws": AWS},
+            (),
+            "https://my-bucket.s3.eu-west-1.amazonaws.com/k/a.tif",
+            id="template-with-bucket-is-virtual-hosted",
+        ),
+        pytest.param(
+            "s3://other/k/a.tif",
+            {"source-coop": SOURCE_COOP},
+            (),
+            None,
+            id="other-bucket",
+        ),
+        pytest.param(
+            "s3://any/k/a.tif",
+            {"minio": {"type": "custom-s3", "platform": "http://minio.test:9000/"}},
+            ("minio",),
+            "http://minio.test:9000/any/k/a.tif",
+            id="ref-without-bucket",
+        ),
+        pytest.param(
+            "s3://any/k/a.tif",
+            {"minio": {"type": "custom-s3", "platform": "http://minio.test:9000"}},
+            (),
+            None,
+            id="no-bucket-and-no-ref",
+        ),
+        pytest.param(
+            "s3://tge-labs/k/a.tif",
+            {"source-coop": SOURCE_COOP},
+            ("missing",),
+            None,
+            id="ref-to-an-unknown-key",
+        ),
+        pytest.param(
+            "s3://my-bucket/k/a.tif",
+            {"aws": {**AWS, "region": None}},
+            (),
+            None,
+            id="unfilled-template",
+        ),
+        pytest.param(
+            "s3://tge-labs/k/a.tif",
+            {"az": {**SOURCE_COOP, "type": "ms-azure"}, "bad": "text"},
+            (),
+            None,
+            id="not-an-s3-scheme",
+        ),
+        pytest.param(
+            "s3://tge-labs/k/a.tif",
+            {"source-coop": {**SOURCE_COOP, "platform": 5}},
+            (),
+            None,
+            id="platform-not-text",
+        ),
+        pytest.param(
+            "https://data.source.coop/tge-labs/k/a.tif",
+            {"source-coop": SOURCE_COOP},
+            (),
+            None,
+            id="not-s3",
+        ),
+    ],
+)
+def test_scheme_https(href, schemes, refs, expected):
+    assert scheme_https(href, schemes, refs) == expected
+
+
+def test_asset_href_uses_the_storage_scheme():
+    schemes = {"source-coop": SOURCE_COOP}
+    base = "https://data.source.coop/tge-labs/s2/collection.json"
+    assert (
+        asset_href("s3://tge-labs/s2/a.tif", base, schemes=schemes)
+        == "https://data.source.coop/tge-labs/s2/a.tif"
+    )
+    # A bucket that no scheme names keeps the AWS endpoint.
+    assert asset_href("s3://other/a.tif", base, schemes=schemes) == (
+        "https://other.s3.amazonaws.com/a.tif"
+    )
+    # An s3:// href without a bucket stays as it is.
+    assert asset_href("s3:///a.tif", base, schemes=schemes) == "s3:///a.tif"
+
+
+@pytest.mark.parametrize(
+    ("href", "glob", "expected"),
+    [
+        (
+            "https://x.test/c/quarter=2025.Q4/items.parquet",
+            "https://x.test/c/quarter=*/items.parquet",
+            True,
+        ),
+        ("https://X.test:443/c/q=1/items.parquet", "https://x.test/c/q=*/items.parquet", True),
+        ("https://x.test/c/a/b/items.parquet", "https://x.test/c/*/items.parquet", False),
+        ("https://x.test/c/a/b/items.parquet", "https://x.test/c/**/items.parquet", True),
+        ("https://x.test/c/a.parquet", "https://x.test/c/[ab].parquet", True),
+        ("https://x.test/c/a.parquet", "https://x.test/c/[!ab].parquet", False),
+        ("https://x.test/c/c.parquet", "https://x.test/c/[!ab].parquet", True),
+        ("https://x.test/c/a+b.parquet", "https://x.test/c/a+b.parquet", True),
+        ("https://y.test/c/q=1/items.parquet", "https://x.test/c/q=*/items.parquet", False),
+        ("https://x.test/c/q=1/items.parquet?v=2", "https://x.test/c/q=*/items.parquet", False),
+        ("https://x.test/c/q=1/other.parquet", "https://x.test/c/q=*/items.parquet", False),
+    ],
+)
+def test_glob_matches(href, glob, expected):
+    assert glob_matches(href, glob) is expected

@@ -42,6 +42,7 @@ from portolan_registry_qgis.core.loadable import (
     files_hint,
     has_item_files,
     has_parquet,
+    index_globs,
     is_on_map,
     is_table,
     item_file,
@@ -49,6 +50,7 @@ from portolan_registry_qgis.core.loadable import (
     only_items,
     pick_targets,
     uses_preview,
+    with_index_globs,
 )
 from portolan_registry_qgis.core.query import Query, load_text
 from portolan_registry_qgis.core.scope import Everything, Scope
@@ -792,11 +794,12 @@ class DetailsPanel(QScrollArea):
     ) -> Callable[[object, BaseException | None], None]:
         """Return a callback that shows the data file of a read item in ``row``."""
         shown = self._shown
+        globs = index_globs(document)
 
         def opened(item: object, _error: BaseException | None) -> None:
             if self._current() is not document or shown != self._shown:
                 return
-            read = item if isinstance(item, Document) else None
+            read = with_index_globs(item, globs) if isinstance(item, Document) else None
             found = item_file(read) if read is not None else None
             outside = read is not None and not in_range(read.start, read.end, self._dates)
             if found is None or found.asset is None or outside:

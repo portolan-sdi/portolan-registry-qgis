@@ -595,13 +595,28 @@ def _asset(
     )
 
 
-def _glob_of(raw: dict[str, Any], base: str) -> str | None:
+def storage_schemes(document: dict[str, Any]) -> dict[str, Any]:
+    """Return the ``storage:schemes`` of a document, or of an item's properties."""
+    schemes = document.get("storage:schemes")  # i18n: skip - a STAC key
+    properties = document.get("properties")
+    if schemes is None and isinstance(properties, dict):
+        schemes = properties.get("storage:schemes")  # i18n: skip - a STAC key
+    return schemes if isinstance(schemes, dict) else {}
+
+
+def _refs(raw: dict[str, Any]) -> tuple[str, ...]:
+    """Return the ``storage:refs`` of an asset."""
+    refs = raw.get("storage:refs")  # i18n: skip - a STAC key
+    return tuple(ref for ref in refs if isinstance(ref, str)) if isinstance(refs, list) else ()
+
+
+def _glob_of(raw: dict[str, Any], base: str, schemes: dict[str, Any]) -> str | None:
     """Return the resolved ``partition:glob`` of a collection or an asset, or None."""
     glob = raw.get("partition:glob")  # i18n: skip - a STAC key
     if not isinstance(glob, str) or not glob:
         return None
     try:
-        return asset_href(glob, base)
+        return asset_href(glob, base, schemes=schemes, refs=_refs(raw))
     except ValueError:
         return None
 
@@ -614,7 +629,7 @@ def with_partitions(
     A glob asset that DuckDB cannot list takes the collection glob. A
     collection with no Parquet data gets one asset that reads the glob.
     """
-    glob = _glob_of(document, base)
+    glob = _glob_of(document, base, storage_schemes(document))
     if glob is None:
         return assets
     fixed = tuple(
@@ -653,6 +668,7 @@ def assets_of(document: dict[str, Any], base: str) -> tuple[Asset, ...]:
     properties = document.get("properties")
     props = properties if isinstance(properties, dict) else {}
     item_account = _account(props, None)
+    schemes = storage_schemes(document)
     shared_columns = document.get("table:columns")  # i18n: skip - a STAC key
     if shared_columns is None:
         shared_columns = props.get("table:columns")  # i18n: skip - a STAC key
@@ -661,10 +677,10 @@ def assets_of(document: dict[str, Any], base: str) -> tuple[Asset, ...]:
         if not isinstance(raw, dict) or not isinstance(raw.get("href"), str):
             continue
         try:
-            href = asset_href(raw["href"], base, _account(raw, item_account))
+            href = asset_href(raw["href"], base, _account(raw, item_account), schemes, _refs(raw))
         except ValueError:
             continue
-        assets.append(_asset(key, raw, href, shared_columns, _glob_of(raw, base)))
+        assets.append(_asset(key, raw, href, shared_columns, _glob_of(raw, base, schemes)))
     return tuple(assets)
 
 

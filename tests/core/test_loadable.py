@@ -19,6 +19,7 @@ from portolan_registry_qgis.core.loadable import (
     format_name,
     has_item_files,
     has_parquet,
+    index_globs,
     is_on_map,
     is_readable,
     is_table,
@@ -37,6 +38,7 @@ from portolan_registry_qgis.core.loadable import (
     reads_items,
     split_plan,
     uses_preview,
+    with_index_globs,
     with_kinds,
 )
 from portolan_registry_qgis.core.scope import Area, Everything, MapView
@@ -534,6 +536,51 @@ def test_item_file_skips_an_overview():
     assert (
         item_file(read_document(make_item_doc({"overview": OVERVIEW}), f"{BASE}/a/a.json")) is None
     )
+
+
+INDEX_COLUMNS = [{"name": "id"}, {"name": "assets"}, {"name": "links"}]
+
+
+def _quarter(**data):
+    """Return a quarter item with an undescribed items.parquet and a browse COG."""
+    raw = make_item_doc(
+        {
+            "data": {"href": "./items.parquet", "type": PARQUET, "roles": ["data"], **data},
+            "overview": OVERVIEW,
+        }
+    )
+    return read_document(raw, f"{BASE}/quarter=2025.Q4/2025.Q4.json")
+
+
+def test_index_globs_name_the_partitions_that_are_indexes():
+    quarters = _collection(**{"partition:glob": "./quarter=*/items.parquet"}, columns=INDEX_COLUMNS)
+    assert index_globs(quarters) == (f"{BASE}/quarter=*/items.parquet",)
+    plain = _collection(**{"partition:glob": "./quarter=*/items.parquet"})
+    assert index_globs(plain) == ()
+
+
+def test_an_item_index_that_a_partition_glob_names_gives_the_overview():
+    item = _quarter()
+    # Without the collection, the index looks like data.
+    found = item_file(item)
+    assert found is not None
+    assert found.href == f"{BASE}/quarter=2025.Q4/items.parquet"
+    marked = with_index_globs(item, [f"{BASE}/quarter=*/items.parquet"])
+    assert marked.assets[0].index
+    picked = item_file(marked)
+    assert picked is not None
+    assert picked.href == f"{BASE}/quarter=2025.Q4/overview.tif"
+    assert picked.format == "cog"
+    assert picked.title == "Item a"
+
+
+def test_with_index_globs_leaves_other_files():
+    item = _quarter()
+    assert with_index_globs(item, [f"{BASE}/year=*/items.parquet"]) is item
+    assert with_index_globs(item, []) is item
+    # A file with its own table:columns keeps the kind they give.
+    described = _quarter(**{"table:columns": [{"name": "geometry", "type": "geometry"}]})
+    assert with_index_globs(described, [f"{BASE}/quarter=*/items.parquet"]) is described
 
 
 def test_parquet_to_clip_skips_an_overview():

@@ -1928,6 +1928,29 @@ def test_download_clips_the_parquet_to_the_scope(iface, server, catalog, tmp_pat
     window.disconnect_canvas()
 
 
+def test_quarter_rows_add_the_browse_mosaic_not_the_index(iface, server, catalog):
+    # Each quarter item holds an index of tiles and a browse COG. The
+    # collection's columns mark the index, so each row adds the browse COG.
+    window = open_window(iface, server, catalog)
+    open_catalog(window)
+    href = f"{catalog['base']}/quarters/collection.json"
+    window.show_document(read_document(network.fetch_json(href), href))
+    assets = window.details.assets
+
+    def read_rows():
+        found = [assets.topLevelItem(i) for i in range(assets.topLevelItemCount())]
+        return [row for row in found if hasattr(row.data(0, ROLE), "asset")]
+
+    wait_for(lambda: len(read_rows()) == 2)
+    assert sorted(row.data(0, ROLE).href for row in read_rows()) == [
+        f"{catalog['base']}/quarters/quarter={quarter}/overview.tif"
+        for quarter in ("2025.Q3", "2025.Q4")
+    ]
+    assert all(row.data(0, BADGE_ROLE)[:2] == ("COG", "cog") for row in read_rows())
+    assert not window.details.mosaic_button.isHidden()
+    window.disconnect_canvas()
+
+
 def test_item_collection_lists_its_files(iface, server, catalog, monkeypatch):
     monkeypatch.setattr(widgets_module, "NODE_PAGE", 1)
     window, collection = open_tiles(iface, server, catalog)

@@ -1289,6 +1289,27 @@ def test_item_files_of_year_catalogs_by_walk(catalog, yearly, monkeypatch):
     ]
 
 
+def _no_probe(*_args, **_kwargs):
+    msg = "The collection's columns mark the index, so nothing reads its kind"
+    raise AssertionError(msg)
+
+
+def test_item_files_of_partition_indexes_skip_the_probe(catalog, monkeypatch):
+    # Each quarter item holds an items.parquet that its collection's
+    # table:columns describe, so the walk reads the rows without a probe.
+    monkeypatch.setattr(parquet_query, "parquet_kinds", _no_probe)
+    href = f"{catalog['base']}/quarters/collection.json"
+    quarters = read_document(fetch_json(href), href)
+    files = mosaic.item_files_in(quarters, Wanted(Everything()), fetch_json)
+    assert sorted(file.href for file in files) == [_tile(catalog, "a"), _tile(catalog, "b")]
+    # An item at the start takes the index glob of its collection.
+    item_href = f"{catalog['base']}/quarters/quarter=2025.Q4/2025.Q4.json"
+    item = read_document(fetch_json(item_href), item_href)
+    assert _hrefs(item, Wanted(Everything()), fetch_json) == [_tile(catalog, "b")]
+    walked = mosaic.walked_files(item_href, Wanted(Everything()), fetch_json)
+    assert [file.href for file in walked] == [_tile(catalog, "b")]
+
+
 def _sample(layer, x, y):
     value, ok = layer.dataProvider().sample(QgsPointXY(x, y), 1)
     return value if ok else None

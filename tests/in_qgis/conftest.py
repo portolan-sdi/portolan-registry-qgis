@@ -324,6 +324,78 @@ def _tiles(root: Path) -> None:
     (folder / "collection.json").write_text(json.dumps(collection))
 
 
+# The quarter items of the quarters collection, and the tile that each quarter's index lists.
+QUARTERS = {"2025.Q3": "a", "2025.Q4": "b"}
+
+
+def _quarters(root: Path) -> None:
+    """Write a partitioned collection whose quarter items each hold an index and an overview.
+
+    As in the Sentinel-2 quarterly mosaics, the collection's ``table:columns``
+    describe the ``items.parquet`` files that its ``partition:glob`` names. The
+    items give no columns, and each index row names a COG of the tiles collection.
+    """
+    import duckdb
+
+    folder = root / "quarters"
+    con = duckdb.connect()
+    for quarter, key in QUARTERS.items():
+        part = folder / f"quarter={quarter}"
+        part.mkdir(parents=True)
+        _raster(part / "overview.tif", 10.0, 45.0, 90)
+        west, north = TILES[key]
+        bbox = [west, north - 0.64, west + 0.64, north]
+        con.execute(
+            f"COPY (SELECT '{quarter}-{key}' AS id, "
+            f"{{'xmin': {bbox[0]}, 'ymin': {bbox[1]}, 'xmax': {bbox[2]}, 'ymax': {bbox[3]}}} AS bbox, "
+            f"{{'image': {{'href': '../../tiles/{key}/{key}.tif', "
+            "'type': 'image/tiff; application=geotiff', 'roles': ['data', 'visual']}} AS assets, "
+            "[]::STRUCT(rel VARCHAR, href VARCHAR)[] AS links) "
+            f"TO '{part / 'items.parquet'}' (FORMAT parquet)"
+        )
+        item = make_item(
+            quarter,
+            [10.0, 43.0, 13.0, 45.0],
+            [{"rel": "collection", "href": "../collection.json"}],
+            geometry=box_polygon([10.0, 43.0, 13.0, 45.0]),
+            properties={"datetime": "2025-10-01T00:00:00Z"},
+            assets={
+                "data": {
+                    "href": "./items.parquet",
+                    "type": "application/vnd.apache.parquet",
+                    "title": f"Item index, {quarter}",
+                    "roles": ["data"],
+                },
+                "overview": {
+                    "href": "./overview.tif",
+                    "type": "image/tiff; application=geotiff; profile=cloud-optimized",
+                    "title": f"Browse mosaic, {quarter}",
+                    "roles": ["overview", "visual"],
+                },
+            },
+        )
+        (part / f"{quarter}.json").write_text(json.dumps(item))
+    con.close()
+    partitions: dict[str, Any] = {
+        "partition:glob": "./quarter=*/items.parquet",
+        "table:columns": [{"name": name} for name in ("id", "bbox", "assets", "links")],
+    }
+    collection = make_collection(
+        "quarters",
+        [f"./quarter={quarter}/{quarter}.json" for quarter in QUARTERS],
+        title="Quarter mosaics",
+        description="Two quarters, each with an index of tiles and a browse mosaic.",
+        license="CC-BY-4.0",
+        extent={
+            "spatial": {"bbox": [[10.0, 43.0, 13.0, 45.0]]},
+            "temporal": {"interval": [[None, None]]},
+        },
+        assets={},
+        **partitions,
+    )
+    (folder / "collection.json").write_text(json.dumps(collection))
+
+
 # The years of the yearly collection, and the pixel value of its COGs in each year.
 YEARS = {2020: 30, 2022: 220}
 
@@ -527,6 +599,7 @@ def _build(root: Path) -> dict:
     _parquet(root / "points.parquet")
     _tiles(root)
     _yearly(root)
+    _quarters(root)
     _parquet_items(root)
     _tables(root)
     _images(root, collection)

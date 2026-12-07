@@ -40,7 +40,15 @@ Select a publisher to open its catalog. The header shows the catalog, and the tr
 
 A collection whose children are all items, such as a set of image tiles, shows one row such as **240 files** instead of one row per item. Select the collection or that row, then use **Add as one layer** under **Add to map**. **All files** lists the data file of each item, such as a COG or a GeoParquet file, 50 at a time, with a **Show more** row. Select one to add or download that file alone.
 
-Some collections keep their items in sub-catalogs, such as one catalog for each year. The tree shows those sub-catalogs. When the collection has a stac-geoparquet mirror of its items, select the collection and use **Add as one layer** to add the items of every sub-catalog at once.
+Some collections keep their items in sub-catalogs, such as one catalog for each year. The tree shows those sub-catalogs. When the collection has a stac-geoparquet mirror of its items, select the collection and use **Add as one layer** to add the items of every sub-catalog at once. **All files** then lists the items of every sub-catalog too.
+
+### List the items in an area
+
+Each row in **All files** can show the date and title of its item, and the ground sample distance when the catalog gives one. An example is **2024-05-12 · North survey · 5 cm**. The rows look like this when a filter applies, or when a stac-geoparquet mirror lists the items. The newest items come first. A line over the rows counts the items.
+
+To list only the items in an area, choose an area of interest under **Add to map**. **Only items in the area of interest**, at the top of **All files**, then turns on. The line then says which area applies, and the count of all items stays in it, as in **37 items in the map extent, of 19,336**. Select **Show all**, or turn off the checkbox, to list every item again. **Everything** turns the filter off. When the area is the map extent, a move of the map lists the items again. The list also keeps only the items in **Item dates**.
+
+With a stac-geoparquet mirror, DuckDB finds the items in one query, and the list shows the newest 10,000. Without the mirror, or without DuckDB, the plugin reads up to 5,000 item documents, down through the sub-catalogs. The search starts when **All files** is open.
 
 ## See the details
 

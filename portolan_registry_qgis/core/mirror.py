@@ -283,26 +283,33 @@ def _scope_filter(plan: ReadPlan, scope: Scope) -> tuple[list[str], list[Any]]:
 
 
 def mirror_query(
-    plan: ReadPlan, scope: Scope, dates: DateRange | None = None, *, listed: bool = False
+    plan: ReadPlan,
+    scope: Scope,
+    dates: DateRange | None = None,
+    *,
+    listed: bool = False,
+    extra: tuple[str, ...] = (),
 ) -> tuple[str, list[Any]]:
     """Build the DuckDB query for the items of a stac-geoparquet file in ``scope`` and ``dates``.
 
     The file URL is the first ``?``. A row holds the bbox, the start and end in
-    seconds since 1970, the assets, the links, and the ID. With ``listed``, the
-    first ``?`` is a list of URLs, and each row ends with its file URL.
+    seconds since 1970, the assets, the links, the ID, and the ``extra`` SQL
+    columns. With ``listed``, the first ``?`` is a list of URLs, and each row ends with its file URL.
     """
     xmin, ymin, xmax, ymax = _bbox_columns(plan)
     names = {column.name for column in plan.columns}
     links = "to_json(links)" if "links" in names else "NULL"
     ids = quote("id") if "id" in names else "NULL"
     start, end = _date_columns(plan) or ("NULL", "NULL")
-    reader = (
+    source = (
+        f", {quote(SOURCE_COLUMN)} FROM "
         f"read_parquet(?, union_by_name = true, filename = '{SOURCE_COLUMN}')"  # i18n: skip - SQL
+        if listed
+        else " FROM read_parquet(?)"
     )
-    source = f", {quote(SOURCE_COLUMN)} FROM {reader}" if listed else " FROM read_parquet(?)"
     sql = (
         f"SELECT {xmin}, {ymin}, {xmax}, {ymax}, {start}, {end}, "  # nosec B608 - the SQL holds column names only
-        f"to_json(assets), {links}, {ids}{source}"
+        f"to_json(assets), {links}, {ids}{''.join(', ' + column for column in extra)}{source}"
     )
     where, params = _scope_filter(plan, scope)
     in_dates = date_filter(plan, dates)
@@ -379,7 +386,7 @@ def _json(value: object) -> object:
     return parse_json(parsed) if isinstance(parsed, str) else parsed
 
 
-def _row_bbox(corners: list[Any]) -> Bbox | None:
+def row_bbox(corners: list[Any]) -> Bbox | None:
     """Return the bbox of a row from its four corner values, or None when one is missing."""
     if not all(isinstance(value, (int, float)) for value in corners):
         return None
@@ -397,13 +404,10 @@ def row_file(
     """
     context = context or IndexContext()
     *corners, start, end, assets, links, item_id = row
-    box = _row_bbox(corners)
+    box = row_bbox(corners)
     if not scopes.intersects(box, scope):
         return None
-    base = self_href(_json(links), url)
-    if base is None and item_id is not None:
-        base = context.items.get(str(item_id))
-    raw = {"assets": _json(assets)}
+    base, raw = row_item(assets, links, item_id, url, context)
     href = item_href(assets_of(raw, base or url), context.names)
     if href is None:
         return None
@@ -412,6 +416,19 @@ def row_file(
     if base is None and context.nested and moved != href:
         raise UnresolvedHrefError(_("The mirror gives no item URL for its relative file hrefs"))
     return ItemFile(href, box, from_epoch(start), from_epoch(end))
+
+
+def row_item(
+    assets: object, links: object, item_id: object, url: str, context: IndexContext
+) -> tuple[str | None, dict[str, Any]]:
+    """Return the URL of a row's item document, or None, and the row's assets as raw JSON.
+
+    The URL comes from the row's ``self`` link, else from the item link of its ID.
+    """
+    base = self_href(_json(links), url)
+    if base is None and item_id is not None:
+        base = context.items.get(str(item_id))
+    return base, {"assets": _json(assets)}
 
 
 def _footprint(bbox: Bbox) -> tuple[float, ...]:

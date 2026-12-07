@@ -13,7 +13,7 @@ from portolan_registry_qgis.qgis_io import mosaic
 from portolan_registry_qgis.qgis_io.documents import DocumentCache
 
 from .conftest import wait_for
-from .test_gui import open_tiles, rows
+from .test_gui import open_item_files, rows
 
 
 def open_search(iface, server, catalog, name="search-registry.json"):
@@ -226,9 +226,7 @@ def test_no_duckdb_says_how_to_install_it(iface, server, catalog, monkeypatch):
 
 
 def open_tile_items(iface, server, catalog):
-    window, collection = open_tiles(iface, server, catalog)
-    window.catalog_tree.tree.setCurrentItem(collection.child(0))
-    wait_for(lambda: window.document is not None and window.details.mosaic_button.isEnabled())
+    window = open_item_files(iface, server, catalog)
     wait_for(lambda: window.details.assets.topLevelItemCount() == 2)
     return window
 

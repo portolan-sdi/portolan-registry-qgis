@@ -334,10 +334,15 @@ def test_pictures_and_navigation(iface, server, catalog):
 
 
 def asset_row(window, name):
+    """Return the file row named ``name``. An item row matches the title of its item too."""
     return next(
         window.details.assets.topLevelItem(i)
         for i in range(window.details.assets.topLevelItemCount())
-        if window.details.assets.topLevelItem(i).text(0) == name
+        if name
+        in (
+            window.details.assets.topLevelItem(i).text(0),
+            getattr(window.details.assets.topLevelItem(i).data(0, ROLE), "title", None),
+        )
     )
 
 
@@ -1595,6 +1600,8 @@ def test_item_dates_choose_another_year_of_the_stack(iface, server, catalog):
 def open_item_files(iface, server, catalog):
     """Open the "2 files" row of the tiles catalog, and wait until a mosaic can start."""
     window, collection = open_tiles(iface, server, catalog)
+    # The item list searches the mirror only while "All files" is open.
+    window.details.files_box.setCollapsed(False)
     window.catalog_tree.tree.setCurrentItem(collection.child(0))
     wait_for(lambda: window.document is not None and window.details.mosaic_button.isEnabled())
     return window
@@ -1951,32 +1958,100 @@ def test_quarter_rows_add_the_browse_mosaic_not_the_index(iface, server, catalog
     window.disconnect_canvas()
 
 
+ROW_A = "2026-01-01 \u00b7 a"
+ROW_B = "2020-01-01 \u00b7 b"
+
+
 def test_item_collection_lists_its_files(iface, server, catalog, monkeypatch):
     monkeypatch.setattr(widgets_module, "NODE_PAGE", 1)
-    window, collection = open_tiles(iface, server, catalog)
-    window.catalog_tree.tree.setCurrentItem(collection.child(0))
-    wait_for(lambda: window.document is not None)
-    # One page of the item files, then a row that lists the rest. Add as one
-    # layer covers every file, so no row stands for all of them.
-    wait_for(lambda: rows(window.details.assets) == ["a", "Show 1 more of 1 file"])
-    # The row holds the COG once the item is read.
-    wait_for(lambda: hasattr(asset_row(window, "a").data(0, ROLE), "asset"))
+    window = open_item_files(iface, server, catalog)
+    details = window.details
+    # The mirror lists the items newest first. One page shows, then a row
+    # that lists the rest. Add as one layer covers every file, so no row
+    # stands for all of them.
+    wait_for(lambda: rows(details.assets) == [ROW_A, "Show 1 more of 1 item"])
+    # The line counts the items, and the title counts nothing.
+    assert details.items_line.text() == "2 items"
+    assert details.files_box.title() == "All files"
     a = asset_row(window, "a")
     assert a.data(0, BADGE_ROLE)[:2] == ("COG", "cog")
     assert a.data(0, ROLE).href == f"{catalog['base']}/tiles/a/a.tif"
     # The explanation stays under the list, not in place of it.
-    assert not window.details.no_assets.isHidden()
-    assert not window.details.assets.isHidden()
-    window.details.assets.itemClicked.emit(window.details.assets.topLevelItem(1), 0)
-    wait_for(lambda: rows(window.details.assets) == ["a", "b"])
-    assert window.details.assets.selectedItems() == []
-    assert not window.details.add.isEnabled()
+    assert not details.no_assets.isHidden()
+    assert not details.assets.isHidden()
+    details.assets.itemClicked.emit(details.assets.topLevelItem(1), 0)
+    wait_for(lambda: rows(details.assets) == [ROW_A, ROW_B])
+    assert details.assets.selectedItems() == []
+    assert not details.add.isEnabled()
     # A single item file adds as its own layer, and its row shows the mark.
-    wait_for(lambda: hasattr(asset_row(window, "b").data(0, ROLE), "asset"))
     asset_row(window, "b").setSelected(True)
-    assert window.details.add.isEnabled()
-    assert window.details.download_selected.isEnabled()
-    window.details.add.click()
+    assert details.add.isEnabled()
+    assert details.download_selected.isEnabled()
+    details.add.click()
     wait_for(lambda: len(QgsProject.instance().mapLayers()) == 1, timeout=60)
     assert asset_row(window, "b").data(0, ON_MAP_ROLE)
+    window.disconnect_canvas()
+
+
+def test_the_item_filter_keeps_the_items_in_the_area(iface, server, catalog):
+    window = open_item_files(iface, server, catalog)
+    details = window.details
+    wait_for(lambda: rows(details.assets) == [ROW_A, ROW_B])
+    # With "Everything", the filter is off and waits for an area.
+    assert not details.items_filter.isChecked()
+    assert not details.items_filter.isEnabled()
+    assert "Choose an area of interest" in details.items_filter.toolTip()
+    # A chosen area turns the filter on. The line names the area and the total.
+    iface.canvas.setExtent(QgsRectangle(10.9, 43.9, 11.5, 44.7))
+    details.scope_picker.choose(MAP_VIEW)
+    assert details.items_filter.isChecked()
+    assert details.items_filter.isEnabled()
+    assert "the map extent" in details.items_filter.toolTip()
+    wait_for(lambda: rows(details.assets) == [ROW_A])
+    assert details.items_line.text().startswith("1 item in the map extent, of 2")
+    assert 'href="all"' in details.items_line.text()
+    # A move of the map lists the items again.
+    iface.canvas.setExtent(QgsRectangle(11.9, 43.9, 12.5, 44.7))
+    wait_for(lambda: rows(details.assets) == [ROW_B])
+    # "Show all" turns the filter off, and the area stays.
+    details.items_line.linkActivated.emit("all")
+    assert not details.items_filter.isChecked()
+    wait_for(lambda: rows(details.assets) == [ROW_A, ROW_B])
+    assert details.items_line.text() == "2 items"
+    assert details.scope_picker.choice() == MAP_VIEW
+    # The user can turn it on again. "Everything" turns it off.
+    details.items_filter.setChecked(True)
+    wait_for(lambda: rows(details.assets) == [ROW_B])
+    details.scope_picker.choose(EVERYTHING)
+    assert not details.items_filter.isChecked()
+    wait_for(lambda: rows(details.assets) == [ROW_A, ROW_B])
+    window.disconnect_canvas()
+
+
+def test_the_item_list_waits_for_all_files_to_open(iface, server, catalog):
+    window = open_item_files(iface, server, catalog)
+    details = window.details
+    wait_for(lambda: rows(details.assets) == [ROW_A, ROW_B])
+    details.files_box.setCollapsed(True)
+    iface.canvas.setExtent(QgsRectangle(10.9, 43.9, 11.5, 44.7))
+    details.scope_picker.choose(MAP_VIEW)
+    wait_for(lambda: rows(details.assets) == [])
+    # A box that does not show sends no signal, so the test sends the one of a click.
+    details.files_box.setCollapsed(False)
+    details.files_box.collapsedStateChanged.emit(False)
+    wait_for(lambda: rows(details.assets) == [ROW_A])
+    window.disconnect_canvas()
+
+
+def test_the_item_filter_reads_the_items_without_duckdb(iface, server, catalog, monkeypatch):
+    monkeypatch.setattr(parquet_query, "duckdb_status", lambda: (False, None))
+    window = open_item_files(iface, server, catalog)
+    details = window.details
+    # Without DuckDB, the plugin reads each item document.
+    wait_for(lambda: rows(details.assets) == [ROW_A, ROW_B])
+    assert details.items_line.text() == "2 items"
+    iface.canvas.setExtent(QgsRectangle(11.9, 43.9, 12.5, 44.7))
+    details.scope_picker.choose(MAP_VIEW)
+    wait_for(lambda: rows(details.assets) == [ROW_B])
+    assert details.items_line.text().startswith("1 item in the map extent, of 2")
     window.disconnect_canvas()

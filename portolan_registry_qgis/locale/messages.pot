@@ -468,7 +468,8 @@ msgstr[1] ""
 msgid "Could not read {url}, so the plugin reads each item: {error}"
 msgstr ""
 
-#: portolan_registry_qgis/gui/details.py
+#: portolan_registry_qgis/gui/details.py portolan_registry_qgis/qgis_io/mosaic.py
+#: portolan_registry_qgis/qgis_io/tileserver.py
 #, python-brace-format
 msgid "Could not read {url}: {error}"
 msgstr ""
@@ -1765,6 +1766,11 @@ msgstr ""
 
 #: portolan_registry_qgis/gui/dates.py
 msgid "dated only"
+msgstr ""
+
+#: portolan_registry_qgis/qgis_io/mosaic.py
+#, python-brace-format
+msgid "it gives {n} band files, and the other sources give {width}"
 msgstr ""
 
 #: portolan_registry_qgis/gui/window.py

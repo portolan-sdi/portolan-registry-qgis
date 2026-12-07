@@ -43,9 +43,12 @@ from portolan_registry_qgis.core.query import (
     result_plan,
     selection,
 )
+from portolan_registry_qgis.core.stac import INDEX_COLUMNS
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator
+
+    from portolan_registry_qgis.core.stac import ParquetKind
 
     class Connection(Protocol):
         """The DuckDB connection methods used by the core."""
@@ -368,24 +371,31 @@ def read_plan(
     return plan_read(schema, geo[0][0] if geo else None)
 
 
-def geometry_flags(
+def plan_kind(plan: ReadPlan) -> ParquetKind:
+    """Return whether a planned file is an index of items, features with geometry, or a table."""
+    if {column.name for column in plan.columns} >= INDEX_COLUMNS:
+        return "index"
+    return "features" if plan.has_geometry else "table"
+
+
+def parquet_kinds(
     con: Connection, urls: Iterable[str], cancelled: Callable[[], bool] | None = None
-) -> dict[str, bool]:
-    """Return whether each file at ``urls`` has a geometry column.
+) -> dict[str, ParquetKind]:
+    """Return the kind of each file at ``urls``: an index of items, features, or a table.
 
     A file that DuckDB cannot read is left out. A cancel stops the reads.
     """
     import duckdb
 
-    flags: dict[str, bool] = {}
+    kinds: dict[str, ParquetKind] = {}
     for url in urls:
         if cancelled is not None and cancelled():
             break
         try:
-            flags[url] = read_plan(con, url, cancelled).has_geometry
+            kinds[url] = plan_kind(read_plan(con, url, cancelled))
         except (duckdb.Error, OSError, ValueError):
             continue
-    return flags
+    return kinds
 
 
 @dataclass(frozen=True)

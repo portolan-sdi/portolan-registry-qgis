@@ -19,6 +19,7 @@ from portolan_registry_qgis.core.loadable import (
     format_name,
     has_item_files,
     has_parquet,
+    index_globs,
     is_on_map,
     is_readable,
     is_table,
@@ -37,10 +38,11 @@ from portolan_registry_qgis.core.loadable import (
     reads_items,
     split_plan,
     uses_preview,
-    with_geometry,
+    with_index_globs,
+    with_kinds,
 )
 from portolan_registry_qgis.core.scope import Area, Everything, MapView
-from portolan_registry_qgis.core.stac import Asset, Loadable, read_document
+from portolan_registry_qgis.core.stac import Asset, Loadable, ParquetKind, read_document
 
 BASE = "https://data.test/points"
 COG = "image/tiff; application=geotiff; profile=cloud-optimized"
@@ -536,6 +538,51 @@ def test_item_file_skips_an_overview():
     )
 
 
+INDEX_COLUMNS = [{"name": "id"}, {"name": "assets"}, {"name": "links"}]
+
+
+def _quarter(**data):
+    """Return a quarter item with an undescribed items.parquet and a browse COG."""
+    raw = make_item_doc(
+        {
+            "data": {"href": "./items.parquet", "type": PARQUET, "roles": ["data"], **data},
+            "overview": OVERVIEW,
+        }
+    )
+    return read_document(raw, f"{BASE}/quarter=2025.Q4/2025.Q4.json")
+
+
+def test_index_globs_name_the_partitions_that_are_indexes():
+    quarters = _collection(**{"partition:glob": "./quarter=*/items.parquet"}, columns=INDEX_COLUMNS)
+    assert index_globs(quarters) == (f"{BASE}/quarter=*/items.parquet",)
+    plain = _collection(**{"partition:glob": "./quarter=*/items.parquet"})
+    assert index_globs(plain) == ()
+
+
+def test_an_item_index_that_a_partition_glob_names_gives_the_overview():
+    item = _quarter()
+    # Without the collection, the index looks like data.
+    found = item_file(item)
+    assert found is not None
+    assert found.href == f"{BASE}/quarter=2025.Q4/items.parquet"
+    marked = with_index_globs(item, [f"{BASE}/quarter=*/items.parquet"])
+    assert marked.assets[0].index
+    picked = item_file(marked)
+    assert picked is not None
+    assert picked.href == f"{BASE}/quarter=2025.Q4/overview.tif"
+    assert picked.format == "cog"
+    assert picked.title == "Item a"
+
+
+def test_with_index_globs_leaves_other_files():
+    item = _quarter()
+    assert with_index_globs(item, [f"{BASE}/year=*/items.parquet"]) is item
+    assert with_index_globs(item, []) is item
+    # A file with its own table:columns keeps the kind they give.
+    described = _quarter(**{"table:columns": [{"name": "geometry", "type": "geometry"}]})
+    assert with_index_globs(described, [f"{BASE}/quarter=*/items.parquet"]) is described
+
+
 def test_parquet_to_clip_skips_an_overview():
     document = _collection(
         assets={"overview": OVERVIEW, "data": {"href": "./d.parquet", "roles": ["data"]}}
@@ -587,30 +634,39 @@ def test_needs_probe_lists_two_or_more_single_geoparquet_files():
     assert needs_probe(census) == tuple(
         f"{BASE}/{name}.parquet" for name in ("metadata", "census-data", "radios")
     )
+    # One file that no table:columns describe can be an index of items.
     one = _collection(assets={"data": {"href": "./a.parquet", "type": PARQUET}})
-    assert needs_probe(one) == ()
+    assert needs_probe(one) == (f"{BASE}/a.parquet",)
+    columns = [{"name": "geometry", "type": "geometry"}]
+    described = _collection(
+        assets={"data": {"href": "./a.parquet", "type": PARQUET, "table:columns": columns}}
+    )
+    assert needs_probe(described) == ()
     many = _collection(
         assets={f"f{i}": {"href": f"./{i}.parquet", "type": PARQUET} for i in range(12)}
     )
     assert len(needs_probe(many)) == loadable.MAX_PROBES
-    # A partitioned asset reads many files, so the window does not read it.
+    # A partitioned asset reads many files, so the window reads only the single file.
     globbed = _collection(
         assets={
             "a": {"href": "./a.parquet", "type": PARQUET},
             "b": {"href": "./b/*.parquet", "type": PARQUET},
         }
     )
-    assert needs_probe(globbed) == ()
+    assert needs_probe(globbed) == (f"{BASE}/a.parquet",)
 
 
-def test_with_geometry_makes_load_full_data_take_the_tracts():
+def test_with_kinds_makes_load_full_data_take_the_tracts():
     census = _census()
     before = pick_targets(census.loadable(), duckdb_ok=True)
     assert before.load is not None
     assert before.load.title == "metadata"
-    flags = {f"{BASE}/metadata.parquet": False, f"{BASE}/census-data.parquet": False}
-    flags[f"{BASE}/radios.parquet"] = True
-    probed = with_geometry(census, flags)
+    kinds: dict[str, ParquetKind] = {
+        f"{BASE}/metadata.parquet": "table",
+        f"{BASE}/census-data.parquet": "table",
+        f"{BASE}/radios.parquet": "features",
+    }
+    probed = with_kinds(census, kinds)
     after = pick_targets(probed.loadable(), duckdb_ok=True)
     assert after.load is not None
     assert after.load.title == "radios"
@@ -619,4 +675,48 @@ def test_with_geometry_makes_load_full_data_take_the_tracts():
     tables = {asset.key: asset.tabular for asset in probed.assets}
     assert tables == {"metadata": True, "census-data": True, "radios": False, "overview": False}
     # A file the read left out keeps what the catalog says.
-    assert with_geometry(census, {}).assets == census.assets
+    assert with_kinds(census, {}).assets == census.assets
+
+
+def test_an_index_of_items_leaves_the_buttons_and_gives_the_items():
+    # A quarter of the Sentinel-2 mosaics: its data file is a stac-geoparquet
+    # index of the band COGs, next to an overview COG.
+    item = read_document(
+        {
+            "type": "Feature",
+            "id": "2025.Q4",
+            "bbox": [-180, -90, 180, 90],
+            "properties": {"datetime": "2025-10-01T00:00:00Z"},
+            "assets": {
+                "data": {"href": "./items.parquet", "type": PARQUET, "roles": ["data"]},
+                "overview": {"href": "./overview.tif", "type": COG, "roles": ["overview"]},
+            },
+            "links": [],
+        },
+        f"{BASE}/2025.Q4.json",
+    )
+    assert needs_probe(item) == (f"{BASE}/items.parquet",)
+    assert not has_item_files(item)
+    marked = with_kinds(item, {f"{BASE}/items.parquet": "index"})
+    targets = pick_targets(marked.loadable(), duckdb_ok=True)
+    assert targets.load is None
+    assert targets.view is not None
+    assert targets.view.title == "overview"
+    assert has_item_files(marked)
+    assert uses_preview(marked, targets.view)
+
+
+def test_table_columns_with_assets_and_links_mark_an_index():
+    columns = [{"name": name} for name in ("id", "geometry", "bbox", "assets", "links")]
+    collection = _collection(
+        assets={
+            "quads": {"href": "./naip.parquet", "type": PARQUET, "roles": ["data"]},
+            "preview": {"href": "./national.tif", "type": COG, "roles": ["overview"]},
+        },
+        columns=columns,
+    )
+    (quads,) = [asset for asset in collection.assets if asset.key == "quads"]
+    assert quads.index
+    assert needs_probe(collection) == ()
+    assert [item.title for item in collection.loadable()] == ["preview"]
+    assert has_item_files(collection)

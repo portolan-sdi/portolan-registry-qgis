@@ -172,7 +172,7 @@ class Loader:
         picked = list(dict.fromkeys(urls))
 
         def prepare(_task: object) -> layer_io.PreparedTiles:
-            return layer_io.prepare_pmtiles(document, picked, fetch_bytes)
+            return layer_io.prepare_pmtiles(document, picked, fetch_bytes, self._server.service)
 
         def done(result: object, error: BaseException | None) -> None:
             if not isinstance(result, layer_io.PreparedTiles):

@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections import Counter
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -20,6 +22,8 @@ from portolan_registry_qgis.core import scope as scopes
 from portolan_registry_qgis.core.dates import in_range
 from portolan_registry_qgis.core.download import Walk, walk
 from portolan_registry_qgis.core.i18n import _, ngettext, number
+from portolan_registry_qgis.core.loadable import index_globs, with_index_globs
+from portolan_registry_qgis.core.stac import read_fetched
 from portolan_registry_qgis.qgis_io import parquet_layer
 from portolan_registry_qgis.qgis_io.layers import (
     LayerError,
@@ -50,6 +54,8 @@ SOURCES_PROPERTY = "portolan/mosaic_sources"
 CLIP_PROPERTY = "portolan/mosaic_clip"
 # The walk stops after this many documents.
 MAX_DOCUMENTS = 20000
+# The smallest overview, in pixels, that a mosaic without overviews gets.
+OVERVIEW_MIN_SIZE = 256
 
 
 class MosaicCancelledError(LayerError):
@@ -65,25 +71,86 @@ def item_files_in(
 ) -> list[mirrors.ItemFile]:
     """Return the file of each ``wanted`` item below ``collection``: its COG, else its GeoParquet.
 
-    A stac-geoparquet mirror answers through DuckDB when it can. Else the
-    function walks the items at any depth. Safe off the main thread.
+    The stac-geoparquet files of items answer through DuckDB when they can.
+    Else the function walks the items at any depth. Safe off the main thread.
     """
-    mirror = mirrors.mirror_href(collection)
-    if mirror is not None and parquet_query.duckdb_status()[0]:
+    names, globs = _start_context(collection, fetch_json)
+    indexes = mirrors.mirror_hrefs(with_index_globs(collection, globs))
+    if indexes and parquet_query.duckdb_status()[0]:
         import duckdb
 
+        url = indexes[0]
         try:
             con = parquet_query.connection(parquet_layer.extension_directory())
-            return mirrors.mirror_files(con, mirror, wanted, cancelled, collection)
+            found: list[mirrors.ItemFile] = []
+            context = mirrors.index_context(collection, names)
+            for url in indexes:
+                found += mirrors.listed_files(con, [url], wanted, cancelled, context)
+            return _once(found)
         except (duckdb.Error, OSError, ValueError) as error:
             if cancelled is not None and cancelled():
                 return []
             log(
                 _("Could not read {url}, so the plugin reads each item: {error}").format(
-                    url=mirror, error=error
+                    url=url, error=error
                 )
             )
     return walked_files(collection.href, wanted, fetch_json, executor, cancelled)
+
+
+def _once(files: list[mirrors.ItemFile]) -> list[mirrors.ItemFile]:
+    """Return ``files`` with the first file of each source only."""
+    first: dict[str, mirrors.ItemFile] = {}
+    for file in files:
+        first.setdefault(file.href, file)
+    return list(first.values())
+
+
+def _start_context(
+    document: Document, fetch_json: FetchJson
+) -> tuple[dict[str, tuple[str, ...]], tuple[str, ...]]:
+    """Return the band names and the index globs of ``document``, or of an item's collection."""
+    names = mirrors.band_names(document)
+    if document.kind != "item":
+        return names, index_globs(document)
+    link = next((link for link in document.links if link.rel == "collection"), None)
+    if link is None:
+        return names, ()
+    try:
+        collection = read_fetched(fetch_json(link.href), link.href)
+    except (OSError, ValueError) as error:
+        log(_("Could not read {url}: {error}").format(url=link.href, error=error))
+        return names, ()
+    return names or mirrors.band_names(collection), index_globs(collection)
+
+
+@dataclass
+class _Walked:
+    """What a walk of the items found: item files, index files, undescribed files, and band names."""
+
+    found: dict[str, mirrors.ItemFile] = field(default_factory=dict)
+    indexes: list[str] = field(default_factory=list)
+    # The undescribed GeoParquet files of each asset key, which can be indexes.
+    unknown: dict[str, list[str]] = field(default_factory=dict)
+    bands: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    globs: dict[str, None] = field(default_factory=dict)
+
+    def add(self, document: Document, wanted: Wanted) -> None:
+        """Keep the file of ``document`` when it is a ``wanted`` item."""
+        self.globs.update(dict.fromkeys(index_globs(document)))
+        if document.kind != "item" or not scopes.intersects(document.bbox, wanted.scope):
+            return
+        if not in_range(document.start, document.end, wanted.dates):
+            return
+        item = with_index_globs(document, self.globs)
+        self.indexes += mirrors.mirror_hrefs(item)
+        href = mirrors.item_href(item.assets, self.bands)
+        if href is None:
+            return
+        self.found.setdefault(href, mirrors.ItemFile(href, item.bbox, item.start, item.end))
+        key = next((a.key for a in item.assets if a.href == href and not a.described), None)
+        if key is not None:
+            self.unknown.setdefault(key, []).append(href)
 
 
 def walked_files(
@@ -93,19 +160,22 @@ def walked_files(
     executor: Executor | None = None,
     cancelled: Callable[[], bool] | None = None,
 ) -> list[mirrors.ItemFile]:
-    """Read every item below ``start`` and return the files of the ``wanted`` ones, once each."""
+    """Read every item below ``start`` and return the files of the ``wanted`` ones, once each.
+
+    An item whose file is a stac-geoparquet index of items gives the files of its rows.
+    """
     failures: list[tuple[str, str]] = []
-    found: dict[str, mirrors.ItemFile] = {}
-    for document in walk(fetch_json, start, failures, Walk(MAX_DOCUMENTS, cancelled, executor)):
-        if document.kind != "item" or not scopes.intersects(document.bbox, wanted.scope):
-            continue
-        if not in_range(document.start, document.end, wanted.dates):
-            continue
-        href = mirrors.item_href(document.assets)
-        if href is not None:
-            found.setdefault(
-                href, mirrors.ItemFile(href, document.bbox, document.start, document.end)
-            )
+    walked = _Walked()
+    documents = walk(fetch_json, start, failures, Walk(MAX_DOCUMENTS, cancelled, executor))
+    for count, document in enumerate(documents):
+        if count == 0:
+            # An item at ``start`` takes the band names and the index globs of its collection.
+            names, globs = _start_context(document, fetch_json)
+            walked.globs.update(dict.fromkeys(globs))
+        else:
+            names = dict(document.item_bands)
+        walked.bands.update(names)
+        walked.add(document, wanted)
     if failures:
         log(
             ngettext(
@@ -114,7 +184,63 @@ def walked_files(
                 len(failures),
             ).format(n=number(len(failures)), start=start, first=failures[0][0])
         )
-    return list(found.values())
+    files = list(walked.found.values())
+    if not (walked.indexes or walked.unknown) or not parquet_query.duckdb_status()[0]:
+        return files
+    con = parquet_query.connection(parquet_layer.extension_directory())
+    among = _indexes_among(con, walked.unknown, cancelled)
+    urls = list(dict.fromkeys([*walked.indexes, *among]))
+    kept = [file for file in files if file.href not in set(urls)]
+    if urls and not (cancelled is not None and cancelled()):
+        context = mirrors.IndexContext(names=walked.bands)
+        kept += _index_rows(con, urls, wanted, cancelled, context)
+    return _once(kept)
+
+
+def _indexes_among(
+    con: parquet_query.Connection,
+    unknown: dict[str, list[str]],
+    cancelled: Callable[[], bool] | None,
+) -> list[str]:
+    """Return the files in ``unknown`` that are indexes of items.
+
+    ``unknown`` maps an asset key to its undescribed GeoParquet files. A read of
+    the first file of each key tells the kind of all the files of the key.
+    """
+    if not unknown:
+        return []
+    kinds = parquet_query.parquet_kinds(con, [hrefs[0] for hrefs in unknown.values()], cancelled)
+    return [href for hrefs in unknown.values() if kinds.get(hrefs[0]) == "index" for href in hrefs]
+
+
+def _index_rows(
+    con: parquet_query.Connection,
+    urls: list[str],
+    wanted: Wanted,
+    cancelled: Callable[[], bool] | None,
+    context: mirrors.IndexContext,
+) -> list[mirrors.ItemFile]:
+    """Return the item files of the indexes at ``urls``, in one query when DuckDB can.
+
+    Else each index is read alone. An index that DuckDB cannot read stays out, and the log names it.
+    """
+    import duckdb
+
+    try:
+        return mirrors.listed_files(con, urls, wanted, cancelled, context)
+    except (duckdb.Error, OSError, ValueError) as error:
+        if len(urls) == 1 or (cancelled is not None and cancelled()):
+            log(_("Could not read {url}: {error}").format(url=urls[0], error=error))
+            return []
+    found: list[mirrors.ItemFile] = []
+    for url in urls:
+        if cancelled is not None and cancelled():
+            break
+        try:
+            found += mirrors.listed_files(con, [url], wanted, cancelled, context)
+        except (duckdb.Error, OSError, ValueError) as error:
+            log(_("Could not read {url}: {error}").format(url=url, error=error))
+    return found
 
 
 def write_vrt(
@@ -153,8 +279,9 @@ def _write_vrt_at(
         MosaicCancelledError: ``cancelled`` returned True.
         LayerError: The GDAL settings block a file, or GDAL cannot build the VRT.
     """
-    _raise_if_blocked(hrefs)
-    by_path = {gdal_path(h): h for h in hrefs}
+    files = [file for href in hrefs for file in mirrors.band_files(href)]
+    _raise_if_blocked(files)
+    by_path = {gdal_path(file): file for file in files}
     bands, error, skipped = _build_vrt(hrefs, path, cancelled, clip, progress)
     reasons = _skip_reasons(skipped, by_path)
     if cancelled is not None and cancelled():
@@ -174,6 +301,26 @@ def _raise_if_blocked(hrefs: list[str]) -> None:
         raise LayerError(blocked)
 
 
+class _Steps:
+    """Report the share of the VRT steps that is done, and tell GDAL to stop on a cancel."""
+
+    def __init__(
+        self,
+        steps: int,
+        cancelled: Callable[[], bool] | None,
+        progress: Callable[[float], None] | None,
+    ) -> None:
+        self.steps = steps
+        self.step = 0
+        self.cancelled = cancelled
+        self.progress = progress
+
+    def __call__(self, complete: float, _message: object = None, _data: object = None) -> int:
+        if self.progress is not None:
+            self.progress((self.step + complete) / self.steps)
+        return 0 if self.cancelled is not None and self.cancelled() else 1
+
+
 def _build_vrt(
     hrefs: list[str],
     path: Path,
@@ -187,14 +334,9 @@ def _build_vrt(
         The band count, which is 0 when GDAL wrote no VRT, GDAL's error,
         and GDAL's reason for each path it left out.
     """
-
-    def report(complete: float, _message: object, _data: object) -> int:
-        if progress is not None:
-            progress(complete)
-        return 0 if cancelled is not None and cancelled() else 1
-
-    options = gdal.BuildVRTOptions(callback=report)
-    paths = [gdal_path(h) for h in hrefs]
+    stacks = _stacks(hrefs)
+    # One step opens the files for their CRS, and one step builds each band.
+    report = _Steps(len(stacks[0]) + 1, cancelled, progress)
     # BuildVRT says only "Can't open <path>. Skipping it." for a file it
     # cannot open. The handler keeps those paths, to ask GDAL why.
     skipped: list[str] = []
@@ -207,10 +349,11 @@ def _build_vrt(
     error = ""
     gdal.PushErrorHandler(keep)
     try:
-        with remote_reads(hrefs):
+        with remote_reads([file for stack in stacks for file in stack]):
+            aligned = _aligned([[gdal_path(file) for file in stack] for stack in stacks], report)
+            report.step = 1
             # A clipped mosaic builds the plain mosaic in memory first.
-            target = "" if clip else str(path)
-            dataset = gdal.BuildVRT(target, paths, options=options)
+            dataset = _mosaic(aligned, "" if clip else str(path), report)
             bands = dataset.RasterCount if dataset is not None else 0
             if dataset is None:
                 error = gdal.GetLastErrorMsg()
@@ -224,6 +367,110 @@ def _build_vrt(
     finally:
         gdal.PopErrorHandler()
     return bands, error, reasons
+
+
+def _mosaic(stacks: list[list[str]], target: str, report: _Steps) -> gdal.Dataset | None:
+    """Build the mosaic of ``stacks`` at ``target``, or None when GDAL fails.
+
+    A band stack gets one mosaic per band in memory, which a separate VRT stacks.
+    """
+    layers = []
+    for band in range(len(stacks[0])):
+        options = gdal.BuildVRTOptions(callback=report)
+        one = gdal.BuildVRT("", [stack[band] for stack in stacks], options=options)
+        if one is None:
+            return None
+        layers.append(_with_overviews(one))
+        report.step += 1
+    if len(layers) > 1:
+        return gdal.BuildVRT(target, layers, options=gdal.BuildVRTOptions(separate=True))
+    if not target:
+        return gdal.Open(layers[0])
+    Path(target).write_text(layers[0], encoding="utf-8")
+    return gdal.Open(target)
+
+
+def _with_overviews(mosaic: gdal.Dataset) -> str:
+    """Return the VRT XML of ``mosaic``, with overview factors when GDAL gave none.
+
+    BuildVRT lists overviews only when all files share the same overview
+    factors. A warped file has other factors, so the mosaic would have none.
+    """
+    xml: str = mosaic.GetMetadata("xml:VRT")[0]
+    if mosaic.GetRasterBand(1).GetOverviewCount() > 0:
+        return xml
+    factors = []
+    factor = 2
+    while max(mosaic.RasterXSize, mosaic.RasterYSize) / factor >= OVERVIEW_MIN_SIZE:
+        factors.append(str(factor))
+        factor *= 2
+    if not factors:
+        return xml
+    overviews = f'<OverviewList resampling="nearest">{" ".join(factors)}</OverviewList>'  # i18n: skip - VRT XML
+    return xml.replace("</VRTDataset>", f"  {overviews}\n</VRTDataset>")
+
+
+def _stacks(hrefs: list[str]) -> list[list[str]]:
+    """Return the files of each source in ``hrefs``, with the most bands that a source stacks.
+
+    A source with fewer bands cannot join the stack, so it stays out, and the log names it.
+    """
+    stacks = [mirrors.band_files(href) for href in hrefs]
+    width = max(len(stack) for stack in stacks)
+    for stack in stacks:
+        if len(stack) != width:
+            reason = _("it gives {n} band files, and the other sources give {width}").format(
+                n=number(len(stack)), width=number(width)
+            )
+            log(_("The mosaic left out {url}: {reason}").format(url=stack[0], reason=reason))
+    return [stack for stack in stacks if len(stack) == width]
+
+
+def _crs_key(name: str) -> tuple[str, str]:
+    """Return a key that names the CRS of the raster ``name``, and its WKT, or empty strings."""
+    try:
+        dataset = gdal.Open(name)
+    except RuntimeError:
+        return "", ""
+    reference = dataset.GetSpatialRef() if dataset is not None else None
+    if reference is None:
+        return "", ""
+    wkt = reference.ExportToWkt()
+    authority = reference.GetAuthorityName(None)
+    code = reference.GetAuthorityCode(None)
+    return (f"{authority}:{code}" if authority and code else wkt), wkt
+
+
+def _warped(name: str, wkt: str) -> str:
+    """Return the XML of a warped VRT of the raster ``name`` in the CRS ``wkt``, else ``name``."""
+    try:
+        warped = gdal.Warp("", name, format="VRT", dstSRS=wkt)
+    except RuntimeError:
+        return name
+    return warped.GetMetadata("xml:VRT")[0] if warped is not None else name
+
+
+def _aligned(stacks: list[list[str]], report: Callable[[float], int]) -> list[list[str]]:
+    """Return the GDAL names of ``stacks``, with each file in another CRS than most warped to it.
+
+    BuildVRT leaves out a file in another CRS. A warped VRT, kept as XML in the
+    mosaic, reprojects it. ``report`` gets the share of the stacks opened.
+    """
+    keys: list[tuple[str, str]] = []
+    for done, stack in enumerate(stacks):
+        if not report(done / len(stacks)):
+            return stacks
+        keys.append(_crs_key(stack[0]))
+    counts = Counter(key for key, _wkt in keys if key)
+    report(1.0)
+    if len(counts) < 2:
+        return stacks
+    common = counts.most_common(1)[0][0]
+    wkt = next(wkt for key, wkt in keys if key == common)
+    return [
+        stack if key in (common, "") else [_warped(name, wkt) for name in stack]
+        for stack, (key, _wkt) in zip(stacks, keys, strict=True)
+    ]
 
 
 def _skip_reasons(skipped: dict[str, str], by_path: dict[str, str]) -> dict[str, str]:

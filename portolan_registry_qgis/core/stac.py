@@ -50,7 +50,13 @@ PREFERRED_FORMATS: tuple[AssetFormat, ...] = (
 # upstream file before conversion. A ``collection-mirror`` asset is a
 # GeoParquet index of the collection's items, not the data. An ``archive``
 # asset is an earlier version of the data. The browser lists all three.
-_NOT_LOADABLE_ROLES = frozenset({"source", "collection-mirror", "archive"})
+MIRROR_ROLE = "collection-mirror"
+_NOT_LOADABLE_ROLES = frozenset({"source", MIRROR_ROLE, "archive"})
+# A stac-geoparquet file of items has these columns. Its rows name the data.
+INDEX_COLUMNS = frozenset({"assets", "links"})
+# What a read of a Parquet file found: features with geometry, a table with
+# no geometry, or a stac-geoparquet index of items.
+ParquetKind = Literal["features", "table", "index"]
 # Asset roles that do not hold the data.
 _NOT_DATA_ROLES = frozenset({"thumbnail", "overview", "metadata"})
 # An ``overview`` COG previews the whole dataset in one file, so the plugin
@@ -121,6 +127,12 @@ class Asset:
     # The dates of the asset's own data, such as the year of an overview.
     start: datetime | None = None
     end: datetime | None = None
+    # True for a stac-geoparquet file that lists items, whose rows name the data files.
+    index: bool = False
+    # True when ``table:columns`` describe the Parquet file, so its kind is known.
+    described: bool = False
+    # The ``eo:common_name`` of each band, such as ``("red",)``.
+    bands: tuple[str, ...] = ()
 
     @property
     def read_url(self) -> str | None:
@@ -197,6 +209,8 @@ class Document:
     start: datetime | None = None
     end: datetime | None = None
     columns: tuple[Column, ...] = ()
+    # The band names of the collection's ``item_assets``, by asset key.
+    item_bands: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
     @property
     def styles(self) -> tuple[Asset, ...]:
@@ -247,6 +261,7 @@ class Document:
             for asset in self.data_assets
             if asset.format is not None
             and asset.href not in shared
+            and not asset.index
             and not _NOT_LOADABLE_ROLES.intersection(asset.roles)
         ]
         hrefs = {item.href for item in found}
@@ -470,13 +485,51 @@ def is_tabular(columns: object) -> bool:
     return not any(is_geometry_column(column) for column in columns)
 
 
+def is_item_index(columns: object) -> bool:
+    """Return whether ``table:columns`` describe stac-geoparquet items, with assets and links."""
+    if not isinstance(columns, list):
+        return False
+    names = {column.get("name") for column in columns if isinstance(column, dict)}
+    return names >= INDEX_COLUMNS
+
+
 def only_data(assets: Iterable[Asset]) -> tuple[Asset, ...]:
-    """Return the assets other than styles, thumbnails, and metadata sidecars."""
+    """Return the assets other than styles, thumbnails, metadata sidecars, and item indexes."""
     return tuple(
         asset
         for asset in assets
-        if not asset.is_style and not _NOT_DATA_ROLES.intersection(asset.roles)
+        if not asset.is_style and not asset.index and not _NOT_DATA_ROLES.intersection(asset.roles)
     )
+
+
+def common_names(raw: dict[str, Any]) -> tuple[str, ...]:
+    """Return the ``eo:common_name`` of each band of an asset, or of an ``item_assets`` entry.
+
+    The names come from ``bands``, else from the older ``eo:bands``. A band
+    without a name gives an empty string.
+    """
+    pairs = (("bands", "eo:common_name"), ("eo:bands", "common_name"))  # i18n: skip - STAC keys
+    for key, field_name in pairs:
+        bands = raw.get(key)
+        if not isinstance(bands, list) or not bands:
+            continue
+        names = tuple(
+            str(band.get(field_name) or "") if isinstance(band, dict) else "" for band in bands
+        )
+        if any(names):
+            return names
+    return ()
+
+
+def item_bands(document: dict[str, Any]) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """Return the band names of each ``item_assets`` entry of a collection, by asset key."""
+    raw = document.get("item_assets")
+    if not isinstance(raw, dict):
+        return ()
+    found = (
+        (str(key), common_names(value)) for key, value in raw.items() if isinstance(value, dict)
+    )
+    return tuple((key, names) for key, names in found if names)
 
 
 def _roles(raw: object) -> tuple[str, ...]:
@@ -520,30 +573,50 @@ def _asset(
     detected = asset_format(href, media)
     columns = raw.get("table:columns", shared_columns)  # i18n: skip - a STAC key
     start, end = _asset_dates(raw)
+    roles = _roles(raw.get("roles"))
+    parquet = detected == "parquet"
     return Asset(
         key=str(key),
         href=href,
         title=str_or_none(raw.get("title")),
         type=media,
-        roles=_roles(raw.get("roles")),
+        roles=roles,
         size=int_or_none(raw.get("file:size")),  # i18n: skip - a STAC key
         checksum=str_or_none(raw.get("file:checksum")),  # i18n: skip - a STAC key
         format=detected,
-        tabular=detected == "parquet" and is_tabular(columns),
+        tabular=parquet and is_tabular(columns),
         glob=glob or (href if is_glob(href) else None),
         grid=grid_of(raw),
         start=start,
         end=end,
+        index=parquet and (MIRROR_ROLE in roles or is_item_index(columns)),
+        described=parquet and isinstance(columns, list) and bool(columns),
+        bands=common_names(raw),
     )
 
 
-def _glob_of(raw: dict[str, Any], base: str) -> str | None:
+def storage_schemes(document: dict[str, Any]) -> dict[str, Any]:
+    """Return the ``storage:schemes`` of a document, or of an item's properties."""
+    schemes = document.get("storage:schemes")  # i18n: skip - a STAC key
+    properties = document.get("properties")
+    if schemes is None and isinstance(properties, dict):
+        schemes = properties.get("storage:schemes")  # i18n: skip - a STAC key
+    return schemes if isinstance(schemes, dict) else {}
+
+
+def _refs(raw: dict[str, Any]) -> tuple[str, ...]:
+    """Return the ``storage:refs`` of an asset."""
+    refs = raw.get("storage:refs")  # i18n: skip - a STAC key
+    return tuple(ref for ref in refs if isinstance(ref, str)) if isinstance(refs, list) else ()
+
+
+def _glob_of(raw: dict[str, Any], base: str, schemes: dict[str, Any]) -> str | None:
     """Return the resolved ``partition:glob`` of a collection or an asset, or None."""
     glob = raw.get("partition:glob")  # i18n: skip - a STAC key
     if not isinstance(glob, str) or not glob:
         return None
     try:
-        return asset_href(glob, base)
+        return asset_href(glob, base, schemes=schemes, refs=_refs(raw))
     except ValueError:
         return None
 
@@ -556,7 +629,7 @@ def with_partitions(
     A glob asset that DuckDB cannot list takes the collection glob. A
     collection with no Parquet data gets one asset that reads the glob.
     """
-    glob = _glob_of(document, base)
+    glob = _glob_of(document, base, storage_schemes(document))
     if glob is None:
         return assets
     fixed = tuple(
@@ -577,6 +650,8 @@ def with_partitions(
         format="parquet",
         tabular=is_tabular(shared),
         glob=glob,
+        index=is_item_index(shared),
+        described=isinstance(shared, list) and bool(shared),
     )
     return (*fixed, partitions)
 
@@ -593,6 +668,7 @@ def assets_of(document: dict[str, Any], base: str) -> tuple[Asset, ...]:
     properties = document.get("properties")
     props = properties if isinstance(properties, dict) else {}
     item_account = _account(props, None)
+    schemes = storage_schemes(document)
     shared_columns = document.get("table:columns")  # i18n: skip - a STAC key
     if shared_columns is None:
         shared_columns = props.get("table:columns")  # i18n: skip - a STAC key
@@ -601,10 +677,10 @@ def assets_of(document: dict[str, Any], base: str) -> tuple[Asset, ...]:
         if not isinstance(raw, dict) or not isinstance(raw.get("href"), str):
             continue
         try:
-            href = asset_href(raw["href"], base, _account(raw, item_account))
+            href = asset_href(raw["href"], base, _account(raw, item_account), schemes, _refs(raw))
         except ValueError:
             continue
-        assets.append(_asset(key, raw, href, shared_columns, _glob_of(raw, base)))
+        assets.append(_asset(key, raw, href, shared_columns, _glob_of(raw, base, schemes)))
     return tuple(assets)
 
 
@@ -713,4 +789,5 @@ def read_document(document: object, href: str, base: str | None = None) -> Docum
         start=start,
         end=end,
         columns=columns_of(document),
+        item_bands=item_bands(document),
     )

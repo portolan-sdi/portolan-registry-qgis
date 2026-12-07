@@ -3,6 +3,7 @@ from __future__ import annotations
 import dataclasses
 import threading
 import time
+import urllib.parse
 from html import escape as html_escape
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -43,15 +44,20 @@ from portolan_registry_qgis.gui.details import SETTINGS_GROUP
 from portolan_registry_qgis.gui.scope import EVERYTHING, FROM_LAYER, MAP_VIEW
 from portolan_registry_qgis.gui.widgets import BADGE_ROLE, ON_MAP_ROLE, ROLE
 from portolan_registry_qgis.gui.window import RegistryWindow
-from portolan_registry_qgis.plugin import BROWSER_URL_SETTING, REGISTRY_URL_SETTING
+from portolan_registry_qgis.plugin import (
+    BROWSER_URL_SETTING,
+    REGISTRY_URL_SETTING,
+    TILE_SERVICE_SETTING,
+)
 from portolan_registry_qgis.qgis_io import layers as layer_io
 from portolan_registry_qgis.qgis_io import mosaic, network, parquet_layer
 from portolan_registry_qgis.qgis_io.canvas import PREVIEW_OF, PREVIEW_TITLE
 from portolan_registry_qgis.qgis_io.downloader import DownloadJob
 from portolan_registry_qgis.qgis_io.layers import PMTILES_PROPERTY
 from portolan_registry_qgis.qgis_io.log import Messages
+from portolan_registry_qgis.qgis_io.tileserver import TileServer, open_archive
 
-from .conftest import wait_for
+from .conftest import wait_for, write_tile_service
 
 _SECTIONS_GROUP = f"QgsCollapsibleGroupBox/{SETTINGS_GROUP}"
 
@@ -821,6 +827,26 @@ def test_plugin_reconnects_saved_tiles(iface, catalog):
     plugin.unload()
 
 
+def test_plugin_reconnects_saved_tiles_through_the_tile_service(iface, catalog):
+    url = f"{catalog['base']}/points.pmtiles"
+    remote = TileServer()
+    template = remote.register(open_archive(url))
+    root = write_tile_service(catalog["root"], catalog["base"], url, template)
+    QgsSettings().setValue(TILE_SERVICE_SETTING, root)
+    plugin = portolan_registry_qgis.classFactory(iface)
+    plugin.initGui()
+    try:
+        stale = QgsVectorTileLayer("type=xyz&url=http://127.0.0.1:9/old/{z}/{x}/{y}.pbf", "saved")
+        stale.setCustomProperty(PMTILES_PROPERTY, url)
+        QgsProject.instance().addMapLayer(stale)
+        wait_for(lambda: template in urllib.parse.unquote(stale.source()))
+        assert stale.isValid()
+        assert plugin.server.serves(stale.source())
+    finally:
+        plugin.unload()
+        remote.stop()
+
+
 @pytest.mark.parametrize("preprocessor", [True, False], ids=["preprocessor", "qgis-3.34"])
 def test_plugin_restores_saved_parquet(iface, catalog, tmp_path, monkeypatch, preprocessor):
     if not preprocessor:
@@ -1288,8 +1314,8 @@ def test_a_late_geometry_read_leaves_the_open_document_alone(iface, server, cata
         f"{catalog['base']}/other/collection.json",
     )
     window.show_document(other)
-    wait_for(lambda: not window.reading_geometry())
-    assert window.document is other
+    wait_for(lambda: not window.reading_kinds())
+    assert window.document.href == other.href
     assert window.details.title.text() == "Other"
     window.disconnect_canvas()
 
@@ -1301,9 +1327,9 @@ def test_an_unreadable_file_does_not_start_the_read_again(iface, server, catalog
         reads.append(list(urls))
         return {}
 
-    monkeypatch.setattr(parquet_query, "geometry_flags", fail)
+    monkeypatch.setattr(parquet_query, "parquet_kinds", fail)
     window, _census_document = _show_census(iface, server, catalog)
-    wait_for(lambda: reads and not window.reading_geometry())
+    wait_for(lambda: reads and not window.reading_kinds())
     # The window marks the files once. That starts no second read.
     wait_for(window.details.load_button.isEnabled)
     assert len(reads) == 1
@@ -1314,16 +1340,16 @@ def test_an_unreadable_file_does_not_start_the_read_again(iface, server, catalog
 
 @pytest.fixture
 def held_geometry(monkeypatch):
-    """Hold each geometry read that covers ``plain.parquet`` until the test sets the event."""
+    """Hold each kind read that covers ``plain.parquet`` until the test sets the event."""
     release = threading.Event()
 
     def flags(con, urls, cancelled=None):
         urls = list(urls)
         if any(url.endswith("plain.parquet") for url in urls):
             release.wait(30)
-        return {url: not url.endswith("plain.parquet") for url in urls}
+        return {url: "table" if url.endswith("plain.parquet") else "features" for url in urls}
 
-    monkeypatch.setattr(parquet_query, "geometry_flags", flags)
+    monkeypatch.setattr(parquet_query, "parquet_kinds", flags)
     yield release
     release.set()
 
@@ -1335,7 +1361,7 @@ def test_the_end_of_a_geometry_read_keeps_the_users_choices(iface, server, catal
     sql.file.setCurrentIndex(1)
     held_geometry.set()
     wait_for(lambda: window.details.targets.load.title == "radios")
-    assert window.document is census
+    assert window.document.href == census.href
     assert asset_row(window, "radios").isSelected()
     assert asset_row(window, "radios").data(0, BADGE_ROLE)[0] == "GeoParquet"
     assert asset_row(window, "metadata").data(0, BADGE_ROLE)[0] == "Parquet"
@@ -1359,7 +1385,7 @@ def test_a_read_for_another_document_ends_the_wait(iface, server, catalog, held_
     shared = read_document(raw, f"{catalog['base']}/shared/collection.json")
     window.show_document(shared)
     # The read of a.parquet ends, but points.parquet is still unknown.
-    wait_for(lambda: f"{catalog['base']}/parts/a/a.parquet" in window.known_geometry(shared))
+    wait_for(lambda: f"{catalog['base']}/parts/a/a.parquet" in window.known_kinds(shared))
     assert not window.details.load_button.isEnabled()
     held_geometry.set()
     wait_for(window.details.load_button.isEnabled)
@@ -1899,6 +1925,29 @@ def test_download_clips_the_parquet_to_the_scope(iface, server, catalog, tmp_pat
     assert not (tmp_path / "points" / "points.parquet").exists()
     copy = QgsVectorLayer(f"{clipped}|layername=features", "copy", "ogr")
     assert sorted(f["id"] for f in copy.getFeatures()) == list(range(10, 21))
+    window.disconnect_canvas()
+
+
+def test_quarter_rows_add_the_browse_mosaic_not_the_index(iface, server, catalog):
+    # Each quarter item holds an index of tiles and a browse COG. The
+    # collection's columns mark the index, so each row adds the browse COG.
+    window = open_window(iface, server, catalog)
+    open_catalog(window)
+    href = f"{catalog['base']}/quarters/collection.json"
+    window.show_document(read_document(network.fetch_json(href), href))
+    assets = window.details.assets
+
+    def read_rows():
+        found = [assets.topLevelItem(i) for i in range(assets.topLevelItemCount())]
+        return [row for row in found if hasattr(row.data(0, ROLE), "asset")]
+
+    wait_for(lambda: len(read_rows()) == 2)
+    assert sorted(row.data(0, ROLE).href for row in read_rows()) == [
+        f"{catalog['base']}/quarters/quarter={quarter}/overview.tif"
+        for quarter in ("2025.Q3", "2025.Q4")
+    ]
+    assert all(row.data(0, BADGE_ROLE)[:2] == ("COG", "cog") for row in read_rows())
+    assert not window.details.mosaic_button.isHidden()
     window.disconnect_canvas()
 
 

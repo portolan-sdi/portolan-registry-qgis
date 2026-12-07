@@ -11,6 +11,7 @@ from portolan_registry_qgis.core.dates import in_range
 from portolan_registry_qgis.core.format import format_label, human_size
 from portolan_registry_qgis.core.hrefs import (
     folder_name,
+    glob_matches,
     glob_root,
     plain_vsicurl_path,
     vsicurl_path,
@@ -21,12 +22,12 @@ from portolan_registry_qgis.core.scope import Everything
 from portolan_registry_qgis.core.stac import PREFERRED_FORMATS
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterable, Mapping
 
     from portolan_registry_qgis.core.dates import DateRange
     from portolan_registry_qgis.core.download import Plan
     from portolan_registry_qgis.core.scope import Scope
-    from portolan_registry_qgis.core.stac import Asset, Document, Loadable
+    from portolan_registry_qgis.core.stac import Asset, Document, Loadable, ParquetKind
 
 # The two primary buttons. Each adds the first file of its formats, in order.
 VIEW_TIP = N_("Fast. Draws with the publisher's style.")
@@ -150,13 +151,16 @@ def item_cog(item: Document) -> Asset | None:
 
 
 def item_file(item: Document) -> Loadable | None:
-    """Return the file an item row adds: its first data file, in ``PREFERRED_FORMATS`` order."""
-    files = tuple(
-        found
-        for found in item.loadable()
-        if found.asset is not None and not found.asset.is_overview
+    """Return the file an item row adds: its first data file, in ``PREFERRED_FORMATS`` order.
+
+    An item whose data is an index of items gives its overview COG instead.
+    """
+    files = tuple(found for found in item.loadable() if found.asset is not None)
+    data = tuple(
+        found for found in files if found.asset is not None and not found.asset.is_overview
     )
-    picked = first(files, PREFERRED_FORMATS)
+    indexed = any(asset.index for asset in item.assets)
+    picked = first(data if data or not indexed else files, PREFERRED_FORMATS)
     return replace(picked, title=item.title) if picked is not None else None
 
 
@@ -219,33 +223,52 @@ def pick_targets(loadable: tuple[Loadable, ...], *, duckdb_ok: bool) -> Targets:
 
 
 def needs_probe(document: Document) -> tuple[str, ...]:
-    """Return the GeoParquet files of ``document`` to read for a geometry column.
+    """Return the GeoParquet files of ``document`` to read for their kind.
 
-    A document with two or more single GeoParquet files needs the read,
-    because a collection's ``table:columns`` can describe one file only.
+    Two or more single files need the read, because a collection's
+    ``table:columns`` can describe one file only. So does one file that no
+    ``table:columns`` describe, because it can be an index of items.
     """
-    hrefs = tuple(
-        dict.fromkeys(
-            item.asset.href
-            for item in document.loadable()
-            if item.asset is not None and item.format == "parquet" and item.asset.glob is None
-        )
-    )
-    return hrefs[:MAX_PROBES] if len(hrefs) > 1 else ()
+    files = [
+        item.asset
+        for item in document.loadable()
+        if item.asset is not None and item.format == "parquet" and item.asset.glob is None
+    ]
+    hrefs = tuple(dict.fromkeys(asset.href for asset in files))
+    unknown = any(not asset.described for asset in files)
+    return hrefs[:MAX_PROBES] if len(hrefs) > 1 or unknown else ()
 
 
-def with_geometry(document: Document, flags: Mapping[str, bool]) -> Document:
-    """Return ``document`` with each GeoParquet file in ``flags`` marked a table or not.
+def index_globs(document: Document) -> tuple[str, ...]:
+    """Return the ``partition:glob`` URLs of ``document`` whose files are indexes of items."""
+    return tuple(asset.glob for asset in document.assets if asset.index and asset.glob)
 
-    ``flags`` maps a file's href to whether the file has a geometry column.
+
+def with_index_globs(item: Document, globs: Iterable[str]) -> Document:
+    """Return ``item`` with each undescribed GeoParquet file that one of ``globs`` names marked as an index.
+
+    The collection's ``table:columns`` describe each partition that its glob names.
     """
+    patterns = tuple(globs)
+    kinds: dict[str, ParquetKind] = {
+        asset.href: "index"
+        for asset in item.assets
+        if asset.format == "parquet"
+        and not asset.described
+        and any(glob_matches(asset.href, glob) for glob in patterns)
+    }
+    return with_kinds(item, kinds)
+
+
+def with_kinds(document: Document, kinds: Mapping[str, ParquetKind]) -> Document:
+    """Return ``document`` with each GeoParquet file in ``kinds`` marked as a table, an index, or features."""
     assets = tuple(
-        replace(asset, tabular=not flags[asset.href])
-        if asset.format == "parquet" and asset.href in flags
+        replace(asset, tabular=kinds[asset.href] == "table", index=kinds[asset.href] == "index")
+        if asset.format == "parquet" and asset.href in kinds
         else asset
         for asset in document.assets
     )
-    return replace(document, assets=assets)
+    return document if assets == document.assets else replace(document, assets=assets)
 
 
 def button_tip(target: Loadable, *, view: bool, document: Document | None = None) -> str:

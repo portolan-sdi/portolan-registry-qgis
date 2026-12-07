@@ -687,11 +687,17 @@ def test_preview_shows_a_wkb_geometry_as_its_type(con, tmp_path):
     assert shown == parquet_query.Preview(("id", "geometry"), [(1, "POINT")])
 
 
-def test_geometry_flags_tell_a_table_from_geoparquet(con, points, tmp_path):
+def test_parquet_kinds_tell_a_table_an_index_and_geoparquet(con, points, tmp_path):
     table = tmp_path / "labels.parquet"
     con.execute(f"COPY (SELECT 'P12' AS code, 'Edad' AS label) TO '{table}' (FORMAT parquet)")
+    index = tmp_path / "items.parquet"
+    con.execute(
+        "COPY (SELECT 'a' AS id, [0.0, 0.0, 1.0, 1.0] AS bbox, "
+        '\'{"image": {"href": "a.tif"}}\' AS assets, '
+        f"[]::STRUCT(rel VARCHAR, href VARCHAR)[] AS links) TO '{index}' (FORMAT parquet)"
+    )
     missing = str(tmp_path / "missing.parquet")
-    flags = parquet_query.geometry_flags(con, [str(table), points, missing])
+    kinds = parquet_query.parquet_kinds(con, [str(table), points, str(index), missing])
     # A file that DuckDB cannot read is left out.
-    assert flags == {str(table): False, points: True}
-    assert parquet_query.geometry_flags(con, [points], cancelled=lambda: True) == {}
+    assert kinds == {str(table): "table", points: "features", str(index): "index"}
+    assert parquet_query.parquet_kinds(con, [points], cancelled=lambda: True) == {}

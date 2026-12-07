@@ -15,6 +15,7 @@ import re
 import shutil
 import sys
 import time
+import uuid
 from http.server import SimpleHTTPRequestHandler
 from pathlib import Path
 from typing import Any
@@ -103,6 +104,42 @@ def no_bookmarks():
     yield
     for key in (index.FAVORITES_SETTING, index.RECENT_SETTING):
         QgsSettings().remove(key)
+
+
+@pytest.fixture(autouse=True)
+def no_tile_service():
+    """Turn the tile service off, so no test reads the live service unless it sets one."""
+    from portolan_registry_qgis.plugin import TILE_SERVICE_SETTING
+
+    QgsSettings().setValue(TILE_SERVICE_SETTING, "")
+    yield
+    QgsSettings().remove(TILE_SERVICE_SETTING)
+
+
+def write_tile_service(root: Path, base: str, archive: str, tiles: str, **tilejson: Any) -> str:
+    """Write a tile service under ``root`` that serves ``archive`` at the XYZ URL ``tiles``.
+
+    Return the service URL. ``tilejson`` replaces keys of the TileJSON.
+    """
+    from portolan_registry_qgis.core.tile_service import shard_prefix
+
+    name = f"service-{uuid.uuid4().hex[:8]}"
+    folder = root / name
+    (folder / "lookup").mkdir(parents=True)
+    lookup = {"schema": 1, "by_href": {archive: ["cat/points"]}}
+    (folder / "lookup" / f"{shard_prefix(archive)}.json").write_text(json.dumps(lookup))
+    document = {
+        "tilejson": "3.0.0",
+        "tiles": [tiles],
+        "minzoom": 0,
+        "maxzoom": 14,
+        "vector_layers": [{"id": "points"}],
+        "portolan:source": archive,
+        **tilejson,
+    }
+    (folder / "vector" / "cat" / "points").mkdir(parents=True)
+    (folder / "vector" / "cat" / "points" / "tilejson.json").write_text(json.dumps(document))
+    return f"{base}/{name}"
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -283,6 +320,78 @@ def _tiles(root: Path) -> None:
                 "roles": ["collection-mirror"],
             }
         },
+    )
+    (folder / "collection.json").write_text(json.dumps(collection))
+
+
+# The quarter items of the quarters collection, and the tile that each quarter's index lists.
+QUARTERS = {"2025.Q3": "a", "2025.Q4": "b"}
+
+
+def _quarters(root: Path) -> None:
+    """Write a partitioned collection whose quarter items each hold an index and an overview.
+
+    As in the Sentinel-2 quarterly mosaics, the collection's ``table:columns``
+    describe the ``items.parquet`` files that its ``partition:glob`` names. The
+    items give no columns, and each index row names a COG of the tiles collection.
+    """
+    import duckdb
+
+    folder = root / "quarters"
+    con = duckdb.connect()
+    for quarter, key in QUARTERS.items():
+        part = folder / f"quarter={quarter}"
+        part.mkdir(parents=True)
+        _raster(part / "overview.tif", 10.0, 45.0, 90)
+        west, north = TILES[key]
+        bbox = [west, north - 0.64, west + 0.64, north]
+        con.execute(
+            f"COPY (SELECT '{quarter}-{key}' AS id, "
+            f"{{'xmin': {bbox[0]}, 'ymin': {bbox[1]}, 'xmax': {bbox[2]}, 'ymax': {bbox[3]}}} AS bbox, "
+            f"{{'image': {{'href': '../../tiles/{key}/{key}.tif', "
+            "'type': 'image/tiff; application=geotiff', 'roles': ['data', 'visual']}} AS assets, "
+            "[]::STRUCT(rel VARCHAR, href VARCHAR)[] AS links) "
+            f"TO '{part / 'items.parquet'}' (FORMAT parquet)"
+        )
+        item = make_item(
+            quarter,
+            [10.0, 43.0, 13.0, 45.0],
+            [{"rel": "collection", "href": "../collection.json"}],
+            geometry=box_polygon([10.0, 43.0, 13.0, 45.0]),
+            properties={"datetime": "2025-10-01T00:00:00Z"},
+            assets={
+                "data": {
+                    "href": "./items.parquet",
+                    "type": "application/vnd.apache.parquet",
+                    "title": f"Item index, {quarter}",
+                    "roles": ["data"],
+                },
+                "overview": {
+                    "href": "./overview.tif",
+                    "type": "image/tiff; application=geotiff; profile=cloud-optimized",
+                    "title": f"Browse mosaic, {quarter}",
+                    "roles": ["overview", "visual"],
+                },
+            },
+        )
+        (part / f"{quarter}.json").write_text(json.dumps(item))
+    con.close()
+    partitions: dict[str, Any] = {
+        "partition:glob": "./quarter=*/items.parquet",
+        "table:columns": [{"name": name} for name in ("id", "bbox", "assets", "links")],
+    }
+    collection = make_collection(
+        "quarters",
+        [f"./quarter={quarter}/{quarter}.json" for quarter in QUARTERS],
+        title="Quarter mosaics",
+        description="Two quarters, each with an index of tiles and a browse mosaic.",
+        license="CC-BY-4.0",
+        extent={
+            "spatial": {"bbox": [[10.0, 43.0, 13.0, 45.0]]},
+            "temporal": {"interval": [[None, None]]},
+        },
+        assets={},
+        **partitions,
     )
     (folder / "collection.json").write_text(json.dumps(collection))
 
@@ -490,6 +599,7 @@ def _build(root: Path) -> dict:
     _parquet(root / "points.parquet")
     _tiles(root)
     _yearly(root)
+    _quarters(root)
     _parquet_items(root)
     _tables(root)
     _images(root, collection)

@@ -3,6 +3,7 @@ from __future__ import annotations
 import dataclasses
 import threading
 import time
+import urllib.parse
 from html import escape as html_escape
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -43,15 +44,20 @@ from portolan_registry_qgis.gui.details import SETTINGS_GROUP
 from portolan_registry_qgis.gui.scope import EVERYTHING, FROM_LAYER, MAP_VIEW
 from portolan_registry_qgis.gui.widgets import BADGE_ROLE, ON_MAP_ROLE, ROLE
 from portolan_registry_qgis.gui.window import RegistryWindow
-from portolan_registry_qgis.plugin import BROWSER_URL_SETTING, REGISTRY_URL_SETTING
+from portolan_registry_qgis.plugin import (
+    BROWSER_URL_SETTING,
+    REGISTRY_URL_SETTING,
+    TILE_SERVICE_SETTING,
+)
 from portolan_registry_qgis.qgis_io import layers as layer_io
 from portolan_registry_qgis.qgis_io import mosaic, network, parquet_layer
 from portolan_registry_qgis.qgis_io.canvas import PREVIEW_OF, PREVIEW_TITLE
 from portolan_registry_qgis.qgis_io.downloader import DownloadJob
 from portolan_registry_qgis.qgis_io.layers import PMTILES_PROPERTY
 from portolan_registry_qgis.qgis_io.log import Messages
+from portolan_registry_qgis.qgis_io.tileserver import TileServer, open_archive
 
-from .conftest import wait_for
+from .conftest import wait_for, write_tile_service
 
 _SECTIONS_GROUP = f"QgsCollapsibleGroupBox/{SETTINGS_GROUP}"
 
@@ -819,6 +825,26 @@ def test_plugin_reconnects_saved_tiles(iface, catalog):
     # The catalog styles a project saved survive the reconnect.
     assert "style-red" in stale.styleManager().styles()
     plugin.unload()
+
+
+def test_plugin_reconnects_saved_tiles_through_the_tile_service(iface, catalog):
+    url = f"{catalog['base']}/points.pmtiles"
+    remote = TileServer()
+    template = remote.register(open_archive(url))
+    root = write_tile_service(catalog["root"], catalog["base"], url, template)
+    QgsSettings().setValue(TILE_SERVICE_SETTING, root)
+    plugin = portolan_registry_qgis.classFactory(iface)
+    plugin.initGui()
+    try:
+        stale = QgsVectorTileLayer("type=xyz&url=http://127.0.0.1:9/old/{z}/{x}/{y}.pbf", "saved")
+        stale.setCustomProperty(PMTILES_PROPERTY, url)
+        QgsProject.instance().addMapLayer(stale)
+        wait_for(lambda: template in urllib.parse.unquote(stale.source()))
+        assert stale.isValid()
+        assert plugin.server.serves(stale.source())
+    finally:
+        plugin.unload()
+        remote.stop()
 
 
 @pytest.mark.parametrize("preprocessor", [True, False], ids=["preprocessor", "qgis-3.34"])

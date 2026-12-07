@@ -485,6 +485,7 @@ msgid "Could not read {url}, so the plugin reads each item: {error}"
 msgstr "Impossible de lire {url}, l'extension lit donc chaque item : {error}"
 
 #: portolan_registry_qgis/gui/details.py portolan_registry_qgis/qgis_io/mosaic.py
+#: portolan_registry_qgis/qgis_io/tileserver.py
 #, python-brace-format
 msgid "Could not read {url}: {error}"
 msgstr "Impossible de lire {url} : {error}"

@@ -6,6 +6,7 @@
 - **Add as one layer** reads the `visual` COG of an item first. Else it stacks the red, green, and blue COGs from `eo:common_name` into one true-color layer. **Copy as GDAL command** builds one VRT for each band and stacks them with `-separate`.
 - A mosaic warps the files in a less common CRS to the most common CRS, so tiles across two UTM zones join one layer. The VRT keeps overviews, so a wide view reads small tiles.
 - **View on map** and **Load full data** leave out a stac-geoparquet index of items. Before, NAIP loaded its index of overview files as the data.
+- PMTiles layers read their tiles from the Portolan tile service at `https://tiles.portolan-sdi.org` when it serves the archive. QGIS then reads no archive header or directory. Other archives read through the loopback server, as before. Set `PortolanRegistry/tile_service_url` to another service, or to an empty value to turn the service off.
 
 ## 0.4.0 - 2026-12-07
 

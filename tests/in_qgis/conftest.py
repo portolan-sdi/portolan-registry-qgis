@@ -15,6 +15,7 @@ import re
 import shutil
 import sys
 import time
+import uuid
 from http.server import SimpleHTTPRequestHandler
 from pathlib import Path
 from typing import Any
@@ -103,6 +104,42 @@ def no_bookmarks():
     yield
     for key in (index.FAVORITES_SETTING, index.RECENT_SETTING):
         QgsSettings().remove(key)
+
+
+@pytest.fixture(autouse=True)
+def no_tile_service():
+    """Turn the tile service off, so no test reads the live service unless it sets one."""
+    from portolan_registry_qgis.plugin import TILE_SERVICE_SETTING
+
+    QgsSettings().setValue(TILE_SERVICE_SETTING, "")
+    yield
+    QgsSettings().remove(TILE_SERVICE_SETTING)
+
+
+def write_tile_service(root: Path, base: str, archive: str, tiles: str, **tilejson: Any) -> str:
+    """Write a tile service under ``root`` that serves ``archive`` at the XYZ URL ``tiles``.
+
+    Return the service URL. ``tilejson`` replaces keys of the TileJSON.
+    """
+    from portolan_registry_qgis.core.tile_service import shard_prefix
+
+    name = f"service-{uuid.uuid4().hex[:8]}"
+    folder = root / name
+    (folder / "lookup").mkdir(parents=True)
+    lookup = {"schema": 1, "by_href": {archive: ["cat/points"]}}
+    (folder / "lookup" / f"{shard_prefix(archive)}.json").write_text(json.dumps(lookup))
+    document = {
+        "tilejson": "3.0.0",
+        "tiles": [tiles],
+        "minzoom": 0,
+        "maxzoom": 14,
+        "vector_layers": [{"id": "points"}],
+        "portolan:source": archive,
+        **tilejson,
+    }
+    (folder / "vector" / "cat" / "points").mkdir(parents=True)
+    (folder / "vector" / "cat" / "points" / "tilejson.json").write_text(json.dumps(document))
+    return f"{base}/{name}"
 
 
 @pytest.fixture(scope="session", autouse=True)

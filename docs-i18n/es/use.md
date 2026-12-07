@@ -1,5 +1,5 @@
 ---
-source_sha256: 07805193ca3f2931ffd42b2eb31c5bd84665d44d648eafe15810790f507f9a0b
+source_sha256: 5e783e8fbf669cb844a29907bafd76894f8039da710ab85e74653e43bdd7737e
 ---
 
 <!-- vale off -->
@@ -144,7 +144,7 @@ Un conjunto de datos grande puede dividirse en muchos archivos GeoParquet, que e
 
 HTTPS no puede listar los archivos de una carpeta, así que DuckDB necesita el glob como una URL `s3://` o `gs://`. El complemento convierte las direcciones HTTPS de Amazon S3 y Google Cloud Storage a estas formas. Para un glob en otro servidor HTTPS, **Cargar datos completos** lee en su lugar el archivo GeoParquet de cada ítem del área. El complemento encuentra los ítems en el `collection-mirror` de la colección cuando tiene uno. Si no, lee los documentos de los ítems, 32 a la vez. Cuando el catálogo no da ni un glob de bucket ni ítems, **Cargar datos completos** está desactivado, y su descripción emergente indica por qué.
 
-Las capas PMTiles leen a través de un servidor local que el complemento ejecuta en `127.0.0.1`. Un proyecto guardado las vuelve a conectar al reabrirse.
+Las capas PMTiles leen sus teselas del servicio de teselas de Portolan en `https://tiles.portolan-sdi.org` cuando este sirve el archivo. El servicio da cada archivo del registro como teselas vectoriales simples, así que QGIS no lee la cabecera ni el directorio del archivo. El complemento busca el archivo en el índice del servicio y comprueba que el TileJSON del servicio nombra el mismo archivo y da capas vectoriales. Si no, la capa lee a través de un servidor local que el complemento ejecuta en `127.0.0.1`. Los estilos del catálogo dibujan los dos tipos de capa. Un proyecto guardado las vuelve a conectar al reabrirse.
 
 ## Añadir los archivos de muchos ítems como una capa
 
@@ -180,6 +180,6 @@ El complemento guarda cada archivo en la carpeta que usted elige, en la misma ru
 
 ## Usar otro registro u otro navegador
 
-El complemento lee el registro de Portolan en `https://registry.portolan-sdi.org/v0.1/catalogs.json` y enlaza al navegador en `https://browser.portolan-sdi.org/`. Para dirigir el complemento a una réplica, abra **Configuración > Opciones > Avanzado**. Defina `PortolanRegistry/registry_url` para el registro o `PortolanRegistry/browser_url` para el navegador, y luego vuelva a abrir la ventana.
+El complemento lee el registro de Portolan en `https://registry.portolan-sdi.org/v0.1/catalogs.json` y enlaza al navegador en `https://browser.portolan-sdi.org/`. Para dirigir el complemento a una réplica, abra **Configuración > Opciones > Avanzado**. Defina `PortolanRegistry/registry_url` para el registro o `PortolanRegistry/browser_url` para el navegador, y luego vuelva a abrir la ventana. Defina `PortolanRegistry/tile_service_url` para el servicio de teselas, y luego reinicie QGIS. Un `PortolanRegistry/tile_service_url` vacío desactiva el servicio de teselas, y cada capa PMTiles lee a través del servidor local.
 
 La búsqueda de colecciones necesita un enlace en el documento del registro con `rel: "data"` y `type: "application/vnd.apache.parquet"`. El enlace apunta a un índice de catálogos con la estructura de la [especificación Portolan en incubación](https://github.com/portolan-sdi/portolan-spec/blob/main/specs/incubating/stac-geoparquet.md). Una réplica sin ese enlace funciona, y su cuadro de búsqueda filtra los publicadores.

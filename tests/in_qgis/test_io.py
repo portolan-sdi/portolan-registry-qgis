@@ -47,7 +47,9 @@ from portolan_registry_qgis.core.multihash import file_matches
 from portolan_registry_qgis.core.scope import Everything, Wanted
 from portolan_registry_qgis.core.stac import Asset, read_document
 from portolan_registry_qgis.core.style import DEFAULT_STYLE_NAME, archive_urls
+from portolan_registry_qgis.core.tile_service import ServedTiles
 from portolan_registry_qgis.qgis_io import downloader, layers, mosaic, network, parquet_layer
+from portolan_registry_qgis.qgis_io import tileserver as tileserver_module
 from portolan_registry_qgis.qgis_io.canvas import too_coarse, view_pixel
 from portolan_registry_qgis.qgis_io.crs import crs_of
 from portolan_registry_qgis.qgis_io.downloader import DownloadJob, DownloadReport, target_path
@@ -62,15 +64,17 @@ from portolan_registry_qgis.qgis_io.network import (
     run_task,
 )
 from portolan_registry_qgis.qgis_io.tileserver import (
+    Archive,
     PmtilesError,
     TileServer,
+    TileService,
     open_archive,
     read_tile,
 )
 from tests.loopback import base_url, serve
 from tests.tiles import EAST_AREA, TRIANGLE, WEST_VIEW
 
-from .conftest import wait_for
+from .conftest import wait_for, write_tile_service
 
 
 @pytest.fixture
@@ -244,6 +248,70 @@ def _style_colors(layer) -> set[str]:
             if color.isValid() and color.alpha() > 0:
                 colors.add(color.name(QColor.NameFormat.HexArgb))
     return colors
+
+
+@pytest.fixture
+def remote_tiles():
+    """Serve tiles on a second loopback server, as the tile service serves them."""
+    tiles = TileServer()
+    yield tiles
+    tiles.stop()
+
+
+def test_tiles_come_from_the_tile_service(catalog, collection, remote_tiles):
+    (url,) = archive_urls(collection)
+    template = remote_tiles.register(open_archive(url))
+    service = TileService(write_tile_service(catalog["root"], catalog["base"], url, template))
+    local = TileServer(service)
+    try:
+        prepared = layers.prepare_pmtiles(collection, [url], fetch_bytes, service)
+        (part,) = prepared.parts
+        assert isinstance(part.archive, ServedTiles)
+        assert part.archive.tiles == template
+        built, _ = layers.build_pmtiles(local, prepared, QImage.fromData)
+        (layer,) = built
+        assert layer.isValid()
+        assert template in urllib.parse.unquote(layer.source())
+        assert layer.customProperty(layers.PMTILES_PROPERTY) == url
+        # The local server serves nothing, but a reconnect leaves the layer alone.
+        assert local.serves(layer.source())
+        # The catalog styles draw the service tiles as they draw the archive.
+        assert layer.styleManager().currentStyle() == "style-red"
+        assert _pixels(_render(layer, BOLOGNA), "red") > 0
+    finally:
+        local.stop()
+
+
+@pytest.mark.parametrize(
+    "tilejson",
+    [
+        pytest.param({"portolan:source": "https://other.test/a.pmtiles"}, id="other-archive"),
+        pytest.param({"vector_layers": []}, id="raster"),
+    ],
+)
+def test_a_tileset_the_plugin_cannot_use_reads_the_archive(catalog, collection, tilejson):
+    (url,) = archive_urls(collection)
+    root = write_tile_service(
+        catalog["root"], catalog["base"], url, "https://tiles.test/{z}/{x}/{y}.mvt", **tilejson
+    )
+    source = layers.tile_source(url, fetch_bytes, TileService(root))
+    assert isinstance(source, Archive)
+
+
+def test_an_archive_the_service_lacks_reads_the_archive(catalog, collection, monkeypatch):
+    (url,) = archive_urls(collection)
+    root = write_tile_service(catalog["root"], catalog["base"], "https://x.test/a.pmtiles", "t")
+    assert isinstance(layers.tile_source(url, fetch_bytes, TileService(root)), Archive)
+    # A service that does not answer gives the archive too, and the log says why.
+    logged: list[str] = []
+    monkeypatch.setattr(tileserver_module, "log", logged.append)
+    gone = TileService(f"{catalog['base']}/no-service")
+    assert isinstance(layers.tile_source(url, fetch_bytes, gone), Archive)
+    assert any("/no-service/lookup/" in entry for entry in logged)
+    # The service reads each shard once in a session.
+    logged.clear()
+    assert isinstance(layers.tile_source(url, fetch_bytes, gone), Archive)
+    assert logged == []
 
 
 def test_tiles_carry_every_style_as_a_named_style(catalog, collection, server):

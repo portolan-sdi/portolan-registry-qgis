@@ -138,7 +138,7 @@ A large dataset can split into many GeoParquet files, which the catalog describe
 
 HTTPS cannot list the files of a folder, so DuckDB needs the glob as an `s3://` or `gs://` URL. The plugin converts the HTTPS addresses of Amazon S3 and Google Cloud Storage to these forms. For a glob on another HTTPS host, **Load full data** reads the GeoParquet file of each item in the area instead. The plugin finds the items in the collection's `collection-mirror` when it has one. Else it reads the item documents, 32 at a time. When the catalog gives neither a bucket glob nor items, **Load full data** is off, and its tooltip says why.
 
-PMTiles layers read through a loopback server that the plugin runs on `127.0.0.1`. A saved project reconnects them when it reopens.
+PMTiles layers read their tiles from the Portolan tile service at `https://tiles.portolan-sdi.org` when it serves the archive. The service gives each archive in the registry as plain vector tiles, so QGIS reads no archive header or directory. The plugin finds the archive in the service's lookup, and checks that the service's TileJSON names the same archive and gives vector layers. Else the layer reads through a loopback server that the plugin runs on `127.0.0.1`. The catalog styles draw both kinds of layer. A saved project reconnects them when it reopens.
 
 ## Add the files of many items as one layer
 
@@ -172,6 +172,6 @@ The plugin saves each file in the folder you pick, at the same relative path as 
 
 ## Use another registry or browser
 
-The plugin reads the Portolan registry at `https://registry.portolan-sdi.org/v0.1/catalogs.json` and links to the browser at `https://browser.portolan-sdi.org/`. To point the plugin at a mirror, open **Settings > Options > Advanced**. Set `PortolanRegistry/registry_url` for the registry or `PortolanRegistry/browser_url` for the browser, then reopen the window.
+The plugin reads the Portolan registry at `https://registry.portolan-sdi.org/v0.1/catalogs.json` and links to the browser at `https://browser.portolan-sdi.org/`. To point the plugin at a mirror, open **Settings > Options > Advanced**. Set `PortolanRegistry/registry_url` for the registry or `PortolanRegistry/browser_url` for the browser, then reopen the window. Set `PortolanRegistry/tile_service_url` for the tile service, then restart QGIS. An empty `PortolanRegistry/tile_service_url` turns the tile service off, and every PMTiles layer reads through the loopback server.
 
 The collection search needs a link in the registry document with `rel: "data"` and `type: "application/vnd.apache.parquet"`. The link points to a catalog index in the layout of the [incubating Portolan specification](https://github.com/portolan-sdi/portolan-spec/blob/main/specs/incubating/stac-geoparquet.md). A mirror without that link works, and its search box filters the publishers.

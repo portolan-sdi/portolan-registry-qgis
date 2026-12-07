@@ -22,7 +22,7 @@ Add `-m network` to run the live checks against the registry and two published c
 
 CI runs `tests/in_qgis` in the official QGIS 3.34, 3.44, and 4.2 Docker images. QGIS 3.34 is the oldest version the plugin supports, and 4.2 covers Qt6.
 
-To time PMTiles rendering against a remote archive, run the benchmark with the same Python. The `--baseline` flag restores the 0.1.1 tile transport for comparison.
+To time PMTiles rendering against a remote archive, run the benchmark with the same Python. The `--baseline` flag restores the 0.1.1 tile transport for comparison. The `--service` flag takes the tiles from a tile service, such as `https://tiles.portolan-sdi.org`, when it serves the archive. `--start` sets the south-west corner of the first screen, as longitude and latitude. The script prints the seconds the setup takes, and then the time of each screen.
 
 ```bash
 QT_QPA_PLATFORM=offscreen .venv-qgis/bin/python \

@@ -1,5 +1,5 @@
 ---
-source_sha256: 87a5a03edb1424beaad1c399f7d0470a8b7e4e2f9d7c2c2c6d684854f66f8a93
+source_sha256: e9db9f2896fb045d869c79df8d23e3debd5a35f5e1013f2d5e3c81cf2aeba5b1
 ---
 
 <!-- vale off -->
@@ -144,7 +144,7 @@ Un grand jeu de données peut se diviser en de nombreux fichiers GeoParquet, que
 
 HTTPS ne peut pas lister les fichiers d'un dossier, donc DuckDB a besoin du glob sous forme d'URL `s3://` ou `gs://`. L'extension convertit les adresses HTTPS d'Amazon S3 et de Google Cloud Storage vers ces formes. Pour un glob sur un autre serveur HTTPS, **Charger toutes les données** lit à la place le fichier GeoParquet de chaque item de la zone. L'extension trouve les items dans le `collection-mirror` de la collection quand elle en a un. Sinon, elle lit les documents des items, 32 à la fois. Quand le catalogue ne donne ni glob de bucket ni items, **Charger toutes les données** est désactivé, et son info-bulle en indique la raison.
 
-Les couches PMTiles lisent par un serveur local que l'extension exécute sur `127.0.0.1`. Un projet enregistré les reconnecte à sa réouverture.
+Les couches PMTiles lisent leurs tuiles depuis le service de tuiles de Portolan à `https://tiles.portolan-sdi.org` quand il sert l'archive. Le service donne chaque archive du registre sous forme de tuiles vectorielles simples, donc QGIS ne lit ni l'en-tête ni le répertoire de l'archive. L'extension cherche l'archive dans l'index du service, et vérifie que le TileJSON du service nomme la même archive et donne des couches vectorielles. Sinon, la couche lit par un serveur local que l'extension exécute sur `127.0.0.1`. Les styles du catalogue dessinent les deux sortes de couche. Un projet enregistré les reconnecte à sa réouverture.
 
 ## Ajouter les fichiers de plusieurs items en une seule couche
 
@@ -178,6 +178,6 @@ L'extension enregistre chaque fichier dans le dossier que vous choisissez, au m�
 
 ## Utiliser un autre registre ou navigateur
 
-L'extension lit le registre Portolan à `https://registry.portolan-sdi.org/v0.1/catalogs.json` et renvoie au navigateur à `https://browser.portolan-sdi.org/`. Pour diriger l'extension vers un miroir, ouvrez **Préférences > Options > Avancé**. Définissez `PortolanRegistry/registry_url` pour le registre ou `PortolanRegistry/browser_url` pour le navigateur, puis rouvrez la fenêtre.
+L'extension lit le registre Portolan à `https://registry.portolan-sdi.org/v0.1/catalogs.json` et renvoie au navigateur à `https://browser.portolan-sdi.org/`. Pour diriger l'extension vers un miroir, ouvrez **Préférences > Options > Avancé**. Définissez `PortolanRegistry/registry_url` pour le registre ou `PortolanRegistry/browser_url` pour le navigateur, puis rouvrez la fenêtre. Définissez `PortolanRegistry/tile_service_url` pour le service de tuiles, puis redémarrez QGIS. Un `PortolanRegistry/tile_service_url` vide désactive le service de tuiles, et chaque couche PMTiles lit par le serveur local.
 
 La recherche de collections nécessite un lien dans le document du registre avec `rel: "data"` et `type: "application/vnd.apache.parquet"`. Le lien pointe vers un index des catalogues dans la structure de la [spécification Portolan en incubation](https://github.com/portolan-sdi/portolan-spec/blob/main/specs/incubating/stac-geoparquet.md). Un miroir sans ce lien fonctionne, et sa zone de recherche filtre les éditeurs.

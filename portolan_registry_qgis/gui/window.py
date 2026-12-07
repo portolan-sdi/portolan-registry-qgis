@@ -37,7 +37,7 @@ from portolan_registry_qgis.core.loadable import (
     preview_in_dates,
     preview_name,
     uses_preview,
-    with_geometry,
+    with_kinds,
 )
 from portolan_registry_qgis.core.scope import (
     Area,
@@ -91,7 +91,7 @@ if TYPE_CHECKING:
     from portolan_registry_qgis.core.catalog_index import IndexRow
     from portolan_registry_qgis.core.dates import DateRange
     from portolan_registry_qgis.core.registry import CatalogEntry
-    from portolan_registry_qgis.core.stac import Bbox
+    from portolan_registry_qgis.core.stac import Bbox, ParquetKind
     from portolan_registry_qgis.gui.pictures import Picture
     from portolan_registry_qgis.qgis_io.tileserver import TileServer
 
@@ -132,11 +132,11 @@ class RegistryWindow(QDialog):
         self._document: Document | None = None
         # The years that the collection search and the item lists keep.
         self._dates: DateRange | None = None
-        # Whether each GeoParquet URL that the window read has a geometry
-        # column. None marks a file that could not be read.
-        self._geometry: dict[str, bool | None] = {}
+        # The kind of each GeoParquet URL that the window read: features, a
+        # table, or an index of items. None marks a file that could not be read.
+        self._kinds: dict[str, ParquetKind | None] = {}
         # The GeoParquet URLs that a background read checks now.
-        self._geometry_reads: set[str] = set()
+        self._kind_reads: set[str] = set()
         # The search result or bookmark that the window opens, until its document shows.
         self._target: IndexRow | Bookmark | None = None
         # The preview layers that offered full detail since the map last fit them,
@@ -173,9 +173,9 @@ class RegistryWindow(QDialog):
         """Return whether a mosaic search, a download listing, or a download runs."""
         return self.tasks.is_busy()
 
-    def reading_geometry(self) -> bool:
-        """Return whether a background read checks which GeoParquet files have geometry."""
-        return bool(self._geometry_reads)
+    def reading_kinds(self) -> bool:
+        """Return whether a background read checks the kind of GeoParquet files."""
+        return bool(self._kind_reads)
 
     # ---------- layout ----------
 
@@ -431,18 +431,15 @@ class RegistryWindow(QDialog):
     def show_document(self, document: Document) -> None:
         """Show ``document`` in the details panel, with its files and actions.
 
-        When the window does not know yet which GeoParquet files have
-        geometry, it reads them, and "Load full data" waits for the answer.
+        When the window does not know yet the kind of a GeoParquet file, it
+        reads the file. "Load full data" waits for the answer when it must choose a file.
         """
+        probing = self._read_kinds(document)
+        document = with_kinds(document, self.known_kinds(document))
         self._document = document
         self._loader.dates = self._dates if has_item_files(document) else None
-        probing = self._read_geometry(document)
         self.details.show_document(
-            document,
-            self._catalog,
-            self.browser_link(document.href),
-            geometry=self.known_geometry(document),
-            probing=probing,
+            document, self._catalog, self.browser_link(document.href), probing=probing
         )
         bookmark = self._bookmark(document)
         self.details.show_favorite(
@@ -453,52 +450,56 @@ class RegistryWindow(QDialog):
             self.registry_list.remember(bookmark)
         self._sync_buttons()
 
-    def known_geometry(self, document: Document) -> dict[str, bool]:
-        """Return whether each GeoParquet file of ``document`` that the window read has geometry."""
-        found = {href: self._geometry.get(href) for href in needs_probe(document)}
-        return {href: flag for href, flag in found.items() if flag is not None}
+    def known_kinds(self, document: Document) -> dict[str, ParquetKind]:
+        """Return the kind of each GeoParquet file of ``document`` that the window read."""
+        found = {href: self._kinds.get(href) for href in needs_probe(document)}
+        return {href: kind for href, kind in found.items() if kind is not None}
 
-    def _read_geometry(self, document: Document) -> bool:
+    def _read_kinds(self, document: Document) -> bool:
         """Start a background read of the GeoParquet files of ``document`` that no read covers.
 
-        Return whether a file of ``document`` is still unknown, so that
-        "Load full data" waits. Without DuckDB, nothing reads and nothing waits.
+        Return whether "Load full data" waits: two or more files are unknown, and it must choose.
+        A lone file can be an index of items, which the answer hides. Without DuckDB, nothing reads.
         """
-        unknown = [href for href in needs_probe(document) if href not in self._geometry]
+        files = needs_probe(document)
+        unknown = [href for href in files if href not in self._kinds]
         if not unknown or not parquet_query.duckdb_status()[0]:
             return False
-        new = [url for url in unknown if url not in self._geometry_reads]
+        new = [url for url in unknown if url not in self._kind_reads]
         if new:
-            self._geometry_reads.update(new)
+            self._kind_reads.update(new)
             run_task(
                 _("Find the GeoParquet file with geometry"),
-                lambda task: parquet_query.geometry_flags(
+                lambda task: parquet_query.parquet_kinds(
                     parquet_query.connection(parquet_layer.extension_directory()),
                     new,
                     task.isCanceled,
                 ),
-                lambda result, error: self._geometry_read(new, result, error),
+                lambda result, error: self._kinds_read(new, result, error),
                 hidden=True,
             )
-        return True
+        return len(files) > 1
 
-    def _geometry_read(self, urls: list[str], result: object, error: BaseException | None) -> None:
+    def _kinds_read(self, urls: list[str], result: object, error: BaseException | None) -> None:
         """Keep the answer of a read of ``urls``, and mark the files of the open document.
 
-        Only the badges and the buttons change, so the user's choices stay.
+        Only the file rows and the buttons change, so the user's choices stay.
         """
-        flags = result if isinstance(result, dict) else {}
+        kinds = result if isinstance(result, dict) else {}
         for url in urls:
-            self._geometry_reads.discard(url)
+            self._kind_reads.discard(url)
             # None marks a file that could not be read, so no read starts again.
-            self._geometry[url] = flags.get(url)
+            self._kinds[url] = kinds.get(url)
         if error is not None:
             log(_("Could not read which GeoParquet file has geometry: {error}").format(error=error))
         document = self._document
         if document is None or not set(needs_probe(document)) & set(urls):
             return
-        probing = self._read_geometry(document)
-        self.details.apply_geometry(document, self.known_geometry(document), probing=probing)
+        probing = self._read_kinds(document)
+        document = with_kinds(document, self.known_kinds(document))
+        self._document = document
+        self._loader.dates = self._dates if has_item_files(document) else None
+        self.details.apply_kinds(document, probing=probing)
         self._sync_buttons()
 
     def _extent(self) -> Bbox | None:
@@ -698,9 +699,8 @@ class RegistryWindow(QDialog):
             limits = self._with_query(queried, limits)
         dates = self._dates if has_item_files(document) else None
         wanted = Wanted(scope, dates)
-        # A table downloads whole, so the download needs the geometry the window read.
-        marked = with_geometry(document, self.known_geometry(document))
-        self._downloads.download_all(marked, self._root_url(document), wanted, limits)
+        # A table downloads whole. The open document marks the kinds the window read.
+        self._downloads.download_all(document, self._root_url(document), wanted, limits)
 
     # ---------- SQL tab ----------
 

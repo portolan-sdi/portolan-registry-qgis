@@ -484,7 +484,7 @@ msgstr[1] "No se pudieron leer {n} documentos debajo de {start}, el primero {fir
 msgid "Could not read {url}, so the plugin reads each item: {error}"
 msgstr "No se pudo leer {url}, así que el complemento lee cada ítem: {error}"
 
-#: portolan_registry_qgis/gui/details.py
+#: portolan_registry_qgis/gui/details.py portolan_registry_qgis/qgis_io/mosaic.py
 #, python-brace-format
 msgid "Could not read {url}: {error}"
 msgstr "No se pudo leer {url}: {error}"
@@ -1868,6 +1868,11 @@ msgstr "quedan unos {n} s"
 #: portolan_registry_qgis/gui/dates.py
 msgid "dated only"
 msgstr "solo con fecha"
+
+#: portolan_registry_qgis/qgis_io/mosaic.py
+#, python-brace-format
+msgid "it gives {n} band files, and the other sources give {width}"
+msgstr "da {n} archivos de banda, y las otras fuentes dan {width}"
 
 #: portolan_registry_qgis/gui/window.py
 msgid "the catalog lists no items"

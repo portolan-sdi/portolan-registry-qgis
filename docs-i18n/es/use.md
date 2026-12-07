@@ -1,5 +1,5 @@
 ---
-source_sha256: 87a5a03edb1424beaad1c399f7d0470a8b7e4e2f9d7c2c2c6d684854f66f8a93
+source_sha256: 07805193ca3f2931ffd42b2eb31c5bd84665d44d648eafe15810790f507f9a0b
 ---
 
 <!-- vale off -->
@@ -70,7 +70,7 @@ Cuando los ítems de la colección dan los datos completos, **Ver en el mapa** e
 
 Algunas colecciones guardan más de un archivo Parquet, como una tabla de cifras del censo y un archivo GeoParquet de los radios censales. Cuando la colección da una sola lista `table:columns` para estos archivos, el catálogo no dice qué archivo tiene la geometría. El complemento lee entonces los metadatos de cada archivo, hasta 8 archivos. Mientras lee, **Cargar datos completos** está desactivado y su descripción emergente dice **Comprobando qué archivo tiene la geometría…**. Después, **Cargar datos completos** toma un archivo GeoParquet antes que una tabla, y las etiquetas de **Todos los archivos** muestran qué archivo es cada uno.
 
-Para añadir otro archivo, abra **Todos los archivos**, seleccione una o más filas y luego seleccione **Añadir seleccionados**. Un doble clic en una fila también la añade. **Añadir seleccionados** añade cada archivo completo, sea cual sea el área de interés. **Todos los archivos** lista cada archivo una vez, y omite los estilos, las miniaturas, los archivos `source` de origen, los extractos `archive` anteriores y el índice `collection-mirror`.
+Para añadir otro archivo, abra **Todos los archivos**, seleccione una o más filas y luego seleccione **Añadir seleccionados**. Un doble clic en una fila también la añade. **Añadir seleccionados** añade cada archivo completo, sea cual sea el área de interés. **Todos los archivos** lista cada archivo una vez, y omite los estilos, las miniaturas, los archivos `source` de origen, los extractos `archive` anteriores y cada índice stac-geoparquet de ítems, como un recurso `collection-mirror`.
 
 | Archivo | Capa |
 |---|---|
@@ -148,13 +148,15 @@ Las capas PMTiles leen a través de un servidor local que el complemento ejecuta
 
 ## Añadir los archivos de muchos ítems como una capa
 
-Para una colección cuyos hijos son todos ítems, **Añadir al mapa** muestra **Añadir como una capa**. El botón también se muestra para un catálogo o una colección con un espejo stac-geoparquet de sus ítems, a cualquier profundidad por debajo. El espejo es un recurso `collection-mirror`, o un enlace `rel: items` a un archivo Parquet. El complemento busca los ítems que intersecan el área de interés y están en las **Fechas de los ítems**, y lee el primer COG de cada ítem o, si no lo hay, su archivo GeoParquet. DuckDB copia los ítems GeoParquet en un solo GeoPackage, como hace **Cargar datos completos**. Para los ítems COG, el complemento crea un VRT de GDAL. Con una extensión del mapa o un área, el VRT recorta el mosaico a ella. La capa muestra entonces solo los píxeles de dentro. El recorte conserva el SRC y los píxeles de los COG. QGIS añade el VRT como una capa ráster y lee solo las teselas en pantalla.
+Para una colección cuyos hijos son todos ítems, **Añadir al mapa** muestra **Añadir como una capa**. El botón también se muestra para un catálogo o una colección con un espejo stac-geoparquet de sus ítems, a cualquier profundidad por debajo. El espejo es un recurso `collection-mirror`, o un enlace `rel: items` a un archivo Parquet. El complemento busca los ítems que intersecan el área de interés y están en las **Fechas de los ítems**, De cada ítem, lee primero el COG con el rol `visual`. Si no lo hay, apila los COG cuyas bandas tienen el `eo:common_name` red, green y blue, como una imagen en color verdadero. Si no, lee el primer COG y, después, el archivo GeoParquet. DuckDB copia los ítems GeoParquet en un solo GeoPackage, como hace **Cargar datos completos**. Para los ítems COG, el complemento crea un VRT de GDAL. Con una extensión del mapa o un área, el VRT recorta el mosaico a ella. La capa muestra entonces solo los píxeles de dentro. El recorte conserva el SRC y los píxeles de los COG. QGIS añade el VRT como una capa ráster y lee solo las teselas en pantalla.
 
 Mientras GDAL abre los COG, la barra muestra la parte de los archivos abiertos y el tiempo restante.
 
-Cuando la colección tiene un espejo stac-geoparquet, DuckDB lee de él las extensiones y las fechas de los ítems en una sola consulta. Sin él, o sin DuckDB, el complemento lee el documento de cada ítem, también dentro de los subcatálogos. Por encima de 500 archivos, la ventana pregunta primero, porque GDAL abre cada archivo para crear el VRT.
+Cuando la colección tiene un espejo stac-geoparquet, DuckDB lee de él las extensiones y las fechas de los ítems en una sola consulta. Un ítem puede contener un índice stac-geoparquet de otros ítems, como un índice por cada trimestre de un año. Ese índice tiene las columnas `assets` y `links`. El complemento lee las filas de todos esos índices en una sola consulta de DuckDB, y sus ítems entran en el mosaico. **Ver en el mapa** y **Cargar datos completos** omiten un índice, porque sus filas no son los datos. Sin él, o sin DuckDB, el complemento lee el documento de cada ítem, también dentro de los subcatálogos. Por encima de 500 archivos, la ventana pregunta primero, porque GDAL abre cada archivo para crear el VRT.
 
 Algunas colecciones guardan un conjunto de teselas en muchas fechas, como un mapa del mundo por año. Una capa solo puede mostrar una fecha en cada lugar. Cuando la huella de un ítem se repite en fechas distintas, **Añadir como una capa** conserva la fecha más reciente de esa huella en el rango de **Fechas de los ítems**. Cuando se repiten la mitad de las huellas o más, la barra de mensajes indica esa fecha y el número de fechas. Para añadir otro año, ponga ese año en **Desde** y **Hasta** de **Fechas de los ítems**. Las teselas que cubren cada una su propia área, con fechas distintas, se quedan todas en el mosaico.
+
+Las teselas de una colección pueden usar SRC distintos, como dos zonas UTM. GDAL deja fuera de un VRT un archivo en otro SRC. El complemento reproyecta los archivos de un SRC menos común al SRC más común, para que se queden en el mosaico. El VRT conserva las vistas generales, así que QGIS lee teselas pequeñas de vista general para una vista amplia.
 
 El VRT va a la misma carpeta temporal que los GeoPackages, y el complemento lo elimina con la última capa que lo lee. Un proyecto guardado conserva las URL de los COG y el recorte, y el complemento vuelve a crear el VRT al abrir el proyecto.
 

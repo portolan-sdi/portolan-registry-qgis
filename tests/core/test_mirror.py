@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import dataclasses
 import functools
 import json
 from datetime import UTC, datetime
@@ -158,24 +159,27 @@ def test_row_file():
     assets = json.dumps({"image": {"href": "./a.tif", "type": COG, "roles": ["data"]}})
     row = (11.0, 44.0, 11.64, 44.64, 0.0, 86400.0, assets, "[]", "a")
     items = {"a": f"{BASE}/a/a.json"}
-    found = mirror.row_file(row, url, Everything(), items)
+    found = mirror.row_file(row, url, Everything(), mirror.IndexContext(items))
     assert found == mirror.ItemFile(
         f"{BASE}/a/a.tif",
         (11.0, 44.0, 11.64, 44.64),
         datetime(1970, 1, 1, tzinfo=UTC),
         datetime(1970, 1, 2, tzinfo=UTC),
     )
-    against_file = mirror.row_file(row, url, Everything(), {})
+    against_file = mirror.row_file(row, url, Everything())
     assert against_file is not None
     assert against_file.href == f"{BASE}/a.tif"
     # A row out of the scope gives nothing. The query keeps rows across 180°.
-    assert mirror.row_file(row, url, EAST_AREA, items) is None
+    assert mirror.row_file(row, url, EAST_AREA, mirror.IndexContext(items)) is None
     # A row with no bbox numbers, no dates, and no ID stays, against the file.
     blank = (None, None, None, None, None, None, assets, "not json", None)
-    assert mirror.row_file(blank, url, EAST_AREA, items) == mirror.ItemFile(
+    assert mirror.row_file(blank, url, EAST_AREA, mirror.IndexContext(items)) == mirror.ItemFile(
         f"{BASE}/a.tif", None, None, None
     )
-    assert mirror.row_file((*row[:6], "[]", None, "a"), url, Everything(), items) is None
+    assert (
+        mirror.row_file((*row[:6], "[]", None, "a"), url, Everything(), mirror.IndexContext(items))
+        is None
+    )
 
 
 @pytest.fixture(scope="module")
@@ -273,7 +277,9 @@ def test_a_nested_mirror_needs_an_item_url_for_a_relative_href(con, served):
 def test_row_file_of_a_nested_item_with_an_absolute_href():
     assets = json.dumps({"image": {"href": "https://y.test/a.tif", "type": COG, "roles": ["data"]}})
     row = (11.0, 44.0, 11.64, 44.64, None, None, assets, "[]", "a")
-    found = mirror.row_file(row, f"{BASE}/items.parquet", Everything(), {}, nested=True)
+    found = mirror.row_file(
+        row, f"{BASE}/items.parquet", Everything(), mirror.IndexContext(nested=True)
+    )
     assert found is not None
     assert found.href == "https://y.test/a.tif"
 
@@ -552,3 +558,108 @@ def test_latest_period_of_one_file_and_of_files_without_a_bbox():
 )
 def test_period_label(start, end, label):
     assert mirror.period_label(start, end) == label
+
+
+def test_mirror_hrefs_lists_every_file_of_items_once():
+    columns = [{"name": name} for name in ("id", "bbox", "assets", "links")]
+    parquet = "application/vnd.apache.parquet"
+    collection = _collection(
+        assets={
+            "mirror": {"href": "./items.parquet", "roles": ["collection-mirror"]},
+            "quads": {"href": "./quads.parquet", "type": parquet, "table:columns": columns},
+            "data": {"href": "./x.parquet", "type": parquet},
+            "parts": {"href": "./year=*/items.parquet", "type": parquet, "table:columns": columns},
+        },
+        links=[{"rel": "items", "href": "./items.parquet", "type": parquet}],
+    )
+    # A partitioned index has no single file to read, so it stays out.
+    assert mirror.mirror_hrefs(collection) == (f"{BASE}/items.parquet", f"{BASE}/quads.parquet")
+    assert mirror.mirror_href(collection) == f"{BASE}/items.parquet"
+    assert mirror.mirror_hrefs(_collection()) == ()
+
+
+def _band(key, name=None, roles=("data",)):
+    asset = _asset(key, roles=roles)
+    return dataclasses.replace(asset, bands=(name,)) if name else asset
+
+
+def test_item_href_prefers_a_visual_cog():
+    visual = _band("tci", roles=("data", "visual"))
+    assert mirror.item_href([_band("red"), visual]) == f"{BASE}/tci.tif"
+
+
+def test_item_href_stacks_the_red_green_and_blue_bands():
+    bands = [_band("B02", "blue"), _band("B03", "green"), _band("B04", "red"), _band("B08", "nir")]
+    stack = mirror.item_href(bands)
+    assert stack == "\t".join(f"{BASE}/{key}.tif" for key in ("B04", "B03", "B02"))
+    assert mirror.band_files(stack or "") == [
+        f"{BASE}/B04.tif",
+        f"{BASE}/B03.tif",
+        f"{BASE}/B02.tif",
+    ]
+    # The collection's item_assets give the names when the assets give none.
+    plain = [_band("B02"), _band("B03"), _band("B04")]
+    assert mirror.item_href(plain) == f"{BASE}/B02.tif"
+    names = {"B02": ("blue",), "B03": ("green",), "B04": ("red",)}
+    assert mirror.item_href(plain, names) == stack
+    # Without all three colors, the first COG stays.
+    assert mirror.item_href([_band("B04", "red"), _band("B03", "green")]) == f"{BASE}/B04.tif"
+
+
+def test_split_files_keeps_a_band_stack_with_the_cogs():
+    stack = f"{BASE}/r.tif\t{BASE}/g.tif\t{BASE}/b.tif"
+    assert mirror.split_files([stack, f"{BASE}/t.parquet"]) == ([stack], [f"{BASE}/t.parquet"])
+
+
+def test_row_file_reads_assets_stored_as_json_text():
+    # The Sentinel-2 mosaics store each row's assets as a JSON string, which
+    # to_json() returns as a quoted string.
+    assets = {
+        "B02": {"href": "https://y.test/B02.tif", "type": COG, "roles": ["data"]},
+        "B03": {"href": "https://y.test/B03.tif", "type": COG, "roles": ["data"]},
+        "B04": {"href": "https://y.test/B04.tif", "type": COG, "roles": ["data"]},
+    }
+    text = json.dumps(json.dumps(assets))
+    row = (11.0, 44.0, 11.64, 44.64, None, None, text, json.dumps("[]"), "a")
+    names = {"B02": ("blue",), "B03": ("green",), "B04": ("red",)}
+    found = mirror.row_file(
+        row, f"{BASE}/items.parquet", Everything(), mirror.IndexContext(names=names)
+    )
+    assert found is not None
+    assert mirror.band_files(found.href) == [
+        "https://y.test/B04.tif",
+        "https://y.test/B03.tif",
+        "https://y.test/B02.tif",
+    ]
+
+
+def test_mirror_files_follow_an_index_with_text_assets(con, tmp_path):
+    assets = json.dumps(
+        {"image": {"href": "https://y.test/a.tif", "type": COG, "roles": ["data", "visual"]}}
+    ).replace("'", "''")
+    path = tmp_path / "index.parquet"
+    con.execute(
+        f"COPY (SELECT 'a' AS id, [11.0, 44.0, 11.64, 44.64] AS bbox, '{assets}' AS assets, "
+        f"[]::STRUCT(rel VARCHAR, href VARCHAR)[] AS links) TO '{path}' (FORMAT parquet)"
+    )
+    files = mirror.mirror_files(con, str(path), Wanted(Everything()))
+    assert [file.href for file in files] == ["https://y.test/a.tif"]
+
+
+def test_listed_files_read_many_indexes_in_one_query(con, tmp_path):
+    # Each file resolves its relative hrefs against itself. The second file
+    # has an extra column, which the union by name fills with NULL.
+    for name, extra in (("one", ""), ("two", ", 'x' AS note")):
+        folder = tmp_path / name
+        folder.mkdir()
+        assets = json.dumps({"image": {"href": "./a.tif", "type": COG, "roles": ["data"]}})
+        con.execute(
+            f"COPY (SELECT '{name}' AS id, [11.0, 44.0, 11.64, 44.64] AS bbox, "
+            f"'{assets}' AS assets{extra}) TO '{folder / 'index.parquet'}' (FORMAT parquet)"
+        )
+    handler = functools.partial(_QuietHandler, directory=str(tmp_path))
+    with serve(handler) as server:
+        served = base_url(server)
+        urls = [f"{served}/{name}/index.parquet" for name in ("one", "two")]
+        files = mirror.listed_files(con, urls, Wanted(Everything()))
+    assert sorted(file.href for file in files) == [f"{served}/one/a.tif", f"{served}/two/a.tif"]

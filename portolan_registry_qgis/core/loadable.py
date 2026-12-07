@@ -26,7 +26,7 @@ if TYPE_CHECKING:
     from portolan_registry_qgis.core.dates import DateRange
     from portolan_registry_qgis.core.download import Plan
     from portolan_registry_qgis.core.scope import Scope
-    from portolan_registry_qgis.core.stac import Asset, Document, Loadable
+    from portolan_registry_qgis.core.stac import Asset, Document, Loadable, ParquetKind
 
 # The two primary buttons. Each adds the first file of its formats, in order.
 VIEW_TIP = N_("Fast. Draws with the publisher's style.")
@@ -219,33 +219,31 @@ def pick_targets(loadable: tuple[Loadable, ...], *, duckdb_ok: bool) -> Targets:
 
 
 def needs_probe(document: Document) -> tuple[str, ...]:
-    """Return the GeoParquet files of ``document`` to read for a geometry column.
+    """Return the GeoParquet files of ``document`` to read for their kind.
 
-    A document with two or more single GeoParquet files needs the read,
-    because a collection's ``table:columns`` can describe one file only.
+    Two or more single files need the read, because a collection's
+    ``table:columns`` can describe one file only. So does one file that no
+    ``table:columns`` describe, because it can be an index of items.
     """
-    hrefs = tuple(
-        dict.fromkeys(
-            item.asset.href
-            for item in document.loadable()
-            if item.asset is not None and item.format == "parquet" and item.asset.glob is None
-        )
-    )
-    return hrefs[:MAX_PROBES] if len(hrefs) > 1 else ()
+    files = [
+        item.asset
+        for item in document.loadable()
+        if item.asset is not None and item.format == "parquet" and item.asset.glob is None
+    ]
+    hrefs = tuple(dict.fromkeys(asset.href for asset in files))
+    unknown = any(not asset.described for asset in files)
+    return hrefs[:MAX_PROBES] if len(hrefs) > 1 or unknown else ()
 
 
-def with_geometry(document: Document, flags: Mapping[str, bool]) -> Document:
-    """Return ``document`` with each GeoParquet file in ``flags`` marked a table or not.
-
-    ``flags`` maps a file's href to whether the file has a geometry column.
-    """
+def with_kinds(document: Document, kinds: Mapping[str, ParquetKind]) -> Document:
+    """Return ``document`` with each GeoParquet file in ``kinds`` marked as a table, an index, or features."""
     assets = tuple(
-        replace(asset, tabular=not flags[asset.href])
-        if asset.format == "parquet" and asset.href in flags
+        replace(asset, tabular=kinds[asset.href] == "table", index=kinds[asset.href] == "index")
+        if asset.format == "parquet" and asset.href in kinds
         else asset
         for asset in document.assets
     )
-    return replace(document, assets=assets)
+    return document if assets == document.assets else replace(document, assets=assets)
 
 
 def button_tip(target: Loadable, *, view: bool, document: Document | None = None) -> str:

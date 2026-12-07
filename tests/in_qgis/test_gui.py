@@ -1288,8 +1288,8 @@ def test_a_late_geometry_read_leaves_the_open_document_alone(iface, server, cata
         f"{catalog['base']}/other/collection.json",
     )
     window.show_document(other)
-    wait_for(lambda: not window.reading_geometry())
-    assert window.document is other
+    wait_for(lambda: not window.reading_kinds())
+    assert window.document.href == other.href
     assert window.details.title.text() == "Other"
     window.disconnect_canvas()
 
@@ -1301,9 +1301,9 @@ def test_an_unreadable_file_does_not_start_the_read_again(iface, server, catalog
         reads.append(list(urls))
         return {}
 
-    monkeypatch.setattr(parquet_query, "geometry_flags", fail)
+    monkeypatch.setattr(parquet_query, "parquet_kinds", fail)
     window, _census_document = _show_census(iface, server, catalog)
-    wait_for(lambda: reads and not window.reading_geometry())
+    wait_for(lambda: reads and not window.reading_kinds())
     # The window marks the files once. That starts no second read.
     wait_for(window.details.load_button.isEnabled)
     assert len(reads) == 1
@@ -1314,16 +1314,16 @@ def test_an_unreadable_file_does_not_start_the_read_again(iface, server, catalog
 
 @pytest.fixture
 def held_geometry(monkeypatch):
-    """Hold each geometry read that covers ``plain.parquet`` until the test sets the event."""
+    """Hold each kind read that covers ``plain.parquet`` until the test sets the event."""
     release = threading.Event()
 
     def flags(con, urls, cancelled=None):
         urls = list(urls)
         if any(url.endswith("plain.parquet") for url in urls):
             release.wait(30)
-        return {url: not url.endswith("plain.parquet") for url in urls}
+        return {url: "table" if url.endswith("plain.parquet") else "features" for url in urls}
 
-    monkeypatch.setattr(parquet_query, "geometry_flags", flags)
+    monkeypatch.setattr(parquet_query, "parquet_kinds", flags)
     yield release
     release.set()
 
@@ -1335,7 +1335,7 @@ def test_the_end_of_a_geometry_read_keeps_the_users_choices(iface, server, catal
     sql.file.setCurrentIndex(1)
     held_geometry.set()
     wait_for(lambda: window.details.targets.load.title == "radios")
-    assert window.document is census
+    assert window.document.href == census.href
     assert asset_row(window, "radios").isSelected()
     assert asset_row(window, "radios").data(0, BADGE_ROLE)[0] == "GeoParquet"
     assert asset_row(window, "metadata").data(0, BADGE_ROLE)[0] == "Parquet"
@@ -1359,7 +1359,7 @@ def test_a_read_for_another_document_ends_the_wait(iface, server, catalog, held_
     shared = read_document(raw, f"{catalog['base']}/shared/collection.json")
     window.show_document(shared)
     # The read of a.parquet ends, but points.parquet is still unknown.
-    wait_for(lambda: f"{catalog['base']}/parts/a/a.parquet" in window.known_geometry(shared))
+    wait_for(lambda: f"{catalog['base']}/parts/a/a.parquet" in window.known_kinds(shared))
     assert not window.details.load_button.isEnabled()
     held_geometry.set()
     wait_for(window.details.load_button.isEnabled)

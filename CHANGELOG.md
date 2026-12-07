@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Add as one layer** follows a stac-geoparquet index of items that an item holds. The Sentinel-2 quarterly cloudless mosaics now add their imagery, not the footprints of the tiles. One DuckDB query reads the rows of all the indexes.
+- **Add as one layer** reads the `visual` COG of an item first. Else it stacks the red, green, and blue COGs from `eo:common_name` into one true-color layer. **Copy as GDAL command** builds one VRT for each band and stacks them with `-separate`.
+- A mosaic warps the files in a less common CRS to the most common CRS, so tiles across two UTM zones join one layer. The VRT keeps overviews, so a wide view reads small tiles.
+- **View on map** and **Load full data** leave out a stac-geoparquet index of items. Before, NAIP loaded its index of overview files as the data.
+
 ## 0.4.0 - 2026-12-07
 
 - The search box finds collections in every registered catalog. A collection matches on its title, ID, keywords, description, or catalog title, and the search ignores case and accents. Select a result to open its catalog with the tree expanded down to the collection. The search reads the registry's `collections.parquet` index with DuckDB. Without DuckDB or the index, the box filters the publishers, and a note says why.

@@ -49,7 +49,6 @@ from portolan_registry_qgis.core.loadable import (
     only_items,
     pick_targets,
     uses_preview,
-    with_geometry,
 )
 from portolan_registry_qgis.core.query import Query, load_text
 from portolan_registry_qgis.core.scope import Everything, Scope
@@ -74,7 +73,7 @@ from portolan_registry_qgis.gui.widgets import (
 from portolan_registry_qgis.qgis_io.canvas import on_map
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable
 
     from portolan_registry_qgis.core.dates import DateRange
     from portolan_registry_qgis.core.registry import CatalogEntry
@@ -603,14 +602,13 @@ class DetailsPanel(QScrollArea):
         catalog: CatalogEntry | None,
         link: str | None,
         *,
-        geometry: Mapping[str, bool] | None = None,
         probing: bool = False,
     ) -> None:
         """Show ``document``, the window's open document, with its files and actions.
 
         ``catalog`` is the open publisher, and ``link`` is the browser page.
-        ``geometry`` says which GeoParquet files have geometry. ``probing``
-        keeps "Load full data" off while the window reads that.
+        ``probing`` keeps "Load full data" off while the window reads the
+        kind of a GeoParquet file.
         """
         self._shown += 1
         self._probing = probing
@@ -628,7 +626,7 @@ class DetailsPanel(QScrollArea):
         )
         # Only the files QGIS can open show, and an archive that is a link
         # and an asset shows once.
-        loadable = with_geometry(document, geometry or {}).loadable()
+        loadable = document.loadable()
         self.assets.clear()
         for item in loadable:
             row = QTreeWidgetItem([item.title])
@@ -644,24 +642,26 @@ class DetailsPanel(QScrollArea):
         self._show_actions(document, loadable)
         self.show_sections(visible=True)
 
-    def apply_geometry(
-        self, document: Document, geometry: Mapping[str, bool], *, probing: bool
-    ) -> None:
-        """Mark the GeoParquet files that ``geometry`` names, and pick the buttons' files again.
+    def apply_kinds(self, document: Document, *, probing: bool) -> None:
+        """Show the GeoParquet kinds that ``document`` now marks, and pick the buttons' files again.
 
-        ``document`` is the open document. The file rows, their selection, and
-        the SQL tab keep their state. ``probing`` keeps "Load full data" off.
+        ``document`` is the open document. An index of items leaves the file
+        rows. The other rows, their selection, and the SQL tab keep their state.
         """
         self._probing = probing
-        loadable = with_geometry(document, geometry).loadable()
+        loadable = document.loadable()
         by_href = {item.href: item for item in loadable if item.asset is not None}
-        for i in range(self.assets.topLevelItemCount()):
+        for i in reversed(range(self.assets.topLevelItemCount())):
             row = self.assets.topLevelItem(i)
             old = row.data(0, ROLE)
-            new = by_href.get(old.href) if isinstance(old, Loadable) and old.asset else None
+            if not isinstance(old, Loadable) or old.asset is None:
+                continue
+            new = by_href.get(old.href)
             if new is not None:
                 row.setData(0, ROLE, new)
                 row.setData(0, BADGE_ROLE, _badge(new))
+            elif old.format == "parquet":
+                self.assets.takeTopLevelItem(i)
         self._show_buttons(document, loadable)
         self._show_query()
         self.scope_row.setVisible(

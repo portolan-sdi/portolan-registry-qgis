@@ -35,7 +35,7 @@ from portolan_registry_qgis.core.loadable import (  # noqa: E402
     needs_probe,
     pick_targets,
     reads_items,
-    with_geometry,
+    with_kinds,
 )
 from portolan_registry_qgis.core.mirror import (  # noqa: E402
     UnresolvedHrefError,
@@ -213,11 +213,11 @@ class Sweep:
     def targets(self, document: Document) -> None:
         """Probe the files behind "View on map" and "Load full data".
 
-        As the window does, the sweep first reads which GeoParquet files have geometry.
+        As the window does, the sweep first reads the kind of the GeoParquet files.
         """
         hrefs = needs_probe(document)
         if hrefs and self.con is not None:
-            document = with_geometry(document, parquet_query.geometry_flags(self.con, hrefs))
+            document = with_kinds(document, parquet_query.parquet_kinds(self.con, hrefs))
         view, load = pick_targets(document.loadable(), duckdb_ok=True)
         if view is not None:
             self.record(

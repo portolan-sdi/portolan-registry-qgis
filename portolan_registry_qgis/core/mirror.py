@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urljoin, urlsplit
@@ -20,18 +20,22 @@ from portolan_registry_qgis.core.geoparquet import (
 )
 from portolan_registry_qgis.core.hrefs import asset_href
 from portolan_registry_qgis.core.i18n import _
-from portolan_registry_qgis.core.stac import asset_format, assets_of, only_data
+from portolan_registry_qgis.core.stac import MIRROR_ROLE, asset_format, assets_of, only_data
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
+    from collections.abc import Callable, Iterable, Mapping
 
     from portolan_registry_qgis.core.dates import DateRange
     from portolan_registry_qgis.core.geoparquet import Covering, ReadPlan
     from portolan_registry_qgis.core.scope import Scope, Wanted
     from portolan_registry_qgis.core.stac import Asset, Bbox, Document
 
-# The role of a collection asset that holds every item as stac-geoparquet.
-MIRROR_ROLE = "collection-mirror"
+# A source that stacks one file per band joins the file URLs with a tab, in
+# the order red, green, blue. A URL holds no tab.
+BAND_SEPARATOR = "\t"
+RGB = ("red", "green", "blue")
+# The column that names the file of each row in a query over many files.
+SOURCE_COLUMN = "portolan_source_file"  # i18n: skip - a column name
 # The rel of a link to the same file. Only a Parquet link counts, because a
 # STAC API uses the rel for its GeoJSON items endpoint.
 ITEMS_REL = "items"
@@ -64,6 +68,17 @@ class UnresolvedHrefError(ValueError):
 
 
 @dataclass(frozen=True)
+class IndexContext:
+    """What resolves the rows of an index: item URLs by ID, the nesting, and band names."""
+
+    items: Mapping[str, str] = field(default_factory=dict)
+    # True when the index document links sub-catalogs, so a row needs an item URL.
+    nested: bool = False
+    # The band names of each asset key.
+    names: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class ItemFile:
     """The file that "Add as one layer" reads from one item, with the item's extent and dates."""
 
@@ -85,22 +100,35 @@ class Period:
     label: str
 
 
-def mirror_href(document: Document) -> str | None:
-    """Return the href of the document's stac-geoparquet mirror, if it has one.
+def mirror_hrefs(document: Document) -> tuple[str, ...]:
+    """Return the hrefs of the document's stac-geoparquet files of items, once each.
 
-    The mirror is a ``collection-mirror`` asset, else a ``rel: items`` link to a Parquet file.
+    The files are ``collection-mirror`` assets, then other single item indexes,
+    then ``rel: items`` links to a Parquet file.
     """
-    asset = next((asset.href for asset in document.assets if MIRROR_ROLE in asset.roles), None)
-    if asset is not None:
-        return asset
-    return next(
-        (
-            link.href
-            for link in document.links
-            if link.rel == ITEMS_REL and asset_format(link.href, link.type) == "parquet"
-        ),
-        None,
-    )
+    mirrors = [asset.href for asset in document.assets if MIRROR_ROLE in asset.roles]
+    mirrors += [asset.href for asset in document.assets if asset.index and asset.glob is None]
+    mirrors += [
+        link.href
+        for link in document.links
+        if link.rel == ITEMS_REL and asset_format(link.href, link.type) == "parquet"
+    ]
+    return tuple(dict.fromkeys(mirrors))
+
+
+def mirror_href(document: Document) -> str | None:
+    """Return the href of the document's first stac-geoparquet file of items, or None."""
+    return next(iter(mirror_hrefs(document)), None)
+
+
+def band_files(source: str) -> list[str]:
+    """Return the file URLs of an item source: one file, or one file per band of a stack."""
+    return source.split(BAND_SEPARATOR)
+
+
+def band_names(document: Document | None) -> dict[str, tuple[str, ...]]:
+    """Return the band names of the ``item_assets`` of ``document``, by asset key."""
+    return dict(document.item_bands) if document is not None else {}
 
 
 def item_documents(collection: Document) -> dict[str, str]:
@@ -124,10 +152,33 @@ def cog_href(assets: Iterable[Asset]) -> str | None:
     return next((asset.href for asset in only_data(assets) if asset.format == "cog"), None)
 
 
-def item_href(assets: Iterable[Asset]) -> str | None:
-    """Return the file "Add as one layer" reads from an item: its first COG, else its GeoParquet."""
+def rgb_source(cogs: Iterable[Asset], names: Mapping[str, tuple[str, ...]]) -> str | None:
+    """Return the stack of the red, green, and blue one-band COGs in ``cogs``, or None.
+
+    A COG's band name comes from its own ``bands``, else from ``names`` by asset key.
+    """
+    by_name: dict[str, str] = {}
+    for asset in cogs:
+        bands = asset.bands or names.get(asset.key, ())
+        if len(bands) == 1 and bands[0] in RGB:
+            by_name.setdefault(bands[0], asset.href)
+    if len(by_name) < len(RGB):
+        return None
+    return BAND_SEPARATOR.join(by_name[name] for name in RGB)
+
+
+def item_href(
+    assets: Iterable[Asset], names: Mapping[str, tuple[str, ...]] | None = None
+) -> str | None:
+    """Return the source "Add as one layer" reads from an item.
+
+    A ``visual`` COG comes first, then a red, green, and blue stack, then the
+    first COG, then a single GeoParquet file. ``names`` maps asset keys to band names.
+    """
     data = only_data(assets)
-    found = cog_href(data)
+    cogs = [asset for asset in data if asset.format == "cog"]
+    visual = next((asset.href for asset in cogs if "visual" in asset.roles), None)
+    found = visual or rgb_source(cogs, names or {}) or cog_href(cogs)
     if found is not None:
         return found
     return next(
@@ -136,8 +187,8 @@ def item_href(assets: Iterable[Asset]) -> str | None:
 
 
 def split_files(hrefs: list[str]) -> tuple[list[str], list[str]]:
-    """Split item file hrefs into COGs and GeoParquet files."""
-    tables = [href for href in hrefs if asset_format(href, None) == "parquet"]
+    """Split item sources into COGs, with band stacks, and GeoParquet files."""
+    tables = [href for href in hrefs if asset_format(band_files(href)[0], None) == "parquet"]
     return [href for href in hrefs if href not in set(tables)], tables
 
 
@@ -232,22 +283,26 @@ def _scope_filter(plan: ReadPlan, scope: Scope) -> tuple[list[str], list[Any]]:
 
 
 def mirror_query(
-    plan: ReadPlan, scope: Scope, dates: DateRange | None = None
+    plan: ReadPlan, scope: Scope, dates: DateRange | None = None, *, listed: bool = False
 ) -> tuple[str, list[Any]]:
     """Build the DuckDB query for the items of a stac-geoparquet file in ``scope`` and ``dates``.
 
     The file URL is the first ``?``. A row holds the bbox, the start and end in
-    seconds since 1970, the assets, the links, and the ID. Rows that cross the
-    antimeridian stay for the caller to test.
+    seconds since 1970, the assets, the links, and the ID. With ``listed``, the
+    first ``?`` is a list of URLs, and each row ends with its file URL.
     """
     xmin, ymin, xmax, ymax = _bbox_columns(plan)
     names = {column.name for column in plan.columns}
     links = "to_json(links)" if "links" in names else "NULL"
     ids = quote("id") if "id" in names else "NULL"
     start, end = _date_columns(plan) or ("NULL", "NULL")
+    reader = (
+        f"read_parquet(?, union_by_name = true, filename = '{SOURCE_COLUMN}')"  # i18n: skip - SQL
+    )
+    source = f", {quote(SOURCE_COLUMN)} FROM {reader}" if listed else " FROM read_parquet(?)"
     sql = (
-        f"SELECT {xmin}, {ymin}, {xmax}, {ymax}, {start}, {end}, "  # noqa: S608  # nosec B608 - the SQL holds column names only
-        f"to_json(assets), {links}, {ids} FROM read_parquet(?)"
+        f"SELECT {xmin}, {ymin}, {xmax}, {ymax}, {start}, {end}, "  # nosec B608 - the SQL holds column names only
+        f"to_json(assets), {links}, {ids}{source}"
     )
     where, params = _scope_filter(plan, scope)
     in_dates = date_filter(plan, dates)
@@ -264,6 +319,19 @@ def nested_items(document: Document) -> bool:
     return any(node.kind in ("catalog", "collection") for node in document.children)
 
 
+def index_context(
+    document: Document | None, names: Mapping[str, tuple[str, ...]] | None = None
+) -> IndexContext:
+    """Return what resolves the rows of an index that ``document`` links.
+
+    ``names`` maps asset keys to band names. Without it, ``item_assets`` give them.
+    """
+    if document is None:
+        return IndexContext(names=names or {})
+    bands = names if names is not None else band_names(document)
+    return IndexContext(item_documents(document), nested_items(document), bands)
+
+
 def mirror_files(
     con: parquet_query.Connection,
     url: str,
@@ -275,47 +343,73 @@ def mirror_files(
 
     A relative href resolves against the item's ``self`` link, else the item
     link of ``document``, else the file. Below a sub-catalog of ``document``,
-    a relative href without an item URL raises UnresolvedHrefError instead.
+    a relative href raises UnresolvedHrefError.
     """
-    items = item_documents(document) if document is not None else {}
-    nested = document is not None and nested_items(document)
-    plan = parquet_query.read_plan(con, url, cancelled)
-    sql, params = mirror_query(plan, wanted.scope, wanted.dates)
+    return listed_files(con, [url], wanted, cancelled, index_context(document))
+
+
+def listed_files(
+    con: parquet_query.Connection,
+    urls: list[str],
+    wanted: Wanted,
+    cancelled: Callable[[], bool] | None = None,
+    context: IndexContext | None = None,
+) -> list[ItemFile]:
+    """Return the files of the ``wanted`` items of the stac-geoparquet files at ``urls``, once each.
+
+    One query reads all the files. The columns of the first file set the query.
+    A relative href resolves as in ``mirror_files``, against the file of its row.
+    """
+    plan = parquet_query.read_plan(con, urls[0], cancelled)
+    sql, params = mirror_query(plan, wanted.scope, wanted.dates, listed=True)
     # The cursor stops the running query when ``cancelled`` returns True.
     with parquet_query.cursor(con, cancelled) as cursor:
-        rows = cursor.execute(sql, [url, *params]).fetchall()
+        rows = cursor.execute(sql, [urls, *params]).fetchall()
     found: dict[str, ItemFile] = {}
-    for row in rows:
-        file = row_file(row, url, wanted.scope, items, nested=nested)
+    for *row, source in rows:
+        file = row_file(tuple(row), source, wanted.scope, context or IndexContext())
         if file is not None:
             found.setdefault(file.href, file)
     return list(found.values())
 
 
+def _json(value: object) -> object:
+    """Parse JSON text, twice when a column stores the JSON as a string value."""
+    parsed = parse_json(value)
+    return parse_json(parsed) if isinstance(parsed, str) else parsed
+
+
+def _row_bbox(corners: list[Any]) -> Bbox | None:
+    """Return the bbox of a row from its four corner values, or None when one is missing."""
+    if not all(isinstance(value, (int, float)) for value in corners):
+        return None
+    xmin, ymin, xmax, ymax = (float(value) for value in corners)
+    return (xmin, ymin, xmax, ymax)
+
+
 def row_file(
-    row: tuple[Any, ...], url: str, scope: Scope, items: dict[str, str], *, nested: bool = False
+    row: tuple[Any, ...], url: str, scope: Scope, context: IndexContext | None = None
 ) -> ItemFile | None:
     """Return the file of one row of ``mirror_query``, or None to skip the row.
 
     Raises:
-        UnresolvedHrefError: ``nested`` is set, and a relative href has no item URL.
+        UnresolvedHrefError: The context is nested, and a relative href has no item URL.
     """
-    xmin, ymin, xmax, ymax, start, end, assets, links, item_id = row
-    corners = (xmin, ymin, xmax, ymax)
-    box: Bbox | None = None
-    if all(isinstance(value, (int, float)) for value in corners):
-        box = (float(xmin), float(ymin), float(xmax), float(ymax))
+    context = context or IndexContext()
+    *corners, start, end, assets, links, item_id = row
+    box = _row_bbox(corners)
     if not scopes.intersects(box, scope):
         return None
-    base = self_href(parse_json(links), url)
+    base = self_href(_json(links), url)
     if base is None and item_id is not None:
-        base = items.get(str(item_id))
-    raw = {"assets": parse_json(assets)}
-    href = item_href(assets_of(raw, base or url))
+        base = context.items.get(str(item_id))
+    raw = {"assets": _json(assets)}
+    href = item_href(assets_of(raw, base or url), context.names)
     if href is None:
         return None
     # A nested item can sit in any folder, so the mirror file is no safe base.
-    if base is None and nested and item_href(assets_of(raw, urljoin(url, "nested/"))) != href:
+    moved = item_href(assets_of(raw, urljoin(url, "nested/")), context.names)
+    if base is None and context.nested and moved != href:
         raise UnresolvedHrefError(_("The mirror gives no item URL for its relative file hrefs"))
     return ItemFile(href, box, from_epoch(start), from_epoch(end))
 

@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 
+from portolan_registry_qgis.core import stac
 from portolan_registry_qgis.core.stac import (
     Column,
     Fetched,
@@ -512,8 +513,8 @@ def test_loadable_adds_an_overview_cog_after_the_data():
     assert loadable[1].asset is overview
     assert overview.is_overview
     assert document.overviews == (overview,)
-    # The overview is no data asset, so item mosaics and downloads skip it.
-    assert [asset.key for asset in document.data_assets] == ["data", "mirror"]
+    # The overview and the mirror are no data assets, so item mosaics skip them.
+    assert [asset.key for asset in document.data_assets] == ["data"]
     assert document.thumbnail is not None
     assert document.thumbnail.key == "thumbnail"
 
@@ -746,3 +747,28 @@ def test_an_item_keeps_its_datetime_and_property_columns():
 def test_a_catalog_has_no_dates_or_columns():
     document = read_document({"type": "Catalog", "id": "c"}, "https://x.test/catalog.json")
     assert (document.start, document.end, document.columns) == (None, None, ())
+
+
+def test_band_names_come_from_bands_or_eo_bands():
+    assert stac.common_names({"bands": [{"name": "B04", "eo:common_name": "red"}]}) == ("red",)
+    assert stac.common_names({"eo:bands": [{"common_name": "nir"}, {}]}) == ("nir", "")
+    assert stac.common_names({"bands": [{"name": "elevation"}]}) == ()
+    raw = {
+        "type": "Collection",
+        "id": "mosaics",
+        "links": [],
+        "item_assets": {
+            "B02": {"bands": [{"name": "B02", "eo:common_name": "blue"}]},
+            "thumbnail": {"roles": ["thumbnail"]},
+        },
+        "assets": {"red": {"href": "./r.tif", "bands": [{"eo:common_name": "red"}]}},
+    }
+    document = read_document(raw, "https://x.test/collection.json")
+    assert document.item_bands == (("B02", ("blue",)),)
+    assert document.assets[0].bands == ("red",)
+
+
+def test_is_item_index():
+    assert stac.is_item_index([{"name": "assets"}, {"name": "links"}, {"name": "bbox"}])
+    assert not stac.is_item_index([{"name": "assets"}, {"name": "geometry"}])
+    assert not stac.is_item_index(None)

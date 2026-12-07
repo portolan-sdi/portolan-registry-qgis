@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 import pytest
-from osgeo import gdal, ogr
+from osgeo import gdal, ogr, osr
 from qgis.core import (
     QgsApplication,
     QgsCoordinateReferenceSystem,
@@ -1351,6 +1351,78 @@ def test_a_saved_clipped_mosaic_rebuilds_clipped(catalog):
     assert layer.bandCount() == 2
     assert _alpha(layer, 12.25, 44.35) == 0
     assert layer.extent().xMaximum() == pytest.approx(12.3, abs=0.01)
+
+
+def _cog(path, epsg, bounds, value, size=64):
+    """Write a one-band COG of ``value`` over ``bounds`` in ``epsg``, with overviews above 512 pixels."""
+    west, south, east, north = bounds
+    memory = gdal.GetDriverByName("MEM").Create("", size, size, 1, gdal.GDT_Byte)
+    memory.SetGeoTransform((west, (east - west) / size, 0, north, 0, -(north - south) / size))
+    srs = osr.SpatialReference()
+    srs.ImportFromEPSG(epsg)
+    memory.SetProjection(srs.ExportToWkt())
+    memory.GetRasterBand(1).Fill(value)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    gdal.Translate(str(path), memory, format="COG")
+
+
+def test_a_band_stack_mosaic_has_one_band_per_color(catalog):
+    folder = catalog["root"] / "stack"
+    stacks = []
+    for key, (west, north) in {"a": (11.0, 44.64), "b": (12.0, 44.64)}.items():
+        bounds = (west, north - 0.64, west + 0.64, north)
+        names = []
+        for color, value in (("red", 10), ("green", 20), ("blue", 30)):
+            _cog(folder / key / f"{color}.tif", 4326, bounds, value)
+            names.append(f"{catalog['base']}/stack/{key}/{color}.tif")
+        stacks.append("\t".join(names))
+    layer = mosaic.build_mosaic(stacks, "stack")
+    assert layer.isValid()
+    assert layer.bandCount() == 3
+    for band, value in ((1, 10), (2, 20), (3, 30)):
+        found, ok = layer.dataProvider().sample(QgsPointXY(12.3, 44.3), band)
+        assert ok
+        assert found == value
+    assert mosaic.sources(layer) == stacks
+    parquet_layer.discard_path(Path(layer.source()))
+
+
+def test_a_mosaic_warps_a_file_in_another_crs_and_keeps_overviews(catalog):
+    # Two files in EPSG:4326 and one in EPSG:3857. BuildVRT leaves out a file
+    # in another CRS, so the mosaic warps it to the CRS of most files.
+    folder = catalog["root"] / "mixed"
+    to_mercator = osr.CoordinateTransformation(
+        _srs(4326, traditional=True), _srs(3857, traditional=True)
+    )
+    west, south, _ = to_mercator.TransformPoint(12.0, 43.36)
+    east, north, _ = to_mercator.TransformPoint(12.64, 44.0)
+    files = {
+        "a": (4326, (11.0, 44.0, 11.64, 44.64), 50),
+        "b": (4326, (12.0, 44.0, 12.64, 44.64), 150),
+        "c": (3857, (west, south, east, north), 250),
+    }
+    for key, (epsg, bounds, value) in files.items():
+        _cog(folder / f"{key}.tif", epsg, bounds, value, size=1024)
+    hrefs = [f"{catalog['base']}/mixed/{key}.tif" for key in files]
+    layer = mosaic.build_mosaic(hrefs, "mixed")
+    assert layer.isValid()
+    assert layer.crs().authid() == "EPSG:4326"
+    assert _sample(layer, 11.3, 44.3) == 50
+    assert _sample(layer, 12.3, 43.7) == 250
+    # A warped file has other overview factors than the others. The mosaic
+    # still has overviews, so QGIS draws a wide view from small reads.
+    dataset = gdal.Open(layer.source())
+    assert dataset.GetRasterBand(1).GetOverviewCount() > 0
+    dataset = None
+    parquet_layer.discard_path(Path(layer.source()))
+
+
+def _srs(epsg, *, traditional=False):
+    srs = osr.SpatialReference()
+    srs.ImportFromEPSG(epsg)
+    if traditional:
+        srs.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+    return srs
 
 
 def test_rebuild_a_saved_mosaic(catalog):

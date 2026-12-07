@@ -85,6 +85,7 @@ def test_served_tiles_fills_what_the_tilejson_leaves_out():
             _tilejson(**{"portolan:source": "https://data.test/other.pmtiles"}), id="other"
         ),
         pytest.param(_tilejson(vector_layers=[]), id="raster"),
+        pytest.param(_tilejson(vector_layers={"id": "roads"}), id="layers-not-a-list"),
         pytest.param(_tilejson(vector_layers=[{"description": "no id"}]), id="no-layer-id"),
         pytest.param(_tilejson(tiles=[]), id="no-tiles"),
         pytest.param(_tilejson(tiles="not a list"), id="tiles-not-a-list"),
@@ -93,3 +94,17 @@ def test_served_tiles_fills_what_the_tilejson_leaves_out():
 )
 def test_served_tiles_refuses_what_the_plugin_cannot_draw(document):
     assert tile_service.served_tiles(document, ARCHIVE) is None
+
+
+@pytest.mark.parametrize(
+    "bounds",
+    [
+        pytest.param([6.5, 35.5, 18.5], id="three-numbers"),
+        pytest.param([6.5, 35.5, 18.5, "47"], id="text"),
+        pytest.param("6.5,35.5,18.5,47", id="not-a-list"),
+    ],
+)
+def test_served_tiles_drops_bounds_it_cannot_read(bounds):
+    served = tile_service.served_tiles(_tilejson(bounds=bounds), ARCHIVE)
+    assert served is not None
+    assert served.bounds is None

@@ -1,5 +1,5 @@
 ---
-source_sha256: a97b782ddd5db8d20315dc4689f0bd66162b712cfe932e33378d7eb206f446e2
+source_sha256: 1557082348625d1ac3700c2cd0be04703a4a95d8bb41496e9ce971ffaad5c0b6
 ---
 
 <!-- vale off -->
@@ -42,7 +42,7 @@ QT_QPA_PLATFORM=offscreen .venv-qgis/bin/python \
 Las pruebas usan catálogos que crea el complemento. Los scripts de barrido, en cambio, ejecutan el complemento contra cada catálogo del registro en vivo e informan de cada comprobación que falla.
 
 - `scripts/sweep_registry.py` ejecuta la ruta de lectura del núcleo con uv. Para cada colección, prueba los archivos que hay detrás de **Ver en el mapa** y **Cargar datos completos**, y planifica la lectura del GeoParquet con DuckDB. También lee los estilos, la miniatura y las rutas de descarga.
-- `scripts/sweep_qgis.py` añade los destinos de cada colección como capas de QGIS con sus estilos y luego renderiza cada capa. Informa de las capas no válidas, los renderizados en blanco y las advertencias de estilo.
+- `scripts/sweep_qgis.py` añade los destinos de cada colección como capas de QGIS con sus estilos y luego renderiza cada capa. Informa de las capas no válidas, los renderizados en blanco y las advertencias de estilo. Antes de renderizar una capa PMTiles, lee en el directorio del archivo el tamaño de cada tesela que QGIS descarga. Si esas teselas suman más de 100 MiB, informa del tamaño y omite el renderizado.
 
 ```bash
 uv run python scripts/sweep_registry.py --out sweep

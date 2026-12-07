@@ -36,7 +36,7 @@ QT_QPA_PLATFORM=offscreen .venv-qgis/bin/python \
 The tests use catalogs the plugin builds. The sweep scripts run the plugin against every catalog in the live registry instead, and report each check that fails.
 
 - `scripts/sweep_registry.py` runs the core read path under uv. For each collection, it probes the files behind **View on map** and **Load full data**, and plans the GeoParquet read with DuckDB. It also reads the styles, the thumbnail, and the download paths.
-- `scripts/sweep_qgis.py` adds the targets of each collection as QGIS layers with their styles, then renders each layer. It reports invalid layers, blank renders, and style warnings.
+- `scripts/sweep_qgis.py` adds the targets of each collection as QGIS layers with their styles, then renders each layer. It reports invalid layers, blank renders, and style warnings. Before it renders a PMTiles layer, it reads the size of each tile that QGIS fetches from the archive directory. When those tiles total more than 100 MiB, it reports the size and skips the render.
 
 ```bash
 uv run python scripts/sweep_registry.py --out sweep

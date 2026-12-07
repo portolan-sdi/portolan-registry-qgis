@@ -1,5 +1,5 @@
 ---
-source_sha256: a97b782ddd5db8d20315dc4689f0bd66162b712cfe932e33378d7eb206f446e2
+source_sha256: 1557082348625d1ac3700c2cd0be04703a4a95d8bb41496e9ce971ffaad5c0b6
 ---
 
 <!-- vale off -->
@@ -42,7 +42,7 @@ QT_QPA_PLATFORM=offscreen .venv-qgis/bin/python \
 Les tests utilisent des catalogues que l'extension construit. Les scripts de balayage, eux, exécutent l'extension sur chaque catalogue du registre en direct, et signalent chaque vérification qui échoue.
 
 - `scripts/sweep_registry.py` exécute le chemin de lecture du cœur sous uv. Pour chaque collection, il sonde les fichiers derrière **Voir sur la carte** et **Charger toutes les données**, et planifie la lecture du GeoParquet avec DuckDB. Il lit aussi les styles, la vignette et les chemins de téléchargement.
-- `scripts/sweep_qgis.py` ajoute les cibles de chaque collection en couches QGIS avec leurs styles, puis effectue le rendu de chaque couche. Il signale les couches non valides, les rendus vides et les avertissements de style.
+- `scripts/sweep_qgis.py` ajoute les cibles de chaque collection en couches QGIS avec leurs styles, puis effectue le rendu de chaque couche. Il signale les couches non valides, les rendus vides et les avertissements de style. Avant le rendu d'une couche PMTiles, il lit dans le répertoire de l'archive la taille de chaque tuile que QGIS télécharge. Si ces tuiles dépassent 100 Mio au total, il signale leur taille et ignore le rendu.
 
 ```bash
 uv run python scripts/sweep_registry.py --out sweep

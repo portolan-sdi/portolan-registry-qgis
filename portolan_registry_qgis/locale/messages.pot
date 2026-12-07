@@ -266,6 +266,10 @@ msgstr ""
 msgid "Choose a publisher on the left to see its data here."
 msgstr ""
 
+#: portolan_registry_qgis/gui/details.py
+msgid "Choose an area of interest above to keep only the items in it."
+msgstr ""
+
 #: portolan_registry_qgis/gui/sql_tab.py
 msgid "Choose the GeoParquet file to query."
 msgstr ""
@@ -402,6 +406,11 @@ msgstr ""
 msgid "Could not list the files of {title}: {error}"
 msgstr ""
 
+#: portolan_registry_qgis/gui/details.py
+#, python-brace-format
+msgid "Could not list the items: {error}"
+msgstr ""
+
 #: portolan_registry_qgis/gui/downloads.py
 #, python-brace-format
 msgid "Could not list the partitions: {error}"
@@ -456,6 +465,7 @@ msgstr ""
 msgid "Could not read which GeoParquet file has geometry: {error}"
 msgstr ""
 
+#: portolan_registry_qgis/qgis_io/items.py
 #: portolan_registry_qgis/qgis_io/mosaic.py
 #, python-brace-format
 msgid "Could not read {n} document below {start}, first {first}"
@@ -463,6 +473,7 @@ msgid_plural "Could not read {n} documents below {start}, first {first}"
 msgstr[0] ""
 msgstr[1] ""
 
+#: portolan_registry_qgis/qgis_io/items.py
 #: portolan_registry_qgis/qgis_io/mosaic.py
 #, python-brace-format
 msgid "Could not read {url}, so the plugin reads each item: {error}"
@@ -679,6 +690,15 @@ msgstr ""
 msgid "Finding the files of {title} in the area…"
 msgstr ""
 
+#: portolan_registry_qgis/gui/details.py
+#, python-brace-format
+msgid "Finding the items in {area}…"
+msgstr ""
+
+#: portolan_registry_qgis/gui/details.py
+msgid "Finding the items…"
+msgstr ""
+
 #: portolan_registry_qgis/gui/scope.py
 msgid "Finish the area on the map first."
 msgstr ""
@@ -800,6 +820,11 @@ msgstr ""
 #: portolan_registry_qgis/gui/loading.py
 #, python-brace-format
 msgid "List the files of {title}"
+msgstr ""
+
+#: portolan_registry_qgis/gui/details.py
+#, python-brace-format
+msgid "List the items of {title}"
 msgstr ""
 
 #: portolan_registry_qgis/gui/downloads.py
@@ -985,6 +1010,10 @@ msgstr ""
 #: portolan_registry_qgis/core/stac.py
 #, python-brace-format
 msgid "Not a STAC catalog, collection, or item (type is {kind})"
+msgstr ""
+
+#: portolan_registry_qgis/gui/details.py
+msgid "Only items in the area of interest"
 msgstr ""
 
 #: portolan_registry_qgis/gui/window.py
@@ -1311,6 +1340,10 @@ msgstr ""
 msgid "Selected features only"
 msgstr ""
 
+#: portolan_registry_qgis/gui/details.py
+msgid "Show all"
+msgstr ""
+
 #: portolan_registry_qgis/gui/dates.py
 msgid "Show data from every year"
 msgstr ""
@@ -1327,6 +1360,11 @@ msgstr ""
 
 #: portolan_registry_qgis/gui/registry_list.py
 msgid "Show only data that overlaps the map"
+msgstr ""
+
+#: portolan_registry_qgis/gui/details.py
+#, python-brace-format
+msgid "Show only the items whose extent overlaps {area}."
 msgstr ""
 
 #: portolan_registry_qgis/gui/registry_list.py
@@ -1351,8 +1389,8 @@ msgstr[1] ""
 
 #: portolan_registry_qgis/gui/widgets.py
 #, python-brace-format
-msgid "Show {shown} more of {total} file"
-msgid_plural "Show {shown} more of {total} files"
+msgid "Show {shown} more of {total} item"
+msgid_plural "Show {shown} more of {total} items"
 msgstr[0] ""
 msgstr[1] ""
 
@@ -1536,6 +1574,11 @@ msgstr ""
 msgid "The link did not return a STAC document"
 msgstr ""
 
+#: portolan_registry_qgis/core/items.py
+#, python-brace-format
+msgid "The list shows the newest {n}."
+msgstr ""
+
 #: portolan_registry_qgis/core/loadable.py
 msgid "The listing stopped at its document limit."
 msgstr ""
@@ -1551,7 +1594,7 @@ msgid ""
 "adds full detail for the area on screen."
 msgstr ""
 
-#: portolan_registry_qgis/core/mirror.py
+#: portolan_registry_qgis/core/items.py portolan_registry_qgis/core/mirror.py
 msgid "The mirror gives no item URL for its relative file hrefs"
 msgstr ""
 
@@ -1777,6 +1820,26 @@ msgstr ""
 msgid "the catalog lists no items"
 msgstr ""
 
+#: portolan_registry_qgis/gui/details.py
+msgid "the chosen dates"
+msgstr ""
+
+#. the area of interest in a sentence, as in "12 items in the drawn area".
+#: portolan_registry_qgis/gui/scope.py
+msgid "the drawn area"
+msgstr ""
+
+#. the area of interest in a sentence, as in "12 items in the map extent".
+#: portolan_registry_qgis/gui/scope.py
+msgid "the map extent"
+msgstr ""
+
+#. the area of interest in a sentence. {layer} is a layer name.
+#: portolan_registry_qgis/gui/scope.py
+#, python-brace-format
+msgid "the selected features of {layer}"
+msgstr ""
+
 #: portolan_registry_qgis/qgis_io/layers.py
 #, python-brace-format
 msgid "the server answered HTTP {status}"
@@ -1948,6 +2011,34 @@ msgid_plural "{n} files, at least {size}."
 msgstr[0] ""
 msgstr[1] ""
 
+#: portolan_registry_qgis/core/items.py
+#, python-brace-format
+msgid "{n} item"
+msgid_plural "{n} items"
+msgstr[0] ""
+msgstr[1] ""
+
+#: portolan_registry_qgis/core/items.py
+#, python-brace-format
+msgid "{n} item from {years}, of {total}"
+msgid_plural "{n} items from {years}, of {total}"
+msgstr[0] ""
+msgstr[1] ""
+
+#: portolan_registry_qgis/core/items.py
+#, python-brace-format
+msgid "{n} item in {area} from {years}, of {total}"
+msgid_plural "{n} items in {area} from {years}, of {total}"
+msgstr[0] ""
+msgstr[1] ""
+
+#: portolan_registry_qgis/core/items.py
+#, python-brace-format
+msgid "{n} item in {area}, of {total}"
+msgid_plural "{n} items in {area}, of {total}"
+msgstr[0] ""
+msgstr[1] ""
+
 #: portolan_registry_qgis/core/loadable.py
 #, python-brace-format
 msgid "{n} item outside the chosen area is left out."
@@ -2074,4 +2165,16 @@ msgstr ""
 #: portolan_registry_qgis/qgis_io/tileserver.py
 #, python-brace-format
 msgid "{url}: {error}"
+msgstr ""
+
+#. a ground sample distance in centimeters, such as "5 cm".
+#: portolan_registry_qgis/core/items.py
+#, python-brace-format
+msgid "{value} cm"
+msgstr ""
+
+#. a ground sample distance in meters, such as "10 m".
+#: portolan_registry_qgis/core/items.py
+#, python-brace-format
+msgid "{value} m"
 msgstr ""

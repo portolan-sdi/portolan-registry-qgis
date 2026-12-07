@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.4.0 - 2026-12-07
+
 - The search box finds collections in every registered catalog. A collection matches on its title, ID, keywords, description, or catalog title, and the search ignores case and accents. Select a result to open its catalog with the tree expanded down to the collection. The search reads the registry's `collections.parquet` index with DuckDB. Without DuckDB or the index, the box filters the publishers, and a note says why.
 - **Dates…** next to **In map extent** keeps the collections from a range of years. **Keep undated data** decides about collections that give no dates.
 - **Item dates** in a collection of items keeps only the items from a range of years. The item list, **Add as one layer**, and **Download** use the range.

@@ -17,7 +17,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Executor, Future, ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -330,12 +330,20 @@ class Sweep:
 
 
 def sweep_catalog(
-    entry: registry.CatalogEntry, max_documents: int, con: parquet_query.Connection | None
+    entry: registry.CatalogEntry,
+    max_documents: int,
+    con: parquet_query.Connection | None,
+    checks: Executor,
 ) -> list[Result]:
-    """Walk one catalog and return its results."""
+    """Walk one catalog, check its documents on ``checks``, and return the results in walk order."""
     sweep = Sweep(entry.id, max_documents, con)
+    parts: list[tuple[Sweep, Future[None]]] = []
     for document, raw in sweep.walk(entry.url):
-        sweep.check(document, raw)
+        part = Sweep(entry.id, max_documents, con)
+        parts.append((part, checks.submit(part.check, document, raw)))
+    for part, done in parts:
+        done.result()
+        sweep.results.extend(part.results)
     return sweep.results
 
 
@@ -388,7 +396,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, default=Path("sweep"))
     parser.add_argument("--only", nargs="*", default=None, help="catalog ids to sweep")
     parser.add_argument("--max-documents", type=int, default=300)
-    parser.add_argument("--workers", type=int, default=8)
+    parser.add_argument("--workers", type=int, default=8, help="catalogs to walk at once")
+    parser.add_argument(
+        "--check-workers", type=int, default=8, help="documents to check at once, in all catalogs"
+    )
     parser.add_argument(
         "--catalog-warnings", action="store_true", help="report downstream catalog findings"
     )
@@ -398,14 +409,14 @@ def main(argv: list[str] | None = None) -> int:
     lock = threading.Lock()
     results: list[Result] = []
 
-    def run(entry: registry.CatalogEntry) -> None:
-        found = sweep_catalog(entry, args.max_documents, con)
+    def run(entry: registry.CatalogEntry, checks: Executor) -> None:
+        found = sweep_catalog(entry, args.max_documents, con, checks)
         with lock:
             results.extend(found)
         print(f"{entry.id}: {sum(not r.ok for r in found)} failures", file=sys.stderr)
 
-    with ThreadPoolExecutor(args.workers) as pool:
-        list(pool.map(run, entries))
+    with ThreadPoolExecutor(args.check_workers) as checks, ThreadPoolExecutor(args.workers) as pool:
+        list(pool.map(lambda entry: run(entry, checks), entries))
     return write_report(args.out, results, catalog_warnings=args.catalog_warnings)
 
 

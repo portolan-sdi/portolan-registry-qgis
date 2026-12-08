@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from http.server import SimpleHTTPRequestHandler
 
@@ -187,3 +189,55 @@ def test_load_full_data_check_reads_the_file_with_geometry(tmp_path):
     assert result.check == "load parquet"
     assert result.ok
     assert result.detail.startswith("geometry='geometry'")
+
+
+def _two_collections(tmp_path):
+    """Write a catalog with collections a and b, neither with data nor a thumbnail."""
+    links = [{"rel": "child", "href": f"{name}/collection.json"} for name in ("a", "b")]
+    (tmp_path / "catalog.json").write_text(json.dumps({"type": "Catalog", "links": links}))
+    for name in ("a", "b"):
+        (tmp_path / name).mkdir()
+        collection: dict[str, object] = {"type": "Collection", "id": name, "links": []}
+        (tmp_path / name / "collection.json").write_text(json.dumps(collection))
+
+
+def _entry(server):
+    """Return the registry entry of the catalog that ``server`` serves."""
+    link = {"rel": "child", "href": "catalog.json", "portolan_registry:id": "sample"}
+    export = {"type": "Catalog", "links": [link]}
+    [entry] = registry.parse_registry(export, f"{base_url(server)}/export.json")
+    return entry
+
+
+def test_sweep_checks_the_documents_of_a_catalog_at_once(tmp_path, monkeypatch):
+    _two_collections(tmp_path)
+    # Each collection check waits for the other, so checks in sequence break the barrier.
+    barrier = threading.Barrier(2, timeout=10)
+    check = sweep_registry.Sweep.check
+
+    def meet(self, document, raw):
+        if document.kind == "collection":
+            barrier.wait()
+        check(self, document, raw)
+
+    monkeypatch.setattr(sweep_registry.Sweep, "check", meet)
+    with serve(partial(_QuietHandler, directory=str(tmp_path))) as server:
+        entry = _entry(server)
+        with ThreadPoolExecutor(2) as checks:
+            results = sweep_registry.sweep_catalog(entry, 10, None, checks)
+    collections = [r.document.rsplit("/", 2)[-2] for r in results]
+    assert collections == ["a", "a", "b", "b"]
+    assert [r.check for r in results] == ["no data", "thumbnail"] * 2
+
+
+def test_an_unexpected_error_in_a_document_check_propagates(tmp_path, monkeypatch):
+    _two_collections(tmp_path)
+
+    def crash(self, document, raw):
+        raise RuntimeError
+
+    monkeypatch.setattr(sweep_registry.Sweep, "check", crash)
+    with serve(partial(_QuietHandler, directory=str(tmp_path))) as server:
+        entry = _entry(server)
+        with ThreadPoolExecutor(2) as checks, pytest.raises(RuntimeError):
+            sweep_registry.sweep_catalog(entry, 10, None, checks)

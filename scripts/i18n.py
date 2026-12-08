@@ -127,13 +127,36 @@ def template() -> Catalog:
     return catalog
 
 
-def _po_bytes(catalog: Catalog) -> bytes:
+# Babel writes its own version into the Generated-By header. The files name
+# Babel without the version, so a Babel update leaves them byte for byte the
+# same and needs no new catalogs.
+GENERATED_BY = "Babel\n"
+
+
+def _stable(catalog: Catalog) -> Catalog:
+    """Return a copy of the catalog whose Generated-By header has no Babel version."""
+    from babel.messages.catalog import Catalog
+
+    class StableCatalog(Catalog):
+        # write_po and write_mo only read the headers, so the copy needs no setter.
+        @property  # type: ignore[misc]
+        def mime_headers(self) -> list[tuple[str, str]]:
+            headers = super().mime_headers
+            return [(k, GENERATED_BY if k == "Generated-By" else v) for k, v in headers]
+
+    stable = StableCatalog.__new__(StableCatalog)
+    vars(stable).update(vars(catalog))
+    return stable
+
+
+def po_bytes(catalog: Catalog) -> bytes:
+    """Return the catalog as the bytes of a .po file."""
     from babel.messages.pofile import write_po
 
     buffer = io.BytesIO()
     write_po(
         buffer,
-        catalog,
+        _stable(catalog),
         width=79,
         sort_output=True,
         ignore_obsolete=True,
@@ -146,11 +169,12 @@ def _po_bytes(catalog: Catalog) -> bytes:
     return buffer.getvalue().rstrip(b"\n") + b"\n"
 
 
-def _mo_bytes(catalog: Catalog) -> bytes:
+def mo_bytes(catalog: Catalog) -> bytes:
+    """Return the catalog as the bytes of a compiled .mo file."""
     from babel.messages.mofile import write_mo
 
     buffer = io.BytesIO()
-    write_mo(buffer, catalog)
+    write_mo(buffer, _stable(catalog))
     return buffer.getvalue()
 
 
@@ -220,15 +244,15 @@ def update() -> None:
     """Write messages.pot, each messages.po and messages.mo, and metadata.txt."""
     source = template()
     POT.parent.mkdir(parents=True, exist_ok=True)
-    POT.write_bytes(_po_bytes(source))
+    POT.write_bytes(po_bytes(source))
     catalogs = {}
     for code in LANGUAGES:
         catalog = merged(code, source)
         catalogs[code] = catalog
         path = _po_path(code)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(_po_bytes(catalog))
-        path.with_suffix(".mo").write_bytes(_mo_bytes(catalog))
+        path.write_bytes(po_bytes(catalog))
+        path.with_suffix(".mo").write_bytes(mo_bytes(catalog))
     METADATA.write_text(metadata_text(catalogs), encoding="utf-8")
     print(f"Wrote {_relative(POT)}, {len(LANGUAGES)} catalogs, and metadata.txt.")
 
@@ -283,17 +307,17 @@ def message_problems(code: str, catalog: Catalog) -> Iterator[str]:
 def catalog_problems() -> Iterator[str]:
     """Yield each way the catalogs and metadata.txt lag the English source."""
     source = template()
-    if not POT.exists() or POT.read_bytes() != _po_bytes(source):
+    if not POT.exists() or POT.read_bytes() != po_bytes(source):
         yield f"{_relative(POT)} does not match the English in the code. Run: {_UPDATE}"
     catalogs = {}
     for code in LANGUAGES:
         path = _po_path(code)
         catalog = merged(code, source)
         catalogs[code] = catalog
-        if not path.exists() or path.read_bytes() != _po_bytes(catalog):
+        if not path.exists() or path.read_bytes() != po_bytes(catalog):
             yield f"{_relative(path)} is not merged with messages.pot. Run: {_UPDATE}"
         mo = path.with_suffix(".mo")
-        if not mo.exists() or mo.read_bytes() != _mo_bytes(catalog):
+        if not mo.exists() or mo.read_bytes() != mo_bytes(catalog):
             yield f"{_relative(mo)} is not compiled from messages.po. Run: {_UPDATE}"
         yield from message_problems(code, catalog)
     if METADATA.read_text(encoding="utf-8") != metadata_text(catalogs):

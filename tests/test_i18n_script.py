@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
+import babel
 import pytest
 from babel.messages.catalog import Catalog
 
@@ -181,6 +182,16 @@ def test_page_problems_reports_a_page_with_no_hash(docs):
     page.write_text(f"{i18n.VALE_OFF}\n# Inicio\n", encoding="utf-8")
     problems = list(i18n.page_problems("es", Path("index.md")))
     assert problems == ["docs-i18n/es/index.md has no source_sha256 in its front matter."]
+
+
+def test_written_catalogs_name_no_babel_version():
+    entries = catalog(("Zoom to", "Acercar", {}))
+    version = babel.__version__.encode()
+    po = i18n.po_bytes(entries)
+    assert b'"Generated-By: Babel\\n"' in po
+    assert version not in po
+    assert version not in i18n.mo_bytes(entries)
+    assert ("Generated-By", f"Babel {babel.__version__}\n") in entries.mime_headers
 
 
 def test_language_config_translates_the_navigation():

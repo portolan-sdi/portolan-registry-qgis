@@ -1,5 +1,5 @@
 ---
-source_sha256: a97b782ddd5db8d20315dc4689f0bd66162b712cfe932e33378d7eb206f446e2
+source_sha256: f4a13574068d6be95afcb7540264e497a63ebd42f652216d841e9668343cb91e
 ---
 
 <!-- vale off -->
@@ -16,7 +16,20 @@ uv sync
 uv run pytest
 ```
 
-Para el conjunto de QGIS, cree un entorno virtual sobre el Python que tiene PyQGIS:
+`scripts/qgis-tests.sh` ejecuta el conjunto de QGIS en la imagen Docker de QGIS que usa la CI. Necesita Docker y ningún QGIS local:
+
+```bash
+scripts/qgis-tests.sh
+scripts/qgis-tests.sh --qgis 4.2
+scripts/qgis-tests.sh --cov
+scripts/qgis-tests.sh -k test_search -x
+```
+
+El script usa QGIS 3.44 por defecto. `--qgis` acepta `3.34`, `3.44` o `4.2`. `--cov` añade el umbral de cobertura que aplica la CI. El script pasa los demás argumentos a pytest. Lee el digest de la imagen y los paquetes de prueba de `.github/workflows/qgis.yml`, y monta el repositorio en solo lectura. El contenedor recibe 4 CPU y 8 GB de memoria. Defina `QGIS_TEST_CPUS` y `QGIS_TEST_MEMORY` para cambiar los límites.
+
+Añada `-m network` para ejecutar las comprobaciones en vivo contra el registro y dos catálogos publicados.
+
+Si el Python de su sistema tiene PyQGIS, un entorno virtual sobre ese Python también ejecuta el conjunto. Compruebe primero que `/usr/bin/python3 -c "import qgis.core"` funciona:
 
 ```bash
 uv venv --python /usr/bin/python3 --system-site-packages .venv-qgis
@@ -24,9 +37,7 @@ VIRTUAL_ENV=.venv-qgis uv pip install pytest pytest-timeout duckdb babel pytest-
 QT_QPA_PLATFORM=offscreen .venv-qgis/bin/python -m pytest tests/in_qgis
 ```
 
-Añada `-m network` para ejecutar las comprobaciones en vivo contra el registro y dos catálogos publicados.
-
-La CI ejecuta `tests/in_qgis` en las imágenes Docker oficiales de QGIS 3.34, 3.44 y 4.2. QGIS 3.34 es la versión más antigua que admite el complemento, y 4.2 cubre Qt6.
+En cada pull request, la CI ejecuta `tests/in_qgis` en las imágenes Docker oficiales de QGIS 3.34 y 4.2. La ejecución nocturna y una ejecución manual del flujo de trabajo QGIS añaden QGIS 3.44. QGIS 3.34 es la versión más antigua que admite el complemento, y 4.2 cubre Qt6.
 
 Para medir el tiempo de renderizado de PMTiles con un archivo remoto, ejecute la prueba de rendimiento con el mismo Python. La opción `--baseline` restaura el transporte de teselas de la versión 0.1.1 para comparar.
 
@@ -50,7 +61,7 @@ QT_QPA_PLATFORM=offscreen .venv-qgis/bin/python \
   scripts/sweep_qgis.py --out sweep-qgis
 ```
 
-Cada script escribe `sweep.md` y `sweep.json` en su carpeta de salida. Use `--only` con identificadores de catálogo para barrer unos pocos catálogos. El flujo de trabajo Registry sweep ejecuta los dos scripts cada noche y sube los informes. Un fallo ahí no bloquea una fusión.
+Cada script escribe `sweep.md` y `sweep.json` en su carpeta de salida. Use `--only` con identificadores de catálogo para barrer unos pocos catálogos. El flujo de trabajo Registry sweep ejecuta los dos scripts cada lunes y sube los informes. Un fallo ahí no bloquea una fusión.
 
 ## Controles de calidad
 
@@ -87,17 +98,13 @@ uv run lint-imports
 uv run pytest -n 4 --cov=portolan_registry_qgis
 ```
 
-El conjunto de QGIS toma su configuración de cobertura de un archivo propio:
+El conjunto de QGIS toma su configuración de cobertura de `tests/in_qgis/coverage.ini`:
 
 ```bash
-QT_QPA_PLATFORM=offscreen .venv-qgis/bin/python \
-  -m pytest -p no:cacheprovider tests/in_qgis \
-  --cov=portolan_registry_qgis \
-  --cov-config=tests/in_qgis/coverage.ini \
-  --cov-report=term-missing --cov-fail-under=87
+scripts/qgis-tests.sh --cov
 ```
 
-Para ejecutar todos los hooks de las dos etapas:
+mypy, vulture, deptry e import-linter solo se ejecutan en la etapa pre-push. Antes de hacer push, ejecute todos los hooks de las dos etapas:
 
 ```bash
 uv run prek run --all-files

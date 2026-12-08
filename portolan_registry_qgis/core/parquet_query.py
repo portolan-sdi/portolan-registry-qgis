@@ -190,14 +190,14 @@ def interrupt_when(
     stop: threading.Event,
     progress: Progress | None = None,
 ) -> None:
-    """Interrupt ``cursor`` once ``cancelled`` returns True, until ``stop`` is set.
+    """Interrupt ``cursor`` at each poll after ``cancelled`` returns True, until ``stop`` is set.
 
     ``progress`` gets the share of the running query that DuckDB has done, from 0 to 1.
     """
     while not stop.wait(0.1):
         if cancelled is not None and cancelled():
             cursor.interrupt()
-            return
+            continue
         if progress is not None:
             done = cursor.query_progress()
             if done >= 0:

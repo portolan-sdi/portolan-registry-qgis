@@ -10,7 +10,20 @@ uv sync
 uv run pytest
 ```
 
-For the QGIS suite, make a virtual environment on the Python that has PyQGIS:
+`scripts/qgis-tests.sh` runs the QGIS suite in the QGIS Docker image that CI uses. It needs Docker and no local QGIS:
+
+```bash
+scripts/qgis-tests.sh
+scripts/qgis-tests.sh --qgis 4.2
+scripts/qgis-tests.sh --cov
+scripts/qgis-tests.sh -k test_search -x
+```
+
+The script uses QGIS 3.44 by default. `--qgis` takes `3.34`, `3.44`, or `4.2`. `--cov` adds the coverage gate that CI applies. The script passes other arguments to pytest. It reads the image digest and the test packages from `.github/workflows/qgis.yml`, and mounts the repository read-only. The container gets 4 CPUs and 8 GB of memory. Set `QGIS_TEST_CPUS` and `QGIS_TEST_MEMORY` to change the limits.
+
+Add `-m network` to run the live checks against the registry and two published catalogs.
+
+If your system Python has PyQGIS, a virtual environment on that Python also runs the suite. First check that `/usr/bin/python3 -c "import qgis.core"` succeeds:
 
 ```bash
 uv venv --python /usr/bin/python3 --system-site-packages .venv-qgis
@@ -18,9 +31,7 @@ VIRTUAL_ENV=.venv-qgis uv pip install pytest pytest-timeout duckdb babel pytest-
 QT_QPA_PLATFORM=offscreen .venv-qgis/bin/python -m pytest tests/in_qgis
 ```
 
-Add `-m network` to run the live checks against the registry and two published catalogs.
-
-CI runs `tests/in_qgis` in the official QGIS 3.34, 3.44, and 4.2 Docker images. QGIS 3.34 is the oldest version the plugin supports, and 4.2 covers Qt6.
+On each pull request, CI runs `tests/in_qgis` in the official QGIS 3.34 and 4.2 Docker images. The nightly run and a manual run of the QGIS workflow add QGIS 3.44. QGIS 3.34 is the oldest version the plugin supports, and 4.2 covers Qt6.
 
 To time PMTiles rendering against a remote archive, run the benchmark with the same Python. The `--baseline` flag restores the 0.1.1 tile transport for comparison.
 
@@ -36,7 +47,7 @@ QT_QPA_PLATFORM=offscreen .venv-qgis/bin/python \
 The tests use catalogs the plugin builds. The sweep scripts run the plugin against every catalog in the live registry instead, and report each check that fails.
 
 - `scripts/sweep_registry.py` runs the core read path under uv. For each collection, it probes the files behind **View on map** and **Load full data**, and plans the GeoParquet read with DuckDB. It also reads the styles, the thumbnail, and the download paths.
-- `scripts/sweep_qgis.py` adds the targets of each collection as QGIS layers with their styles, then renders each layer. It reports invalid layers, blank renders, and style warnings.
+- `scripts/sweep_qgis.py` adds the targets of each collection as QGIS layers with their styles, then renders each layer. It reports invalid layers, blank renders, and style warnings. Before it renders a PMTiles layer, it reads the size of each tile that QGIS fetches from the archive directory. When those tiles total more than 100 MiB, it reports the size and skips the render.
 
 ```bash
 uv run python scripts/sweep_registry.py --out sweep
@@ -44,7 +55,7 @@ QT_QPA_PLATFORM=offscreen .venv-qgis/bin/python \
   scripts/sweep_qgis.py --out sweep-qgis
 ```
 
-Each script writes `sweep.md` and `sweep.json` to its output folder. Use `--only` with catalog IDs to sweep a few catalogs. The Registry sweep workflow runs both scripts each night and uploads the reports. A failure there does not block a merge.
+Each script writes `sweep.md` and `sweep.json` to its output folder. Use `--only` with catalog IDs to sweep a few catalogs. The Registry sweep workflow runs both scripts each Monday and uploads the reports. A failure there does not block a merge.
 
 ## Quality gates
 
@@ -81,17 +92,13 @@ uv run lint-imports
 uv run pytest -n 4 --cov=portolan_registry_qgis
 ```
 
-The QGIS suite takes its coverage settings from a file of its own:
+The QGIS suite takes its coverage settings from `tests/in_qgis/coverage.ini`:
 
 ```bash
-QT_QPA_PLATFORM=offscreen .venv-qgis/bin/python \
-  -m pytest -p no:cacheprovider tests/in_qgis \
-  --cov=portolan_registry_qgis \
-  --cov-config=tests/in_qgis/coverage.ini \
-  --cov-report=term-missing --cov-fail-under=87
+scripts/qgis-tests.sh --cov
 ```
 
-To run every hook of both stages:
+mypy, vulture, deptry, and import-linter run only at the pre-push stage. Before you push, run every hook of both stages:
 
 ```bash
 uv run prek run --all-files

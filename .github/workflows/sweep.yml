@@ -29,7 +29,7 @@ jobs:
         && (!github.event.pull_request
             || github.event.pull_request.head.repo.full_name
                == github.repository)
-        && format('runs-on={0}/runner=4cpu-linux-x64/ram=32', github.run_id)
+        && format('runs-on={0}/runner=4cpu-linux-x64/ram=32/spot=false', github.run_id)
         || 'ubuntu-latest'
       }}
     timeout-minutes: 90
@@ -60,7 +60,7 @@ jobs:
         && (!github.event.pull_request
             || github.event.pull_request.head.repo.full_name
                == github.repository)
-        && format('runs-on={0}/runner=4cpu-linux-x64', github.run_id)
+        && format('runs-on={0}/runner=4cpu-linux-x64/spot=false', github.run_id)
         || 'ubuntu-latest'
       }}
     timeout-minutes: 120

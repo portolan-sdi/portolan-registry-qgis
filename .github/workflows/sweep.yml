@@ -19,7 +19,7 @@ concurrency:
 jobs:
   core:
     name: Core read path
-    # A 2-CPU RunsOn runner. When the org variable RUNSON_ENABLED is not
+    # A 4-CPU RunsOn runner. When the org variable RUNSON_ENABLED is not
     # 'true', the job falls back to ubuntu-latest.
     runs-on: >-
       ${{
@@ -27,7 +27,7 @@ jobs:
         && (!github.event.pull_request
             || github.event.pull_request.head.repo.full_name
                == github.repository)
-        && format('runs-on={0}/runner=2cpu-linux-x64', github.run_id)
+        && format('runs-on={0}/runner=4cpu-linux-x64', github.run_id)
         || 'ubuntu-latest'
       }}
     timeout-minutes: 90
@@ -50,7 +50,7 @@ jobs:
 
   qgis:
     name: QGIS layers (shard ${{ matrix.shard }})
-    # A 2-CPU RunsOn runner. When the org variable RUNSON_ENABLED is not
+    # A 4-CPU RunsOn runner. When the org variable RUNSON_ENABLED is not
     # 'true', the job falls back to ubuntu-latest.
     runs-on: >-
       ${{
@@ -58,7 +58,7 @@ jobs:
         && (!github.event.pull_request
             || github.event.pull_request.head.repo.full_name
                == github.repository)
-        && format('runs-on={0}/runner=2cpu-linux-x64', github.run_id)
+        && format('runs-on={0}/runner=4cpu-linux-x64', github.run_id)
         || 'ubuntu-latest'
       }}
     timeout-minutes: 120

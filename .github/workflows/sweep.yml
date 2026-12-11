@@ -19,15 +19,17 @@ concurrency:
 jobs:
   core:
     name: Core read path
-    # A 4-CPU RunsOn runner. When the org variable RUNSON_ENABLED is not
-    # 'true', the job falls back to ubuntu-latest.
+    # A 4-CPU RunsOn runner with 32 GB. On the default 16 GB the job ran out
+    # of memory while it mirrored the largest catalogs. When the org
+    # variable RUNSON_ENABLED is not 'true', the job falls back to
+    # ubuntu-latest.
     runs-on: >-
       ${{
         vars.RUNSON_ENABLED == 'true'
         && (!github.event.pull_request
             || github.event.pull_request.head.repo.full_name
                == github.repository)
-        && format('runs-on={0}/runner=4cpu-linux-x64', github.run_id)
+        && format('runs-on={0}/runner=4cpu-linux-x64/ram=32', github.run_id)
         || 'ubuntu-latest'
       }}
     timeout-minutes: 90

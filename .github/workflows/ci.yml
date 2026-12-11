@@ -42,18 +42,6 @@ jobs:
       coverage-target: portolan_registry_qgis
       bandit-target: portolan_registry_qgis
       python-versions: '["3.11", "3.12", "3.13"]'
-      # Linux jobs run on a 4-CPU RunsOn runner. Pull requests from forks,
-      # and any run where the org variable RUNSON_ENABLED is not 'true',
-      # fall back to ubuntu-latest.
-      runner-linux: >-
-        ${{
-          vars.RUNSON_ENABLED == 'true'
-          && (!github.event.pull_request
-              || github.event.pull_request.head.repo.full_name
-                 == github.repository)
-          && format('runs-on={0}/runner=4cpu-linux-x64', github.run_id)
-          || 'ubuntu-latest'
-        }}
     # Adjust inputs per repo if defaults don't fit:
     # with:
     #   sync-args: "--extra data"

@@ -9,6 +9,7 @@ from http.server import SimpleHTTPRequestHandler
 import pytest
 
 from portolan_registry_qgis.core import parquet_query, registry
+from portolan_registry_qgis.core.mirror import UnresolvedHrefError
 from portolan_registry_qgis.core.stac import read_document
 from scripts import sweep_registry
 from tests.loopback import base_url, serve
@@ -241,3 +242,29 @@ def test_an_unexpected_error_in_a_document_check_propagates(tmp_path, monkeypatc
         entry = _entry(server)
         with ThreadPoolExecutor(2) as checks, pytest.raises(RuntimeError):
             sweep_registry.sweep_catalog(entry, 10, None, checks)
+
+
+def test_mirror_listings_wait_for_a_free_slot(monkeypatch):
+    slots = threading.BoundedSemaphore(2)
+    pair = threading.Barrier(2, timeout=10)
+    lock = threading.Lock()
+    active, peak = [0], [0]
+
+    def listing(*args, **kwargs):
+        with lock:
+            active[0] += 1
+            peak[0] = max(peak[0], active[0])
+        # Two listings meet here. A third that does not wait for a slot raises the peak.
+        pair.wait()
+        threading.Event().wait(0.2)
+        with lock:
+            active[0] -= 1
+        msg = "nested"
+        raise UnresolvedHrefError(msg)
+
+    monkeypatch.setattr(sweep_registry, "mirror_files", listing)
+    sweeps = [sweep_registry.Sweep("sample", 1, None, slots) for _ in range(4)]
+    with ThreadPoolExecutor(4) as pool:
+        details = list(pool.map(lambda s: s.one_layer(_collection(), "m.parquet"), sweeps))
+    assert peak[0] == 2
+    assert details == ["the plugin walks the items: nested"] * 4

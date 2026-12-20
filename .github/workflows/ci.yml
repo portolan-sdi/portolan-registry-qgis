@@ -29,10 +29,10 @@ concurrency:
 
 jobs:
   ci:
-    # v1 is a moving major tag. Compatible changes reach this repo when
-    # ops moves the tag; a breaking change ships as v2 and arrives as a
-    # Dependabot PR here (norms/ci.md, "Releasing a CI change").
-    uses: portolan-sdi/portolan-ops/.github/workflows/reusable-python-ci.yml@v1
+    # A copy that ops sync keeps current. An ops change arrives as a sync
+    # PR, which runs this repo's CI before it merges.
+    # actionlint v1.7.12 rejects the $/ form that zizmor suggests.
+    uses: ./.github/workflows/reusable-python-ci.yml # zizmor: ignore[self-repository]
     permissions:
       contents: read
       # Codecov OIDC upload in the reusable test job.

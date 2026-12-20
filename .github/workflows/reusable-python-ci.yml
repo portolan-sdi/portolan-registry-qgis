@@ -94,9 +94,7 @@ on:
         default: src
       working-directory:
         description: >-
-          Directory holding pyproject.toml. Jobs run here; the default
-          suits normal repos, and ops' own self-test points it at the
-          fixture package.
+          Directory holding pyproject.toml. Jobs run here.
         type: string
         default: "."
       codecov:

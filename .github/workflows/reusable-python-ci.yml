@@ -112,7 +112,7 @@ permissions:
 # repository, so a fork or an outside caller sees no org variable.
 env:
   # renovate: datasource=pypi depName=prek
-  PREK_VERSION: ${{ vars.PREK_VERSION || '0.5.11' }}
+  PREK_VERSION: ${{ vars.PREK_VERSION || '0.6.1' }}
 
 jobs:
   lint:
@@ -127,7 +127,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
 
@@ -166,7 +166,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
 
@@ -287,7 +287,7 @@ jobs:
           # Full history so diff-cover can diff against the PR base.
           fetch-depth: 0
 
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
 

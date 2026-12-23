@@ -55,6 +55,7 @@ from portolan_registry_qgis.qgis_io import mosaic, network, parquet_layer
 from portolan_registry_qgis.qgis_io.canvas import PREVIEW_OF, PREVIEW_TITLE
 from portolan_registry_qgis.qgis_io.documents import DocumentCache
 from portolan_registry_qgis.qgis_io.downloader import DownloadJob
+from portolan_registry_qgis.qgis_io.items import find_items
 from portolan_registry_qgis.qgis_io.layers import PMTILES_PROPERTY
 from portolan_registry_qgis.qgis_io.log import Messages
 from portolan_registry_qgis.qgis_io.tileserver import TileServer, open_archive
@@ -2145,11 +2146,10 @@ def test_the_item_filter_reads_the_items_without_duckdb(iface, server, catalog, 
 def test_the_item_list_keeps_its_answer_when_the_kinds_change(iface, server, catalog, monkeypatch):
     # The window marks the GeoParquet kinds in a new copy of the document.
     release = threading.Event()
-    find = details_module.find_items
 
     def slow(*args, **kwargs):
         release.wait(timeout=30)
-        return find(*args, **kwargs)
+        return find_items(*args, **kwargs)
 
     monkeypatch.setattr(details_module, "find_items", slow)
     window, collection = open_tiles(iface, server, catalog)

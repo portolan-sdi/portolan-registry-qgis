@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 import pytest
-from osgeo import gdal, ogr
+from osgeo import gdal, ogr, osr
 from qgis.core import (
     QgsApplication,
     QgsCoordinateReferenceSystem,
@@ -45,12 +45,16 @@ from portolan_registry_qgis.core.loadable import has_item_files, only_items
 from portolan_registry_qgis.core.mirror import latest_period, mirror_href
 from portolan_registry_qgis.core.multihash import file_matches
 from portolan_registry_qgis.core.scope import Everything, Wanted
-from portolan_registry_qgis.core.stac import Asset, read_document
+from portolan_registry_qgis.core.stac import Asset, read_document, with_schemes
 from portolan_registry_qgis.core.style import DEFAULT_STYLE_NAME, archive_urls
+from portolan_registry_qgis.core.tile_service import ServedTiles
 from portolan_registry_qgis.qgis_io import downloader, layers, mosaic, network, parquet_layer
+from portolan_registry_qgis.qgis_io import items as items_module
+from portolan_registry_qgis.qgis_io import tileserver as tileserver_module
 from portolan_registry_qgis.qgis_io.canvas import too_coarse, view_pixel
 from portolan_registry_qgis.qgis_io.crs import crs_of
 from portolan_registry_qgis.qgis_io.downloader import DownloadJob, DownloadReport, target_path
+from portolan_registry_qgis.qgis_io.items import find_items
 from portolan_registry_qgis.qgis_io.network import (
     NetworkError,
     QtExecutor,
@@ -62,15 +66,17 @@ from portolan_registry_qgis.qgis_io.network import (
     run_task,
 )
 from portolan_registry_qgis.qgis_io.tileserver import (
+    Archive,
     PmtilesError,
     TileServer,
+    TileService,
     open_archive,
     read_tile,
 )
 from tests.loopback import base_url, serve
 from tests.tiles import EAST_AREA, TRIANGLE, WEST_VIEW
 
-from .conftest import wait_for
+from .conftest import wait_for, write_tile_service
 
 
 @pytest.fixture
@@ -244,6 +250,70 @@ def _style_colors(layer) -> set[str]:
             if color.isValid() and color.alpha() > 0:
                 colors.add(color.name(QColor.NameFormat.HexArgb))
     return colors
+
+
+@pytest.fixture
+def remote_tiles():
+    """Serve tiles on a second loopback server, as the tile service serves them."""
+    tiles = TileServer()
+    yield tiles
+    tiles.stop()
+
+
+def test_tiles_come_from_the_tile_service(catalog, collection, remote_tiles):
+    (url,) = archive_urls(collection)
+    template = remote_tiles.register(open_archive(url))
+    service = TileService(write_tile_service(catalog["root"], catalog["base"], url, template))
+    local = TileServer(service)
+    try:
+        prepared = layers.prepare_pmtiles(collection, [url], fetch_bytes, service)
+        (part,) = prepared.parts
+        assert isinstance(part.archive, ServedTiles)
+        assert part.archive.tiles == template
+        built, _ = layers.build_pmtiles(local, prepared, QImage.fromData)
+        (layer,) = built
+        assert layer.isValid()
+        assert template in urllib.parse.unquote(layer.source())
+        assert layer.customProperty(layers.PMTILES_PROPERTY) == url
+        # The local server serves nothing, but a reconnect leaves the layer alone.
+        assert local.serves(layer.source())
+        # The catalog styles draw the service tiles as they draw the archive.
+        assert layer.styleManager().currentStyle() == "style-red"
+        assert _pixels(_render(layer, BOLOGNA), "red") > 0
+    finally:
+        local.stop()
+
+
+@pytest.mark.parametrize(
+    "tilejson",
+    [
+        pytest.param({"portolan:source": "https://other.test/a.pmtiles"}, id="other-archive"),
+        pytest.param({"vector_layers": []}, id="raster"),
+    ],
+)
+def test_a_tileset_the_plugin_cannot_use_reads_the_archive(catalog, collection, tilejson):
+    (url,) = archive_urls(collection)
+    root = write_tile_service(
+        catalog["root"], catalog["base"], url, "https://tiles.test/{z}/{x}/{y}.mvt", **tilejson
+    )
+    source = layers.tile_source(url, fetch_bytes, TileService(root))
+    assert isinstance(source, Archive)
+
+
+def test_an_archive_the_service_lacks_reads_the_archive(catalog, collection, monkeypatch):
+    (url,) = archive_urls(collection)
+    root = write_tile_service(catalog["root"], catalog["base"], "https://x.test/a.pmtiles", "t")
+    assert isinstance(layers.tile_source(url, fetch_bytes, TileService(root)), Archive)
+    # A service that does not answer gives the archive too, and the log says why.
+    logged: list[str] = []
+    monkeypatch.setattr(tileserver_module, "log", logged.append)
+    gone = TileService(f"{catalog['base']}/no-service")
+    assert isinstance(layers.tile_source(url, fetch_bytes, gone), Archive)
+    assert any("/no-service/lookup/" in entry for entry in logged)
+    # The service reads each shard once in a session.
+    logged.clear()
+    assert isinstance(layers.tile_source(url, fetch_bytes, gone), Archive)
+    assert logged == []
 
 
 def test_tiles_carry_every_style_as_a_named_style(catalog, collection, server):
@@ -1221,6 +1291,169 @@ def test_item_files_of_year_catalogs_by_walk(catalog, yearly, monkeypatch):
     ]
 
 
+def _no_probe(*_args, **_kwargs):
+    msg = "The collection's columns mark the index, so nothing reads its kind"
+    raise AssertionError(msg)
+
+
+def test_item_files_of_partition_indexes_skip_the_probe(catalog, monkeypatch):
+    # Each quarter item holds an items.parquet that its collection's
+    # table:columns describe, so the walk reads the rows without a probe.
+    monkeypatch.setattr(parquet_query, "parquet_kinds", _no_probe)
+    href = f"{catalog['base']}/quarters/collection.json"
+    quarters = read_document(fetch_json(href), href)
+    files = mosaic.item_files_in(quarters, Wanted(Everything()), fetch_json)
+    assert sorted(file.href for file in files) == [_tile(catalog, "a"), _tile(catalog, "b")]
+    # An item at the start takes the index glob of its collection.
+    item_href = f"{catalog['base']}/quarters/quarter=2025.Q4/2025.Q4.json"
+    item = read_document(fetch_json(item_href), item_href)
+    assert _hrefs(item, Wanted(Everything()), fetch_json) == [_tile(catalog, "b")]
+    walked = mosaic.walked_files(item_href, Wanted(Everything()), fetch_json)
+    assert [file.href for file in walked] == [_tile(catalog, "b")]
+
+
+def _no_connection(*_args, **_kwargs):
+    msg = "A walk of COG items needs no DuckDB connection"
+    raise AssertionError(msg)
+
+
+def test_walked_cog_items_open_no_duckdb(catalog, monkeypatch):
+    monkeypatch.setattr(parquet_query, "connection", _no_connection)
+    href = f"{catalog['base']}/tiles/collection.json"
+    walked = mosaic.walked_files(href, Wanted(Everything()), fetch_json)
+    assert sorted(file.href for file in walked) == [_tile(catalog, "a"), _tile(catalog, "b")]
+
+
+def test_a_walk_keeps_its_files_when_duckdb_fails(catalog, monkeypatch):
+    def broken(*_args, **_kwargs):
+        msg = "the extension host is blocked"
+        raise OSError(msg)
+
+    monkeypatch.setattr(parquet_query, "connection", broken)
+    # The GeoParquet items keep their own files.
+    parts = f"{catalog['base']}/parts/collection.json"
+    walked = mosaic.walked_files(parts, Wanted(Everything()), fetch_json)
+    assert sorted(file.href for file in walked) == [
+        f"{catalog['base']}/parts/a/a.parquet",
+        f"{catalog['base']}/parts/b/b.parquet",
+    ]
+    # The quarters keep their files in indexes only, so the error stays.
+    quarters = f"{catalog['base']}/quarters/collection.json"
+    with pytest.raises(OSError, match="extension host"):
+        mosaic.walked_files(quarters, Wanted(Everything()), fetch_json)
+
+
+def test_walked_items_take_the_storage_schemes_of_their_collection(catalog):
+    href = f"{catalog['base']}/stored/collection.json"
+    stored = read_document(fetch_json(href), href)
+    files = mosaic.item_files_in(stored, Wanted(Everything()), fetch_json)
+    assert sorted(file.href for file in files) == [_tile(catalog, "a"), _tile(catalog, "b")]
+    # An item at the start takes the schemes of its collection too.
+    item_href = f"{catalog['base']}/stored/a/a.json"
+    walked = mosaic.walked_files(item_href, Wanted(Everything()), fetch_json)
+    assert [file.href for file in walked] == [_tile(catalog, "a")]
+
+
+def test_index_rows_take_the_storage_schemes_of_their_item(catalog):
+    # The walk starts at a catalog. Only the child collection gives the schemes.
+    href = f"{catalog['base']}/stored-index/catalog.json"
+    walked = mosaic.walked_files(href, Wanted(Everything()), fetch_json)
+    assert [file.href for file in walked] == [_tile(catalog, "a")]
+
+
+def test_an_item_at_the_start_reads_its_collection_once(catalog, monkeypatch):
+    monkeypatch.setattr(parquet_query, "duckdb_status", lambda: (False, None))
+    reads = []
+
+    def counted(href):
+        reads.append(href)
+        return fetch_json(href)
+
+    item_href = f"{catalog['base']}/quarters/quarter=2025.Q4/2025.Q4.json"
+    item = read_document(fetch_json(item_href), item_href)
+    mosaic.item_files_in(item, Wanted(Everything()), counted)
+    assert reads.count(f"{catalog['base']}/quarters/collection.json") == 1
+
+
+def _collection(catalog, name):
+    href = f"{catalog['base']}/{name}/collection.json"
+    return read_document(fetch_json(href), href)
+
+
+def test_find_items_reads_the_mirror_newest_first(catalog):
+    tiles = _collection(catalog, "tiles")
+    found = find_items(tiles, Wanted(Everything()), fetch_json)
+    assert [entry.file.href for entry in found.items] == [
+        _tile(catalog, "a"),
+        _tile(catalog, "b"),
+    ]
+    assert (found.matching, found.total) == (2, 2)
+    east = find_items(tiles, Wanted(EAST_AREA), fetch_json)
+    assert [entry.title for entry in east.items] == ["b"]
+    assert (east.matching, east.total) == (1, 2)
+    dated = find_items(tiles, Wanted(Everything(), DateRange(2025, 2026)), fetch_json)
+    assert [entry.title for entry in dated.items] == ["a"]
+    assert (dated.matching, dated.total) == (1, 2)
+
+
+def test_find_items_take_the_storage_schemes_of_the_collection(catalog):
+    # Only the collection gives the scheme that resolves the s3:// hrefs of its items.
+    stored = _collection(catalog, "stored")
+    found = find_items(stored, Wanted(Everything()), fetch_json)
+    assert sorted(entry.file.href for entry in found.items) == [
+        _tile(catalog, "a"),
+        _tile(catalog, "b"),
+    ]
+    # An item takes the schemes that the window gave it from its collection.
+    href = f"{catalog['base']}/stored/a/a.json"
+    item = with_schemes(read_document(fetch_json(href), href), stored.storage)
+    alone = find_items(item, Wanted(Everything()), fetch_json)
+    assert [entry.file.href for entry in alone.items] == [_tile(catalog, "a")]
+
+
+def test_find_items_reads_each_item_without_duckdb(catalog, monkeypatch):
+    monkeypatch.setattr(parquet_query, "duckdb_status", lambda: (False, None))
+    tiles = _collection(catalog, "tiles")
+    found = find_items(tiles, Wanted(WEST_VIEW), fetch_json)
+    assert [entry.file.href for entry in found.items] == [_tile(catalog, "a")]
+    assert (found.matching, found.total) == (1, 2)
+    assert found.stopped_after is None
+
+
+def test_find_items_says_when_the_walk_stops_at_its_limit(catalog, monkeypatch):
+    monkeypatch.setattr(parquet_query, "duckdb_status", lambda: (False, None))
+    # The walk reads the collection and one of its two items.
+    monkeypatch.setattr(items_module, "MAX_WALKED", 2)
+    tiles = _collection(catalog, "tiles")
+    found = find_items(tiles, Wanted(Everything()), fetch_json)
+    assert found.total == 1
+    assert found.stopped_after == 2
+
+
+def test_find_items_of_quarters_gives_their_overviews(catalog, monkeypatch):
+    # Each quarter item adds its overview COG, not its index of tiles.
+    monkeypatch.setattr(parquet_query, "parquet_kinds", _no_probe)
+    quarters = _collection(catalog, "quarters")
+    found = find_items(quarters, Wanted(Everything()), fetch_json)
+    base = f"{catalog['base']}/quarters"
+    assert sorted(entry.file.href for entry in found.items) == [
+        f"{base}/quarter=2025.Q3/overview.tif",
+        f"{base}/quarter=2025.Q4/overview.tif",
+    ]
+    assert (found.matching, found.total) == (2, 2)
+
+
+def test_find_items_of_year_catalogs_reads_the_mirror(catalog):
+    yearly = _collection(catalog, "yearly")
+    found = find_items(yearly, Wanted(WEST_VIEW), fetch_json)
+    base = f"{catalog['base']}/yearly"
+    assert [entry.file.href for entry in found.items] == [
+        f"{base}/2022/a/a.tif",
+        f"{base}/2020/a/a.tif",
+    ]
+    assert (found.matching, found.total) == (2, 4)
+
+
 def _sample(layer, x, y):
     value, ok = layer.dataProvider().sample(QgsPointXY(x, y), 1)
     return value if ok else None
@@ -1351,6 +1584,78 @@ def test_a_saved_clipped_mosaic_rebuilds_clipped(catalog):
     assert layer.bandCount() == 2
     assert _alpha(layer, 12.25, 44.35) == 0
     assert layer.extent().xMaximum() == pytest.approx(12.3, abs=0.01)
+
+
+def _cog(path, epsg, bounds, value, size=64):
+    """Write a one-band COG of ``value`` over ``bounds`` in ``epsg``, with overviews above 512 pixels."""
+    west, south, east, north = bounds
+    memory = gdal.GetDriverByName("MEM").Create("", size, size, 1, gdal.GDT_Byte)
+    memory.SetGeoTransform((west, (east - west) / size, 0, north, 0, -(north - south) / size))
+    srs = osr.SpatialReference()
+    srs.ImportFromEPSG(epsg)
+    memory.SetProjection(srs.ExportToWkt())
+    memory.GetRasterBand(1).Fill(value)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    gdal.Translate(str(path), memory, format="COG")
+
+
+def test_a_band_stack_mosaic_has_one_band_per_color(catalog):
+    folder = catalog["root"] / "stack"
+    stacks = []
+    for key, (west, north) in {"a": (11.0, 44.64), "b": (12.0, 44.64)}.items():
+        bounds = (west, north - 0.64, west + 0.64, north)
+        names = []
+        for color, value in (("red", 10), ("green", 20), ("blue", 30)):
+            _cog(folder / key / f"{color}.tif", 4326, bounds, value)
+            names.append(f"{catalog['base']}/stack/{key}/{color}.tif")
+        stacks.append("\t".join(names))
+    layer = mosaic.build_mosaic(stacks, "stack")
+    assert layer.isValid()
+    assert layer.bandCount() == 3
+    for band, value in ((1, 10), (2, 20), (3, 30)):
+        found, ok = layer.dataProvider().sample(QgsPointXY(12.3, 44.3), band)
+        assert ok
+        assert found == value
+    assert mosaic.sources(layer) == stacks
+    parquet_layer.discard_path(Path(layer.source()))
+
+
+def test_a_mosaic_warps_a_file_in_another_crs_and_keeps_overviews(catalog):
+    # Two files in EPSG:4326 and one in EPSG:3857. BuildVRT leaves out a file
+    # in another CRS, so the mosaic warps it to the CRS of most files.
+    folder = catalog["root"] / "mixed"
+    to_mercator = osr.CoordinateTransformation(
+        _srs(4326, traditional=True), _srs(3857, traditional=True)
+    )
+    west, south, _ = to_mercator.TransformPoint(12.0, 43.36)
+    east, north, _ = to_mercator.TransformPoint(12.64, 44.0)
+    files = {
+        "a": (4326, (11.0, 44.0, 11.64, 44.64), 50),
+        "b": (4326, (12.0, 44.0, 12.64, 44.64), 150),
+        "c": (3857, (west, south, east, north), 250),
+    }
+    for key, (epsg, bounds, value) in files.items():
+        _cog(folder / f"{key}.tif", epsg, bounds, value, size=1024)
+    hrefs = [f"{catalog['base']}/mixed/{key}.tif" for key in files]
+    layer = mosaic.build_mosaic(hrefs, "mixed")
+    assert layer.isValid()
+    assert layer.crs().authid() == "EPSG:4326"
+    assert _sample(layer, 11.3, 44.3) == 50
+    assert _sample(layer, 12.3, 43.7) == 250
+    # A warped file has other overview factors than the others. The mosaic
+    # still has overviews, so QGIS draws a wide view from small reads.
+    dataset = gdal.Open(layer.source())
+    assert dataset.GetRasterBand(1).GetOverviewCount() > 0
+    dataset = None
+    parquet_layer.discard_path(Path(layer.source()))
+
+
+def _srs(epsg, *, traditional=False):
+    srs = osr.SpatialReference()
+    srs.ImportFromEPSG(epsg)
+    if traditional:
+        srs.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+    return srs
 
 
 def test_rebuild_a_saved_mosaic(catalog):

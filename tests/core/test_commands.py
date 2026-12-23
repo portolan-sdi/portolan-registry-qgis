@@ -47,3 +47,21 @@ def test_mosaic_with_a_clip_writes_the_cutline_and_warps():
         "gdalwarp -of VRT -cutline clip.geojson -crop_to_cutline -dstalpha "
         "mosaic.vrt mosaic-clipped.vrt"
     )
+
+
+def test_mosaic_of_band_stacks_builds_one_vrt_per_band():
+    stacks = [
+        "https://x.org/a/r.tif\thttps://x.org/a/g.tif\thttps://x.org/a/b.tif",
+        "https://x.org/c/r.tif\thttps://x.org/c/g.tif\thttps://x.org/c/b.tif",
+    ]
+    lines = mosaic_commands(stacks).splitlines()
+    assert lines[:5] == [
+        "cat > mosaic-band1.txt <<'EOF'",
+        "/vsicurl/https://x.org/a/r.tif",
+        "/vsicurl/https://x.org/c/r.tif",
+        "EOF",
+        "gdalbuildvrt -input_file_list mosaic-band1.txt mosaic-band1.vrt",
+    ]
+    assert lines[-1] == (
+        "gdalbuildvrt -separate mosaic.vrt mosaic-band1.vrt mosaic-band2.vrt mosaic-band3.vrt"
+    )

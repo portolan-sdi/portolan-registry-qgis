@@ -22,22 +22,26 @@ from qgis.PyQt.QtWidgets import QAction
 from portolan_registry_qgis.core import parquet_query
 from portolan_registry_qgis.core.i18n import _
 from portolan_registry_qgis.core.query import QueryError
+from portolan_registry_qgis.core.tile_service import ServedTiles
 from portolan_registry_qgis.qgis_io import mosaic, parquet_layer
 from portolan_registry_qgis.qgis_io.layers import (
     PMTILES_PROPERTY,
     LayerError,
     apply_bounds,
+    tile_source,
     vector_tile_layer,
 )
 from portolan_registry_qgis.qgis_io.log import LOG_TAG, log
-from portolan_registry_qgis.qgis_io.network import run_task
-from portolan_registry_qgis.qgis_io.tileserver import Archive, TileServer, open_archive
+from portolan_registry_qgis.qgis_io.network import fetch_bytes, run_task
+from portolan_registry_qgis.qgis_io.tileserver import Archive, TileServer, TileService
 
 MENU = "&Portolan Registry"
 # A QGIS setting, so a user can point the plugin at a registry mirror.
 REGISTRY_URL_SETTING = "PortolanRegistry/registry_url"
 # A QGIS setting, so a user can point the browser links at a browser mirror.
 BROWSER_URL_SETTING = "PortolanRegistry/browser_url"
+# A QGIS setting for the tile service. An empty value turns the service off.
+TILE_SERVICE_SETTING = "PortolanRegistry/tile_service_url"
 _ICON = Path(__file__).parent / "icon.svg"  # i18n: skip
 # The first QGIS whose QgsPathResolver.setPathPreprocessor binding is safe.
 PATH_PREPROCESSOR_VERSION = 33600
@@ -48,7 +52,7 @@ class PortolanRegistryPlugin:
 
     def __init__(self, iface: Any) -> None:
         self.iface = iface
-        self.server = TileServer()
+        self.server = TileServer(tile_service())
         self.action: QAction | None = None
         self.bug_action: QAction | None = None
         self.window: Any = None
@@ -184,7 +188,7 @@ class PortolanRegistryPlugin:
 
     def _reopen(self, layer: QgsVectorTileLayer, url: str) -> None:
         def done(result: object, error: BaseException | None) -> None:
-            if not isinstance(result, Archive):
+            if not isinstance(result, (Archive, ServedTiles)):
                 log(_("Could not reopen {url}: {error}").format(url=url, error=error))
                 return
             fresh = vector_tile_layer(self.server, result, layer.name())
@@ -192,7 +196,12 @@ class PortolanRegistryPlugin:
             apply_bounds(layer, result)
             layer.triggerRepaint()
 
-        run_task(_("Reopen {url}").format(url=url), lambda _task: open_archive(url), done)
+        service = self.server.service
+        run_task(
+            _("Reopen {url}").format(url=url),
+            lambda _task: tile_source(url, fetch_bytes, service),
+            done,
+        )
 
     def _restore(self, layer: QgsVectorLayer) -> None:
         from portolan_registry_qgis.gui.sql_prompt import confirm_sql
@@ -261,6 +270,14 @@ class PortolanRegistryPlugin:
                 log(str(failure))
 
         mosaic.start_vrt(_("Build the mosaic {name} again").format(name=name), hrefs, clip, done)
+
+
+def tile_service() -> TileService | None:
+    """Return the tile service that the QGIS settings name, or None when the setting is empty."""
+    from portolan_registry_qgis.core.tile_service import TILE_SERVICE_URL
+
+    url = QgsSettings().value(TILE_SERVICE_SETTING, TILE_SERVICE_URL, type=str)
+    return TileService(url) if url else None
 
 
 def _duckdb_ready_for(url: str) -> bool:

@@ -56,6 +56,8 @@ ROLE = Qt.ItemDataRole.UserRole
 BADGE_ROLE = Qt.ItemDataRole.UserRole + 1
 # Asset rows keep True here when a layer in the project already reads the file.
 ON_MAP_ROLE = Qt.ItemDataRole.UserRole + 2
+# Item rows of the file list keep True here, so a new list of items replaces them.
+ITEM_ROW_ROLE = Qt.ItemDataRole.UserRole + 3
 # The mark that an asset row draws when the file is on the map.
 ON_MAP_MARK = "\u2713"
 # The tree and the file list show this many rows, then a row that shows the
@@ -138,7 +140,7 @@ class More:
 
     rest: tuple[Any, ...]
 
-    def label(self, page: int, kind: Literal["", "publisher", "collection", "file"] = "") -> str:
+    def label(self, page: int, kind: Literal["", "publisher", "collection", "item"] = "") -> str:
         """Return the row's text. ``kind`` names what the rows hold, or is empty.
 
         Each kind has its own whole message, so a translation can place the
@@ -157,9 +159,9 @@ class More:
                 "Show {shown} more of {total} collections",
                 total,
             )
-        elif kind == "file":
+        elif kind == "item":
             text = ngettext(
-                "Show {shown} more of {total} file", "Show {shown} more of {total} files", total
+                "Show {shown} more of {total} item", "Show {shown} more of {total} items", total
             )
         else:
             text = _("Show {shown} more of {total}")

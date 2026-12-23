@@ -1,11 +1,13 @@
 """Serve PMTiles archives to QGIS as XYZ vector tiles from a loopback server.
 
 QGIS has no PMTiles vector tile provider. The server answers on 127.0.0.1
-only for registered archives, each under a random token.
+only for registered archives, each under a random token. An archive on the
+Portolan tile service reads its tiles from the service instead.
 """
 
 from __future__ import annotations
 
+import json
 import secrets
 import threading
 from dataclasses import dataclass, field
@@ -15,6 +17,14 @@ from urllib.parse import unquote
 
 from portolan_registry_qgis.core.i18n import _
 from portolan_registry_qgis.core.pmtiles import PmtilesError, Reader
+from portolan_registry_qgis.core.tile_service import (
+    ServedTiles,
+    served_tiles,
+    shard_url,
+    tilejson_url,
+    tileset_of,
+)
+from portolan_registry_qgis.qgis_io.log import log
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -145,10 +155,62 @@ class _Server(ThreadingHTTPServer):
         self.archives: dict[str, Archive] = {}
 
 
-class TileServer:
-    """A loopback server for every PMTiles archive the plugin has opened."""
+class TileService:
+    """The Portolan tile service at ``url``, with the lookup shards read this session."""
 
-    def __init__(self) -> None:
+    def __init__(self, url: str) -> None:
+        self.url = url
+        self._shards: dict[str, object] = {}
+        self._issued: set[str] = set()
+        self._lock = threading.Lock()
+
+    def tiles(self, href: str, fetch_bytes: Callable[[str], bytes]) -> ServedTiles | None:
+        """Return the tiles of the archive at ``href`` on the service, or None. Safe off the main thread.
+
+        A shard that cannot be read gives None for every archive in it, until QGIS restarts.
+        """
+        link = shard_url(self.url, href)
+        with self._lock:
+            known = link in self._shards
+            shard = self._shards.get(link)
+        if not known:
+            shard = self._read(link, fetch_bytes)
+            with self._lock:
+                self._shards[link] = shard
+        tileset = tileset_of(shard, href)
+        if tileset is None:
+            return None
+        served = served_tiles(self._read(tilejson_url(self.url, tileset), fetch_bytes), href)
+        if served is not None:
+            with self._lock:
+                self._issued.add(served.tiles)
+        return served
+
+    @staticmethod
+    def _read(url: str, fetch_bytes: Callable[[str], bytes]) -> object:
+        """Return the JSON document at ``url``, or None when it cannot be read."""
+        try:
+            return json.loads(fetch_bytes(url))
+        except (OSError, ValueError) as error:
+            log(_("Could not read {url}: {error}").format(url=url, error=error))
+            return None
+
+    def issued(self, source: str) -> bool:
+        """Return whether a layer source reads tiles that the service gave this session."""
+        # QGIS 4 percent-encodes the url parameter in a layer source.
+        decoded = unquote(source)
+        with self._lock:
+            return any(tiles in decoded for tiles in self._issued)
+
+
+class TileServer:
+    """A loopback server for every PMTiles archive the plugin has opened.
+
+    ``service`` is the tile service that serves the archives of the registry, or None.
+    """
+
+    def __init__(self, service: TileService | None = None) -> None:
+        self.service = service
         self._server: _Server | None = None
         self._thread: threading.Thread | None = None
         # Each archive URL maps to its token and the archive behind it.
@@ -195,7 +257,9 @@ class TileServer:
             return self._server.archives.get(token) if self._server is not None else None
 
     def serves(self, source: str) -> bool:
-        """Return whether a layer source points at an archive this server serves."""
+        """Return whether a layer source points at an archive this server or its service serves."""
+        if self.service is not None and self.service.issued(source):
+            return True
         with self._lock:
             if self._server is None:
                 return False

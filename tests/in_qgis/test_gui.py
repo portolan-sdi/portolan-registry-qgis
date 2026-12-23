@@ -3,6 +3,7 @@ from __future__ import annotations
 import dataclasses
 import threading
 import time
+import urllib.parse
 from html import escape as html_escape
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -32,6 +33,7 @@ from portolan_registry_qgis.core import loadable, parquet_query
 from portolan_registry_qgis.core import stac as stac_module
 from portolan_registry_qgis.core.format import human_size
 from portolan_registry_qgis.core.stac import Asset, read_document
+from portolan_registry_qgis.gui import details as details_module
 from portolan_registry_qgis.gui import downloads as downloads_module
 from portolan_registry_qgis.gui import loading as loading_module
 from portolan_registry_qgis.gui import pictures
@@ -43,15 +45,22 @@ from portolan_registry_qgis.gui.details import SETTINGS_GROUP
 from portolan_registry_qgis.gui.scope import EVERYTHING, FROM_LAYER, MAP_VIEW
 from portolan_registry_qgis.gui.widgets import BADGE_ROLE, ON_MAP_ROLE, ROLE
 from portolan_registry_qgis.gui.window import RegistryWindow
-from portolan_registry_qgis.plugin import BROWSER_URL_SETTING, REGISTRY_URL_SETTING
+from portolan_registry_qgis.plugin import (
+    BROWSER_URL_SETTING,
+    REGISTRY_URL_SETTING,
+    TILE_SERVICE_SETTING,
+)
 from portolan_registry_qgis.qgis_io import layers as layer_io
 from portolan_registry_qgis.qgis_io import mosaic, network, parquet_layer
 from portolan_registry_qgis.qgis_io.canvas import PREVIEW_OF, PREVIEW_TITLE
+from portolan_registry_qgis.qgis_io.documents import DocumentCache
 from portolan_registry_qgis.qgis_io.downloader import DownloadJob
+from portolan_registry_qgis.qgis_io.items import find_items
 from portolan_registry_qgis.qgis_io.layers import PMTILES_PROPERTY
 from portolan_registry_qgis.qgis_io.log import Messages
+from portolan_registry_qgis.qgis_io.tileserver import TileServer, open_archive
 
-from .conftest import wait_for
+from .conftest import wait_for, write_tile_service
 
 _SECTIONS_GROUP = f"QgsCollapsibleGroupBox/{SETTINGS_GROUP}"
 
@@ -328,10 +337,15 @@ def test_pictures_and_navigation(iface, server, catalog):
 
 
 def asset_row(window, name):
+    """Return the file row named ``name``. An item row matches the title of its item too."""
     return next(
         window.details.assets.topLevelItem(i)
         for i in range(window.details.assets.topLevelItemCount())
-        if window.details.assets.topLevelItem(i).text(0) == name
+        if name
+        in (
+            window.details.assets.topLevelItem(i).text(0),
+            getattr(window.details.assets.topLevelItem(i).data(0, ROLE), "title", None),
+        )
     )
 
 
@@ -821,6 +835,26 @@ def test_plugin_reconnects_saved_tiles(iface, catalog):
     plugin.unload()
 
 
+def test_plugin_reconnects_saved_tiles_through_the_tile_service(iface, catalog):
+    url = f"{catalog['base']}/points.pmtiles"
+    remote = TileServer()
+    template = remote.register(open_archive(url))
+    root = write_tile_service(catalog["root"], catalog["base"], url, template)
+    QgsSettings().setValue(TILE_SERVICE_SETTING, root)
+    plugin = portolan_registry_qgis.classFactory(iface)
+    plugin.initGui()
+    try:
+        stale = QgsVectorTileLayer("type=xyz&url=http://127.0.0.1:9/old/{z}/{x}/{y}.pbf", "saved")
+        stale.setCustomProperty(PMTILES_PROPERTY, url)
+        QgsProject.instance().addMapLayer(stale)
+        wait_for(lambda: template in urllib.parse.unquote(stale.source()))
+        assert stale.isValid()
+        assert plugin.server.serves(stale.source())
+    finally:
+        plugin.unload()
+        remote.stop()
+
+
 @pytest.mark.parametrize("preprocessor", [True, False], ids=["preprocessor", "qgis-3.34"])
 def test_plugin_restores_saved_parquet(iface, catalog, tmp_path, monkeypatch, preprocessor):
     if not preprocessor:
@@ -1288,8 +1322,8 @@ def test_a_late_geometry_read_leaves_the_open_document_alone(iface, server, cata
         f"{catalog['base']}/other/collection.json",
     )
     window.show_document(other)
-    wait_for(lambda: not window.reading_geometry())
-    assert window.document is other
+    wait_for(lambda: not window.reading_kinds())
+    assert window.document.href == other.href
     assert window.details.title.text() == "Other"
     window.disconnect_canvas()
 
@@ -1301,9 +1335,9 @@ def test_an_unreadable_file_does_not_start_the_read_again(iface, server, catalog
         reads.append(list(urls))
         return {}
 
-    monkeypatch.setattr(parquet_query, "geometry_flags", fail)
+    monkeypatch.setattr(parquet_query, "parquet_kinds", fail)
     window, _census_document = _show_census(iface, server, catalog)
-    wait_for(lambda: reads and not window.reading_geometry())
+    wait_for(lambda: reads and not window.reading_kinds())
     # The window marks the files once. That starts no second read.
     wait_for(window.details.load_button.isEnabled)
     assert len(reads) == 1
@@ -1314,16 +1348,16 @@ def test_an_unreadable_file_does_not_start_the_read_again(iface, server, catalog
 
 @pytest.fixture
 def held_geometry(monkeypatch):
-    """Hold each geometry read that covers ``plain.parquet`` until the test sets the event."""
+    """Hold each kind read that covers ``plain.parquet`` until the test sets the event."""
     release = threading.Event()
 
     def flags(con, urls, cancelled=None):
         urls = list(urls)
         if any(url.endswith("plain.parquet") for url in urls):
             release.wait(30)
-        return {url: not url.endswith("plain.parquet") for url in urls}
+        return {url: "table" if url.endswith("plain.parquet") else "features" for url in urls}
 
-    monkeypatch.setattr(parquet_query, "geometry_flags", flags)
+    monkeypatch.setattr(parquet_query, "parquet_kinds", flags)
     yield release
     release.set()
 
@@ -1335,7 +1369,7 @@ def test_the_end_of_a_geometry_read_keeps_the_users_choices(iface, server, catal
     sql.file.setCurrentIndex(1)
     held_geometry.set()
     wait_for(lambda: window.details.targets.load.title == "radios")
-    assert window.document is census
+    assert window.document.href == census.href
     assert asset_row(window, "radios").isSelected()
     assert asset_row(window, "radios").data(0, BADGE_ROLE)[0] == "GeoParquet"
     assert asset_row(window, "metadata").data(0, BADGE_ROLE)[0] == "Parquet"
@@ -1359,7 +1393,7 @@ def test_a_read_for_another_document_ends_the_wait(iface, server, catalog, held_
     shared = read_document(raw, f"{catalog['base']}/shared/collection.json")
     window.show_document(shared)
     # The read of a.parquet ends, but points.parquet is still unknown.
-    wait_for(lambda: f"{catalog['base']}/parts/a/a.parquet" in window.known_geometry(shared))
+    wait_for(lambda: f"{catalog['base']}/parts/a/a.parquet" in window.known_kinds(shared))
     assert not window.details.load_button.isEnabled()
     held_geometry.set()
     wait_for(window.details.load_button.isEnabled)
@@ -1569,6 +1603,8 @@ def test_item_dates_choose_another_year_of_the_stack(iface, server, catalog):
 def open_item_files(iface, server, catalog):
     """Open the "2 files" row of the tiles catalog, and wait until a mosaic can start."""
     window, collection = open_tiles(iface, server, catalog)
+    # The item list searches the mirror only while "All files" is open.
+    window.details.files_box.setCollapsed(False)
     window.catalog_tree.tree.setCurrentItem(collection.child(0))
     wait_for(lambda: window.document is not None and window.details.mosaic_button.isEnabled())
     return window
@@ -1902,32 +1938,286 @@ def test_download_clips_the_parquet_to_the_scope(iface, server, catalog, tmp_pat
     window.disconnect_canvas()
 
 
+def test_quarter_rows_add_the_browse_mosaic_not_the_index(iface, server, catalog):
+    # Each quarter item holds an index of tiles and a browse COG. The
+    # collection's columns mark the index, so each row adds the browse COG.
+    window = open_window(iface, server, catalog)
+    open_catalog(window)
+    href = f"{catalog['base']}/quarters/collection.json"
+    window.show_document(read_document(network.fetch_json(href), href))
+    assets = window.details.assets
+
+    def read_rows():
+        found = [assets.topLevelItem(i) for i in range(assets.topLevelItemCount())]
+        return [row for row in found if hasattr(row.data(0, ROLE), "asset")]
+
+    wait_for(lambda: len(read_rows()) == 2)
+    assert sorted(row.data(0, ROLE).href for row in read_rows()) == [
+        f"{catalog['base']}/quarters/quarter={quarter}/overview.tif"
+        for quarter in ("2025.Q3", "2025.Q4")
+    ]
+    assert all(row.data(0, BADGE_ROLE)[:2] == ("COG", "cog") for row in read_rows())
+    assert not window.details.mosaic_button.isHidden()
+    window.disconnect_canvas()
+
+
+ROW_A = "2026-01-01 \u00b7 a"
+ROW_B = "2020-01-01 \u00b7 b"
+
+
 def test_item_collection_lists_its_files(iface, server, catalog, monkeypatch):
     monkeypatch.setattr(widgets_module, "NODE_PAGE", 1)
-    window, collection = open_tiles(iface, server, catalog)
-    window.catalog_tree.tree.setCurrentItem(collection.child(0))
-    wait_for(lambda: window.document is not None)
-    # One page of the item files, then a row that lists the rest. Add as one
-    # layer covers every file, so no row stands for all of them.
-    wait_for(lambda: rows(window.details.assets) == ["a", "Show 1 more of 1 file"])
-    # The row holds the COG once the item is read.
-    wait_for(lambda: hasattr(asset_row(window, "a").data(0, ROLE), "asset"))
+    window = open_item_files(iface, server, catalog)
+    details = window.details
+    # The mirror lists the items newest first. One page shows, then a row
+    # that lists the rest. Add as one layer covers every file, so no row
+    # stands for all of them.
+    wait_for(lambda: rows(details.assets) == [ROW_A, "Show 1 more of 1 item"])
+    # The line counts the items, and the title counts nothing.
+    assert details.items_line.text() == "2 items"
+    assert details.files_box.title() == "All files"
     a = asset_row(window, "a")
     assert a.data(0, BADGE_ROLE)[:2] == ("COG", "cog")
     assert a.data(0, ROLE).href == f"{catalog['base']}/tiles/a/a.tif"
     # The explanation stays under the list, not in place of it.
-    assert not window.details.no_assets.isHidden()
-    assert not window.details.assets.isHidden()
-    window.details.assets.itemClicked.emit(window.details.assets.topLevelItem(1), 0)
-    wait_for(lambda: rows(window.details.assets) == ["a", "b"])
-    assert window.details.assets.selectedItems() == []
-    assert not window.details.add.isEnabled()
+    assert not details.no_assets.isHidden()
+    assert not details.assets.isHidden()
+    details.assets.itemClicked.emit(details.assets.topLevelItem(1), 0)
+    wait_for(lambda: rows(details.assets) == [ROW_A, ROW_B])
+    assert details.assets.selectedItems() == []
+    assert not details.add.isEnabled()
     # A single item file adds as its own layer, and its row shows the mark.
-    wait_for(lambda: hasattr(asset_row(window, "b").data(0, ROLE), "asset"))
     asset_row(window, "b").setSelected(True)
-    assert window.details.add.isEnabled()
-    assert window.details.download_selected.isEnabled()
-    window.details.add.click()
+    assert details.add.isEnabled()
+    assert details.download_selected.isEnabled()
+    details.add.click()
     wait_for(lambda: len(QgsProject.instance().mapLayers()) == 1, timeout=60)
     assert asset_row(window, "b").data(0, ON_MAP_ROLE)
+    window.disconnect_canvas()
+
+
+def test_the_thumbnail_shows_when_the_kinds_change(iface, server, catalog, monkeypatch):
+    window = open_window(iface, server, catalog)
+    open_catalog(window)
+    window.catalog_tree.tree.setCurrentItem(window.catalog_tree.tree.topLevelItem(0))
+    wait_for(lambda: window.details.hero.has_picture)
+    document = window.document
+    thumb = document.thumbnail.href
+    picture = window.images.get(thumb)
+    pending = []
+    monkeypatch.setattr(window.images, "request", lambda url, show: pending.append((url, show)))
+    window.details.show_document(document, None, None)
+    assert not window.details.hero.has_picture
+    # The window marks the GeoParquet kinds in a copy while the thumbnail loads.
+    monkeypatch.setattr(window, "_document", dataclasses.replace(document))
+    for url, show in pending:
+        if url == thumb:
+            show(picture)
+    assert window.details.hero.has_picture
+    window.disconnect_canvas()
+
+
+def test_the_sql_files_arrive_when_the_kinds_change(iface, server, catalog, monkeypatch):
+    window = open_item_files(iface, server, catalog)
+    pending = []
+    monkeypatch.setattr(
+        loading_module.Loader,
+        "list_item_files",
+        lambda _self, _document, _scope, on_files, **_kwargs: pending.append(on_files),
+    )
+    given = []
+    monkeypatch.setattr(
+        window.details.sql_tab, "set_item_files", lambda asset, hrefs: given.append(hrefs)
+    )
+    asset = next(asset for asset in window.document.assets if asset.format == "parquet")
+    window.details.sql_tab.files_needed.emit(asset)
+    assert len(pending) == 1
+    # The window marks the GeoParquet kinds in a copy while the walk runs.
+    monkeypatch.setattr(window, "_document", dataclasses.replace(window.document))
+    pending[0](["https://example.com/a.parquet"])
+    assert given == [["https://example.com/a.parquet"]]
+    window.disconnect_canvas()
+
+
+def test_the_item_rows_fill_when_the_kinds_change(iface, server, catalog, monkeypatch):
+    # The stored collection has no mirror, so each row reads its item document.
+    window = open_window(iface, server, catalog)
+    details = window.details
+    href = f"{catalog['base']}/stored/collection.json"
+    window.catalog_tree.node_chosen.emit(href, "Stored tiles", None)
+    wait_for(lambda: window.document is not None and window.document.id == "stored")
+    wait_for(lambda: hasattr(asset_row(window, "a").data(0, ROLE), "asset"))
+    pending = []
+    read = DocumentCache.open
+
+    def deferred(cache, href, then, *, quiet=False):
+        if quiet:
+            pending.append((cache, href, then))
+        else:
+            read(cache, href, then, quiet=quiet)
+
+    monkeypatch.setattr(DocumentCache, "open", deferred)
+    document = window.document
+    details.show_document(document, None, None)
+    assert not hasattr(asset_row(window, "a").data(0, ROLE), "asset")
+    # The window marks the GeoParquet kinds in a copy while the items load.
+    monkeypatch.setattr(window, "_document", dataclasses.replace(document))
+    for cache, href, then in pending:
+        read(cache, href, then, quiet=True)
+    wait_for(lambda: hasattr(asset_row(window, "a").data(0, ROLE), "asset"))
+    wait_for(lambda: hasattr(asset_row(window, "b").data(0, ROLE), "asset"))
+    window.disconnect_canvas()
+
+
+def test_an_item_takes_the_storage_schemes_of_its_collection(iface, server, catalog):
+    window = open_window(iface, server, catalog)
+    base = catalog["base"]
+    # The tree has no current row, so the window shows the chosen document.
+    window.catalog_tree.node_chosen.emit(f"{base}/stored/a/a.json", "a", None)
+    wait_for(lambda: window.document is not None and window.document.id == "a")
+    (image,) = window.document.assets
+    assert image.href == f"{base}/tiles/a/a.tif"
+    window.catalog_tree.node_chosen.emit(f"{base}/stored/collection.json", "Stored tiles", None)
+    wait_for(lambda: window.document is not None and window.document.id == "stored")
+    wait_for(lambda: hasattr(asset_row(window, "b").data(0, ROLE), "asset"))
+    assert asset_row(window, "b").data(0, ROLE).href == f"{base}/tiles/b/b.tif"
+    window.disconnect_canvas()
+
+
+def test_the_item_filter_keeps_the_items_in_the_area(iface, server, catalog):
+    window = open_item_files(iface, server, catalog)
+    details = window.details
+    wait_for(lambda: rows(details.assets) == [ROW_A, ROW_B])
+    # With "Everything", the filter is off and waits for an area.
+    assert not details.items_filter.isChecked()
+    assert not details.items_filter.isEnabled()
+    assert "Choose an area of interest" in details.items_filter.toolTip()
+    # A chosen area turns the filter on. The line names the area and the total.
+    iface.canvas.setExtent(QgsRectangle(10.9, 43.9, 11.5, 44.7))
+    details.scope_picker.choose(MAP_VIEW)
+    assert details.items_filter.isChecked()
+    assert details.items_filter.isEnabled()
+    assert "the map extent" in details.items_filter.toolTip()
+    wait_for(lambda: rows(details.assets) == [ROW_A])
+    assert details.items_line.text().startswith("1 item in the map extent, of 2")
+    assert 'href="all"' in details.items_line.text()
+    # A move of the map lists the items again.
+    iface.canvas.setExtent(QgsRectangle(11.9, 43.9, 12.5, 44.7))
+    wait_for(lambda: rows(details.assets) == [ROW_B])
+    # "Show all" turns the filter off, and the area stays.
+    details.items_line.linkActivated.emit("all")
+    assert not details.items_filter.isChecked()
+    wait_for(lambda: rows(details.assets) == [ROW_A, ROW_B])
+    assert details.items_line.text() == "2 items"
+    assert details.scope_picker.choice() == MAP_VIEW
+    # The user can turn it on again. "Everything" turns it off.
+    details.items_filter.setChecked(True)
+    wait_for(lambda: rows(details.assets) == [ROW_B])
+    details.scope_picker.choose(EVERYTHING)
+    assert not details.items_filter.isChecked()
+    wait_for(lambda: rows(details.assets) == [ROW_A, ROW_B])
+    window.disconnect_canvas()
+
+
+def test_the_item_list_waits_for_all_files_to_open(iface, server, catalog):
+    window = open_item_files(iface, server, catalog)
+    details = window.details
+    wait_for(lambda: rows(details.assets) == [ROW_A, ROW_B])
+    details.files_box.setCollapsed(True)
+    iface.canvas.setExtent(QgsRectangle(10.9, 43.9, 11.5, 44.7))
+    details.scope_picker.choose(MAP_VIEW)
+    wait_for(lambda: rows(details.assets) == [])
+    # A box that does not show sends no signal, so the test sends the one of a click.
+    details.files_box.setCollapsed(False)
+    details.files_box.collapsedStateChanged.emit(False)
+    wait_for(lambda: rows(details.assets) == [ROW_A])
+    window.disconnect_canvas()
+
+
+def test_the_item_filter_reads_the_items_without_duckdb(iface, server, catalog, monkeypatch):
+    monkeypatch.setattr(parquet_query, "duckdb_status", lambda: (False, None))
+    window = open_item_files(iface, server, catalog)
+    details = window.details
+    # Without DuckDB, the plugin reads each item document.
+    # Without DuckDB and with no filter, the rows page the item documents of the collection.
+    wait_for(lambda: all(hasattr(asset_row(window, k).data(0, ROLE), "asset") for k in "ab"))
+    assert rows(details.assets) == ["a", "b"]
+    assert details.items_line.text() == "2 items"
+    iface.canvas.setExtent(QgsRectangle(11.9, 43.9, 12.5, 44.7))
+    details.scope_picker.choose(MAP_VIEW)
+    wait_for(lambda: rows(details.assets) == [ROW_B])
+    assert details.items_line.text().startswith("1 item in the map extent, of 2")
+    window.disconnect_canvas()
+
+
+def test_the_item_list_keeps_its_answer_when_the_kinds_change(iface, server, catalog, monkeypatch):
+    # The window marks the GeoParquet kinds in a new copy of the document.
+    release = threading.Event()
+
+    def slow(*args, **kwargs):
+        release.wait(timeout=30)
+        return find_items(*args, **kwargs)
+
+    monkeypatch.setattr(details_module, "find_items", slow)
+    window, collection = open_tiles(iface, server, catalog)
+    details = window.details
+    details.files_box.setCollapsed(False)
+    try:
+        window.catalog_tree.tree.setCurrentItem(collection.child(0))
+        wait_for(
+            lambda: (
+                window.document is not None and details.items_line.text() == "Finding the items…"
+            )
+        )
+        copy = dataclasses.replace(window.document)
+        monkeypatch.setattr(window, "_document", copy)
+        details.apply_kinds(copy, probing=False)
+    finally:
+        release.set()
+    wait_for(lambda: rows(details.assets) == [ROW_A, ROW_B])
+    assert details.items_line.text() == "2 items"
+    window.disconnect_canvas()
+
+
+@pytest.mark.parametrize("linked", [True, False], ids=["item-links", "no-item-links"])
+def test_an_index_that_the_kinds_reveal_lists_the_items(
+    iface, server, catalog, monkeypatch, linked
+):
+    window = open_item_files(iface, server, catalog)
+    details = window.details
+    wait_for(lambda: rows(details.assets) == [ROW_A, ROW_B])
+    full = window.document
+    if not linked:
+        # Without item links, only the index can show that the document holds items.
+        full = dataclasses.replace(
+            full, children=(), links=tuple(link for link in full.links if link.rel != "items")
+        )
+    mirror = next(asset.href for asset in full.assets if "collection-mirror" in asset.roles)
+    # Before the read of its kind, the mirror is a plain GeoParquet file.
+    plain = dataclasses.replace(
+        full,
+        assets=tuple(
+            dataclasses.replace(asset, roles=("data",), index=False)
+            if asset.href == mirror
+            else asset
+            for asset in full.assets
+        ),
+    )
+    monkeypatch.setattr(window, "_document", plain)
+    details.show_document(plain, None, None)
+    if linked:
+        # Each row reads its item document.
+        wait_for(lambda: rows(details.assets)[-2:] == ["a", "b"])
+    assert details.dates_row.isHidden() is not linked
+    marked = dataclasses.replace(
+        plain,
+        assets=tuple(
+            dataclasses.replace(asset, index=True) if asset.href == mirror else asset
+            for asset in plain.assets
+        ),
+    )
+    monkeypatch.setattr(window, "_document", marked)
+    details.apply_kinds(marked, probing=False)
+    assert not details.dates_row.isHidden()
+    wait_for(lambda: rows(details.assets)[-2:] == [ROW_A, ROW_B])
     window.disconnect_canvas()

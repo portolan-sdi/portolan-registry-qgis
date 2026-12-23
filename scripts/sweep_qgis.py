@@ -37,7 +37,7 @@ from portolan_registry_qgis.core.style import archive_urls
 from portolan_registry_qgis.qgis_io import layers
 from portolan_registry_qgis.qgis_io.crs import wgs84
 from portolan_registry_qgis.qgis_io.network import fetch_bytes, fetch_json
-from portolan_registry_qgis.qgis_io.tileserver import TileServer
+from portolan_registry_qgis.qgis_io.tileserver import Archive, TileServer
 from scripts.sweep_registry import Result, Sweep, registry_entries, write_report
 
 if TYPE_CHECKING:
@@ -45,7 +45,6 @@ if TYPE_CHECKING:
 
     from portolan_registry_qgis.core import registry
     from portolan_registry_qgis.core.stac import Asset
-    from portolan_registry_qgis.qgis_io.tileserver import Archive
 
 WORLD = 40_075_016.686
 MERCATOR = "EPSG:3857"
@@ -195,7 +194,13 @@ class QgisSweep(Sweep):
             bounds = part.archive.bounds or (-180.0, -85.0, 180.0, 85.0)
             zoom = max(part.archive.min_zoom, min(part.archive.max_zoom, fit_zoom(bounds)))
             extent = view_extent(bounds, zoom)
-            big = oversized(cast("QgsVectorTileLayer", layer), part.archive, extent)
+            # The sweep reads each archive itself, so a part is never served tiles.
+            archive = part.archive
+            big = (
+                oversized(cast("QgsVectorTileLayer", layer), archive, extent)
+                if isinstance(archive, Archive)
+                else ""
+            )
             if big:
                 limit = MAX_TILE_BYTES // 2**20
                 message = f"{part.archive.url}: {big}, over the {limit} MiB limit"

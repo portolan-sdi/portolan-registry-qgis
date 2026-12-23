@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **All files** lists the items of a collection in an area. Choose an area of interest, and **Only items in the area of interest** turns on. The line above the rows names the area and keeps the count of all items, such as **37 items in the map extent, of 19,336**. **Show all** lists every item again.
+- Each item row shows the item's date, title, and ground sample distance, newest first. DuckDB reads them from the stac-geoparquet mirror in one query, so OpenAerialMap lists the items of all its year catalogs. Without a mirror, the plugin reads up to 5,000 item documents.
+- **Add as one layer** follows a stac-geoparquet index of items that an item holds. The Sentinel-2 quarterly cloudless mosaics now add their imagery, not the footprints of the tiles. One DuckDB query reads the rows of all the indexes.
+- **Add as one layer** reads the `visual` COG of an item first. Else it stacks the red, green, and blue COGs from `eo:common_name` into one true-color layer. **Copy as GDAL command** builds one VRT for each band and stacks them with `-separate`.
+- A mosaic warps the files in a less common CRS to the most common CRS, so tiles across two UTM zones join one layer. The VRT keeps overviews, so a wide view reads small tiles.
+- **View on map** and **Load full data** leave out a stac-geoparquet index of items. Before, NAIP loaded its index of overview files as the data.
+- In a collection of items, a row in **All files** adds the item's `overview` COG when the item's data is an index of items. Each Sentinel-2 quarter now adds its browse mosaic, not the GeoParquet index of its tiles.
+- The plugin marks an item's GeoParquet file as an index when the collection's `partition:glob` names the file and the collection's `table:columns` describe an index. **Add as one layer** then reads no file to learn its kind.
+- An `s3://` href or `partition:glob` takes its HTTPS address from the catalog's `storage:schemes`. Before, the Source Cooperative glob of the Sentinel-2 mosaics resolved to an Amazon S3 host that answers 404.
+- PMTiles layers read their tiles from the Portolan tile service at `https://tiles.portolan-sdi.org` when it serves the archive. QGIS then reads no archive header or directory. Other archives read through the loopback server, as before. Set `PortolanRegistry/tile_service_url` to another service, or to an empty value to turn the service off.
+
 ## 0.4.0 - 2026-12-07
 
 - The search box finds collections in every registered catalog. A collection matches on its title, ID, keywords, description, or catalog title, and the search ignores case and accents. Select a result to open its catalog with the tree expanded down to the collection. The search reads the registry's `collections.parquet` index with DuckDB. Without DuckDB or the index, the box filters the publishers, and a note says why.

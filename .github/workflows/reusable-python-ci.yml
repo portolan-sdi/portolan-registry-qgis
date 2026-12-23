@@ -1,0 +1,350 @@
+# Shared CI for Python-package repos (rashid, portolan-cli, portolan-registry).
+# Callers reference this workflow; the logic changes here, once.
+# Distilled from rashid's tests.yml and geoparquet-io's tests.yml, the
+# family's best current instances.
+#
+# The quality floor this workflow enforces:
+#   - lint + quality hooks via prek, both commit and pre-push stages
+#     (ruff, codespell, actionlint, zizmor, mypy, vulture — the
+#     synced .pre-commit-config.yaml defines them)
+#   - bandit + pip-audit with expiring ignores (.pip-audit-ignores)
+#   - pytest with coverage, Codecov upload (OIDC), and a 90% diff-cover
+#     gate on changed lines
+#
+# Downstream dev-dependency contract: repos in this family declare
+# pytest, pytest-cov, pytest-xdist, diff-cover, mypy, vulture,
+# bandit, and pip-audit as dev dependencies. The pre-push hooks and the
+# security job run them with `uv run` inside the repo's own locked env.
+name: Reusable Python CI
+
+on:
+  workflow_call:
+    inputs:
+      python-versions:
+        description: >-
+          JSON array of Python versions. Ubuntu runs every version on
+          every event. macOS and Windows run every version only on a
+          schedule or a manual dispatch.
+        type: string
+        default: '["3.11", "3.13"]'
+      os:
+        description: >-
+          JSON array of OS names (ubuntu, macos, windows). A push runs
+          each of them, and a schedule or dispatch runs each of them
+          with every Python version. A pull request runs the OS names in
+          both this list and os-pull-request.
+        type: string
+        default: '["ubuntu", "macos", "windows"]'
+      os-pull-request:
+        description: >-
+          JSON array of OS names for pull requests. An OS name here that
+          os leaves out does not run. Keep ubuntu in the list: the
+          Codecov upload and the diff-cover gate run there and nowhere
+          else.
+        type: string
+        default: '["ubuntu", "windows"]'
+      non-linux-python:
+        description: >-
+          Python version for macOS and Windows on pull requests and
+          pushes. Empty means coverage-python.
+        type: string
+        default: ""
+      runner-linux:
+        description: >-
+          Runner label for every Linux job. A repo on a self-hosted
+          runner pool sets its own label here.
+        type: string
+        default: ubuntu-latest
+      runner-windows:
+        description: >-
+          Runner label for every Windows test cell. A repo on a
+          self-hosted runner pool sets its own label here. macOS cells
+          always run on macos-latest.
+        type: string
+        default: windows-latest
+      sync-args:
+        description: Extra args for `uv sync` (e.g. "--extra data").
+        type: string
+        default: ""
+      test-command:
+        description: >-
+          Test command run after `uv sync`. $COVERAGE_TARGET expands to
+          the coverage-target input. Keep the coverage flags when
+          overriding, or the Codecov and diff-cover steps have nothing
+          to read.
+        type: string
+        default: >-
+          uv run pytest -n auto --cov=$COVERAGE_TARGET
+          --cov-report=xml --cov-report=term-missing
+      coverage-target:
+        description: >-
+          Package dir measured for coverage (src for src layouts, the
+          package name for flat layouts).
+        type: string
+        default: src
+      coverage-python:
+        description: >-
+          Matrix Python version that uploads to Codecov and runs the
+          diff-cover gate. Must appear in python-versions.
+        type: string
+        default: "3.13"
+      bandit-target:
+        description: Source dir for bandit; empty skips the security job.
+        type: string
+        default: src
+      working-directory:
+        description: >-
+          Directory holding pyproject.toml. Jobs run here.
+        type: string
+        default: "."
+      codecov:
+        description: >-
+          Upload coverage to Codecov. Disable for repos not registered
+          on codecov.io (the diff-cover gate still runs).
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+# Org variable is the fleet-wide knob (docs/maintaining-ci.md, "Tool versions").
+# The literal is the fallback: `vars` resolves against the *caller's*
+# repository, so a fork or an outside caller sees no org variable.
+env:
+  # renovate: datasource=pypi depName=prek
+  PREK_VERSION: ${{ vars.PREK_VERSION || '0.6.1' }}
+
+jobs:
+  lint:
+    runs-on: ${{ inputs.runner-linux }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        env:
+          SYNC_ARGS: ${{ inputs.sync-args }}
+        run: |
+          uv python install 3.13
+          # shellcheck disable=SC2086
+          uv sync --locked $SYNC_ARGS
+
+      - name: Run hooks (commit stage)
+        run: >-
+          uvx prek@"$PREK_VERSION" run --all-files
+          --show-diff-on-failure
+
+      - name: Run hooks (pre-push stage)
+        # mypy and vulture live here. Running both stages in CI
+        # keeps the gate identical for hooked and unhooked clones.
+        run: >-
+          uvx prek@"$PREK_VERSION" run --all-files
+          --hook-stage pre-push --show-diff-on-failure
+
+  security:
+    if: inputs.bandit-target != ''
+    runs-on: ${{ inputs.runner-linux }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+    # A scheduled failure is a new upstream CVE, not a repo regression.
+    continue-on-error: ${{ github.event_name == 'schedule' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        env:
+          SYNC_ARGS: ${{ inputs.sync-args }}
+        run: |
+          uv python install 3.13
+          # shellcheck disable=SC2086
+          uv sync --locked $SYNC_ARGS
+
+      - name: Run bandit
+        env:
+          BANDIT_TARGET: ${{ inputs.bandit-target }}
+        run: uv run bandit -r "$BANDIT_TARGET" -c pyproject.toml
+
+      - name: Run pip-audit
+        # Ignores live in .pip-audit-ignores; entries carry an expiry
+        # date and drop out automatically (synced template ships the
+        # file and scripts/pip_audit_ignores.py).
+        run: |
+          IGNORE_ARGS=""
+          if [ -f scripts/pip_audit_ignores.py ]; then
+            IGNORE_ARGS=$(uv run python scripts/pip_audit_ignores.py)
+          fi
+          # shellcheck disable=SC2086
+          uv run pip-audit $IGNORE_ARGS
+
+  plan:
+    # Builds the test matrix. Ubuntu runs every Python version on every
+    # event. A pull request adds one cell per other OS in both os and
+    # os-pull-request, and a push adds one cell per other OS in os, both
+    # at non-linux-python. A schedule or dispatch runs os x
+    # python-versions in full. scripts/test_python_ci_matrix.py runs this
+    # step for each event.
+    runs-on: ${{ inputs.runner-linux }}
+    timeout-minutes: 5
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - name: Plan the test matrix
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          PYTHON_VERSIONS: ${{ inputs.python-versions }}
+          OS_ALL: ${{ inputs.os }}
+          OS_PULL_REQUEST: ${{ inputs.os-pull-request }}
+          NON_LINUX_PYTHON: ${{ inputs.non-linux-python || inputs.coverage-python }}
+          RUNNER_LINUX: ${{ inputs.runner-linux }}
+          RUNNER_WINDOWS: ${{ inputs.runner-windows }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          import os
+
+          event = os.environ["EVENT"]
+          versions = json.loads(os.environ["PYTHON_VERSIONS"])
+          os_all = json.loads(os.environ["OS_ALL"])
+          os_pr = json.loads(os.environ["OS_PULL_REQUEST"])
+          one = os.environ["NON_LINUX_PYTHON"]
+          if event in ("pull_request", "pull_request_target"):
+              names = [n for n in os_all if n in os_pr]
+          else:
+              names = list(os_all)
+          full = event not in ("pull_request", "pull_request_target", "push")
+          runners = {
+              "ubuntu": os.environ["RUNNER_LINUX"],
+              "windows": os.environ["RUNNER_WINDOWS"],
+          }
+          cells = []
+          for name in names:
+              linux = name == "ubuntu"
+              runner = runners.get(name, name + "-latest")
+              for version in versions if linux or full else [one]:
+                  cells.append(
+                      {"os": name, "python-version": version, "runner": runner}
+                  )
+          if not cells:
+              raise SystemExit("The test matrix is empty. Check os and os-pull-request.")
+          print("matrix=" + json.dumps({"include": cells}))
+          PY
+
+  test:
+    needs: plan
+    # The explicit name keeps the check names "test (ubuntu, 3.13)" that
+    # branch protection requires.
+    name: test (${{ matrix.os }}, ${{ matrix.python-version }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        # Every job sets bash. Without it a Windows runner runs each step
+        # in pwsh, where "$TEST_COMMAND" names an unset PowerShell
+        # variable, and the test step passed with no test run
+        # (portolan-ops#132). scripts/check_python_ci_shell.py holds
+        # every job to it.
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+    permissions:
+      contents: read
+      # Codecov OIDC upload; no CODECOV_TOKEN secret to fan out.
+      id-token: write
+    env:
+      # uv sync and uv run use this interpreter, not the one a
+      # .python-version file pins. Without it every cell ran the pinned
+      # version.
+      UV_PYTHON: ${{ matrix.python-version }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Full history so diff-cover can diff against the PR base.
+          fetch-depth: 0
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        env:
+          SYNC_ARGS: ${{ inputs.sync-args }}
+          PY_VERSION: ${{ matrix.python-version }}
+        run: |
+          uv python install "$PY_VERSION"
+          # shellcheck disable=SC2086
+          uv sync --locked $SYNC_ARGS
+
+      - name: The environment runs the matrix Python
+        env:
+          PY_VERSION: ${{ matrix.python-version }}
+        run: |
+          uv run --no-sync python - <<'PY'
+          import os
+          import sys
+
+          want = os.environ["PY_VERSION"]
+          got = "%d.%d" % sys.version_info[:2]
+          print(sys.version)
+          if got != want:
+              sys.exit(f"The environment runs Python {got}, not {want}.")
+          PY
+
+      - name: Run tests
+        env:
+          TEST_COMMAND: ${{ inputs.test-command }}
+          COVERAGE_TARGET: ${{ inputs.coverage-target }}
+        run: |
+          # An empty command runs nothing and exits 0. Fail instead.
+          : "${TEST_COMMAND:?test-command is empty, so no test would run}"
+          bash -c "$TEST_COMMAND"
+
+      - name: Upload coverage to Codecov
+        if: >-
+          inputs.codecov &&
+          matrix.os == 'ubuntu' &&
+          matrix.python-version == inputs.coverage-python
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+          files: ./coverage.xml
+          use_oidc: true
+          # A failed upload is a real failure, not a silent gap.
+          fail_ci_if_error: true
+
+      - name: Diff coverage gate (changed lines >= 90% covered)
+        if: >-
+          github.event_name == 'pull_request' &&
+          matrix.os == 'ubuntu' &&
+          matrix.python-version == inputs.coverage-python
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: >-
+          uv run diff-cover coverage.xml
+          --compare-branch "origin/$BASE_REF"
+          --fail-under=90

@@ -22,7 +22,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
 
@@ -56,7 +56,8 @@ jobs:
   site-links:
     needs: build
     if: github.event_name == 'pull_request'
-    uses: portolan-sdi/portolan-ops/.github/workflows/reusable-links.yml@v1
+    # actionlint v1.7.12 rejects the $/ form that zizmor suggests.
+    uses: ./.github/workflows/reusable-links.yml # zizmor: ignore[self-repository]
     permissions:
       contents: read
       # The reusable job declares issues: write for its weekly mode. A

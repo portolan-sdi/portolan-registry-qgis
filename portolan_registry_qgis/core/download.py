@@ -12,7 +12,7 @@ import re
 from collections import deque
 from concurrent.futures import FIRST_COMPLETED, Executor, Future, wait
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote, urlsplit
 
 from portolan_registry_qgis.core.dates import in_range
@@ -20,10 +20,10 @@ from portolan_registry_qgis.core.hrefs import asset_href, glob_root, is_glob
 from portolan_registry_qgis.core.i18n import _
 from portolan_registry_qgis.core.parquet_query import read_error
 from portolan_registry_qgis.core.scope import intersects
-from portolan_registry_qgis.core.stac import Document, StacError, read_fetched
+from portolan_registry_qgis.core.stac import Document, StacError, read_fetched, with_schemes
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Iterator, Mapping
 
     from portolan_registry_qgis.core.scope import Wanted
     from portolan_registry_qgis.core.stac import Asset, Node
@@ -156,6 +156,8 @@ class Walk:
     executor: Executor | None = None
     # Lists the files of a bucket glob. Without it, partitioned assets are left out.
     list_glob: ListGlob | None = None
+    # The ``storage:schemes`` that the start takes from its parents.
+    schemes: Mapping[str, Any] = field(default_factory=dict)
 
 
 def partition_files(
@@ -184,7 +186,8 @@ def walk(
     """Yield ``start`` and every catalog, collection, and item below it, breadth first.
 
     ``failures`` gets ``(url, reason)`` for each document that cannot be read.
-    ``how`` None reads up to 5000 documents in the calling thread.
+    ``how`` None reads up to 5000 documents in the calling thread. Each
+    document takes the ``storage:schemes`` of the document that links it.
     """
     how = how or Walk()
     cancelled = how.cancelled
@@ -198,9 +201,16 @@ def walk(
             return (href, str(error))
 
     if how.executor is None:
-        yield from _walk_in_turn(read, start, failures, how.max_documents)
+        documents = _walk_in_turn(read, start, failures, how.max_documents)
     else:
-        yield from _walk_ahead(read, start, failures, how.max_documents, how.executor)
+        documents = _walk_ahead(read, start, failures, how.max_documents, how.executor)
+    inherited: dict[str, Mapping[str, Any]] = {start: how.schemes}
+    for document in documents:
+        found = with_schemes(document, inherited.pop(document.href, {}))
+        if found.storage:
+            for child in found.children:
+                inherited.setdefault(child.href, found.storage)
+        yield found
 
 
 def _enqueue(children: tuple[Node, ...], seen: set[str], queue: deque[str]) -> None:

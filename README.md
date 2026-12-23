@@ -26,3 +26,7 @@ See the org [contributing guide](https://github.com/portolan-sdi/.github/blob/ma
 ## License
 
 [Apache-2.0](LICENSE). The STAC tree and link logic comes from [GeoLibre](https://github.com/opengeos/GeoLibre) (MIT).
+
+<!-- ops-sync:begin — synced from portolan-sdi/portolan-ops. Edit there. -->
+[![CI by RunsOn](https://img.shields.io/badge/CI%20by-RunsOn-blue)](https://runs-on.com/)
+<!-- ops-sync:end -->

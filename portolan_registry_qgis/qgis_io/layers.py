@@ -48,9 +48,15 @@ from portolan_registry_qgis.core.style import (
     split_style,
     unique_name,
 )
+from portolan_registry_qgis.core.tile_service import ServedTiles
 from portolan_registry_qgis.qgis_io.crs import wgs84
 from portolan_registry_qgis.qgis_io.network import NetworkError, fetch_range, http_status
-from portolan_registry_qgis.qgis_io.tileserver import Archive, TileServer, open_archive
+from portolan_registry_qgis.qgis_io.tileserver import (
+    Archive,
+    TileServer,
+    TileService,
+    open_archive,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator
@@ -212,13 +218,14 @@ def convert_style(
 
 def vector_tile_layer(
     server: TileServer,
-    archive: Archive,
+    archive: Archive | ServedTiles,
     name: str,
 ) -> QgsVectorTileLayer:
-    """Return a vector tile layer that reads ``archive`` through ``server``."""
+    """Return a vector tile layer that reads ``archive`` from the tile service, else through ``server``."""
     uri = QgsDataSourceUri()
     uri.setParam("type", "xyz")
-    uri.setParam("url", server.register(archive))
+    tiles = archive.tiles if isinstance(archive, ServedTiles) else server.register(archive)
+    uri.setParam("url", tiles)
     uri.setParam("zmin", str(archive.min_zoom))
     uri.setParam("zmax", str(archive.max_zoom))
     layer = QgsVectorTileLayer(bytes(uri.encodedUri()).decode(), name)
@@ -234,7 +241,7 @@ def vector_tile_layer(
 _WEB_MERCATOR_LAT = 85.051129
 
 
-def apply_bounds(layer: QgsVectorTileLayer, archive: Archive) -> None:
+def apply_bounds(layer: QgsVectorTileLayer, archive: Archive | ServedTiles) -> None:
     """Give ``layer`` the extent of ``archive``, so "Zoom to Layer" frames the data.
 
     Call this again after ``setDataSource``, which resets the extent to the
@@ -262,7 +269,7 @@ class TileStyle:
 class TilePart:
     """One archive to add as a layer, with the catalog styles that draw it."""
 
-    archive: Archive
+    archive: Archive | ServedTiles
     title: str
     styles: list[TileStyle]
 
@@ -284,8 +291,9 @@ def prepare_pmtiles(
     document: Document,
     urls: list[str],
     fetch_bytes: Callable[[str], bytes],
+    service: TileService | None = None,
 ) -> PreparedTiles:
-    """Read the PMTiles archives at ``urls`` and every style in ``document`` that draws them.
+    """Read the PMTiles archives at ``urls``, or their tiles on ``service``, and their styles.
 
     Raises:
         PmtilesError: An archive cannot be read.
@@ -300,8 +308,20 @@ def prepare_pmtiles(
                 _("No style in {title} draws {url}.").format(title=document.title, url=url)
             )
         title = titles.get(url) or document.title
-        parts.append(TilePart(open_archive(url), title, by_archive[url]))
+        parts.append(TilePart(tile_source(url, fetch_bytes, service), title, by_archive[url]))
     return PreparedTiles(parts=parts, warnings=warnings)
+
+
+def tile_source(
+    url: str, fetch_bytes: Callable[[str], bytes], service: TileService | None
+) -> Archive | ServedTiles:
+    """Return the tiles of the archive at ``url`` on ``service``, else the archive itself.
+
+    Raises:
+        PmtilesError: The service does not serve the archive, and the archive cannot be read.
+    """
+    served = service.tiles(url, fetch_bytes) if service is not None else None
+    return served if served is not None else open_archive(url)
 
 
 def _styles_by_archive(

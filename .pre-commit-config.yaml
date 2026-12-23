@@ -16,7 +16,7 @@ default_install_hook_types: [pre-commit, commit-msg, pre-push]
 
 repos:
   - repo: https://github.com/commitizen-tools/commitizen
-    rev: v4.20.0
+    rev: v4.20.1
     hooks:
       - id: commitizen
         stages: [commit-msg]
@@ -34,7 +34,7 @@ repos:
       - id: mixed-line-ending
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.17.6
+    rev: v0.17.7
     hooks:
       - id: ruff-check
         # This helper supports Python 3.10. datetime.UTC is 3.11+.
@@ -79,13 +79,6 @@ repos:
         # staged files alone can miss the other end.
         pass_filenames: false
         files: \.py$|^\.jscpd\.json$
-
-  # Relative links and anchors, with the org rules. No network access.
-  # CI checks external links weekly. See portolan-ops norms/ci.md.
-  - repo: https://github.com/portolan-sdi/portolan-ops
-    rev: v1.14.0
-    hooks:
-      - id: lychee
 
   # Repo checks on the commit stage.
   - repo: local

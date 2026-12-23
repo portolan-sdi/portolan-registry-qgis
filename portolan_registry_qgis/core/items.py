@@ -110,6 +110,7 @@ def listed_item(row: tuple[Any, ...], url: str, context: IndexContext) -> Listed
         "properties": {"title": title, "gsd": gsd},
         "assets": raw["assets"],
         "links": [],
+        "storage:schemes": raw["storage:schemes"],  # i18n: skip - a STAC key
     }
     found = item_file(read_document(item, base or url))
     if found is None:

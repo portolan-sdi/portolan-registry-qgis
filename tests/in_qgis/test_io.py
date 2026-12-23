@@ -1396,6 +1396,16 @@ def test_find_items_reads_the_mirror_newest_first(catalog):
     assert (dated.matching, dated.total) == (1, 2)
 
 
+def test_find_items_take_the_storage_schemes_of_the_collection(catalog):
+    # Only the collection gives the scheme that resolves the s3:// hrefs of its items.
+    stored = _collection(catalog, "stored")
+    found = find_items(stored, Wanted(Everything()), fetch_json)
+    assert sorted(entry.file.href for entry in found.items) == [
+        _tile(catalog, "a"),
+        _tile(catalog, "b"),
+    ]
+
+
 def test_find_items_reads_each_item_without_duckdb(catalog, monkeypatch):
     monkeypatch.setattr(parquet_query, "duckdb_status", lambda: (False, None))
     tiles = _collection(catalog, "tiles")

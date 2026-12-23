@@ -105,7 +105,8 @@ def _walked(
     globs: dict[str, None] = {}
     kept: list[entries.ListedItem] = []
     total = reads = 0
-    for read in walk(fetch_json, document.href, failures, Walk(MAX_WALKED, cancelled, executor)):
+    how = Walk(MAX_WALKED, cancelled, executor, schemes=document.storage)
+    for read in walk(fetch_json, document.href, failures, how):
         reads += 1
         globs.update(dict.fromkeys(index_globs(read)))
         if read.kind != "item":

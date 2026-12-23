@@ -2040,8 +2040,12 @@ def test_the_sql_files_arrive_when_the_kinds_change(iface, server, catalog, monk
 
 
 def test_the_item_rows_fill_when_the_kinds_change(iface, server, catalog, monkeypatch):
-    window = open_item_files(iface, server, catalog)
+    # The stored collection has no mirror, so each row reads its item document.
+    window = open_window(iface, server, catalog)
     details = window.details
+    href = f"{catalog['base']}/stored/collection.json"
+    window.catalog_tree.node_chosen.emit(href, "Stored tiles", None)
+    wait_for(lambda: window.document is not None and window.document.id == "stored")
     wait_for(lambda: hasattr(asset_row(window, "a").data(0, ROLE), "asset"))
     pending = []
     read = DocumentCache.open

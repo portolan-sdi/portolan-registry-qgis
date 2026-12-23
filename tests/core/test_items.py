@@ -142,6 +142,22 @@ def test_listed_item_needs_an_item_url_below_sub_catalogs():
     assert entry.file.href == "https://y.test/a.tif"
 
 
+def test_listed_item_takes_the_storage_schemes_of_the_index():
+    assets = (
+        '{"image": {"href": "s3://tiles/a.tif", "type": "image/tiff", "roles": ["data"],'
+        ' "storage:refs": ["store"]}}'
+    )
+    row = (11.0, 44.0, 11.64, 44.64, None, None, assets, "[]", "a", None, None)
+    schemes = {"store": {"type": "custom-s3", "platform": "https://store.test", "bucket": "tiles"}}
+    url = "https://x.test/c/items.parquet"
+    entry = items.listed_item(row, url, mirror.IndexContext(schemes=schemes))
+    assert entry is not None
+    assert entry.file.href == "https://store.test/tiles/a.tif"
+    bare = items.listed_item(row, url, mirror.IndexContext())
+    assert bare is not None
+    assert bare.file.href == "https://tiles.s3.amazonaws.com/a.tif"
+
+
 def _item(key, west, **properties):
     bbox = [west, 44.0, west + 0.64, 44.64]
     raw = make_item(

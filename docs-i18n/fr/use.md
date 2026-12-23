@@ -1,5 +1,5 @@
 ---
-source_sha256: 01553b092465a2cb58758b31a901795071c2289ae4a99690d922ae1d0e2f8a3d
+source_sha256: 4912afae567bdc644c4af7cda0ec578b01fe970ca4d5380bd6463f887d2e751d
 ---
 
 <!-- vale off -->
@@ -144,7 +144,7 @@ Un grand jeu de données peut se diviser en de nombreux fichiers GeoParquet, que
 
 HTTPS ne peut pas lister les fichiers d'un dossier, donc DuckDB a besoin du glob sous forme d'URL `s3://` ou `gs://`. L'extension convertit les adresses HTTPS d'Amazon S3 et de Google Cloud Storage vers ces formes. Un glob ou un href `s3://` sur un autre point d'accès S3, comme Source Cooperative, prend son adresse HTTPS dans les `storage:schemes` du catalogue. Pour un glob sur un autre serveur HTTPS, **Charger toutes les données** lit à la place le fichier GeoParquet de chaque item de la zone. L'extension trouve les items dans le `collection-mirror` de la collection quand elle en a un. Sinon, elle lit les documents des items, 32 à la fois. Quand le catalogue ne donne ni glob de bucket ni items, **Charger toutes les données** est désactivé, et son info-bulle en indique la raison.
 
-Les couches PMTiles lisent leurs tuiles depuis le service de tuiles de Portolan à `https://tiles.portolan-sdi.org` quand il sert l'archive. Le service donne chaque archive du registre sous forme de tuiles vectorielles simples, donc QGIS ne lit ni l'en-tête ni le répertoire de l'archive. L'extension cherche l'archive dans l'index du service, et vérifie que le TileJSON du service nomme la même archive et donne des couches vectorielles. Sinon, la couche lit par un serveur local que l'extension exécute sur `127.0.0.1`. Les styles du catalogue dessinent les deux sortes de couche. Un projet enregistré les reconnecte à sa réouverture.
+Les couches PMTiles lisent leurs tuiles depuis le service de tuiles de Portolan à `https://tiles.portolan-sdi.org` quand il sert l'archive. Le service donne chaque archive du registre sous forme de tuiles vectorielles simples, donc QGIS ne lit ni l'en-tête ni le répertoire de l'archive. Quand le service ne sert pas l'archive, la couche lit par un serveur local que l'extension exécute sur `127.0.0.1`. Les styles du catalogue dessinent les deux sortes de couche. Un projet enregistré les reconnecte à sa réouverture.
 
 ## Ajouter les fichiers de plusieurs items en une seule couche
 

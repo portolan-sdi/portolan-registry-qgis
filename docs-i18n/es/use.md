@@ -1,5 +1,5 @@
 ---
-source_sha256: 01553b092465a2cb58758b31a901795071c2289ae4a99690d922ae1d0e2f8a3d
+source_sha256: 4912afae567bdc644c4af7cda0ec578b01fe970ca4d5380bd6463f887d2e751d
 ---
 
 <!-- vale off -->
@@ -144,7 +144,7 @@ Un conjunto de datos grande puede dividirse en muchos archivos GeoParquet, que e
 
 HTTPS no puede listar los archivos de una carpeta, así que DuckDB necesita el glob como una URL `s3://` o `gs://`. El complemento convierte las direcciones HTTPS de Amazon S3 y Google Cloud Storage a estas formas. Un glob o un href `s3://` en otro punto de acceso S3, como Source Cooperative, toma su dirección HTTPS de los `storage:schemes` del catálogo. Para un glob en otro servidor HTTPS, **Cargar datos completos** lee en su lugar el archivo GeoParquet de cada ítem del área. El complemento encuentra los ítems en el `collection-mirror` de la colección cuando tiene uno. Si no, lee los documentos de los ítems, 32 a la vez. Cuando el catálogo no da ni un glob de bucket ni ítems, **Cargar datos completos** está desactivado, y su descripción emergente indica por qué.
 
-Las capas PMTiles leen sus teselas del servicio de teselas de Portolan en `https://tiles.portolan-sdi.org` cuando este sirve el archivo. El servicio da cada archivo del registro como teselas vectoriales simples, así que QGIS no lee la cabecera ni el directorio del archivo. El complemento busca el archivo en el índice del servicio y comprueba que el TileJSON del servicio nombra el mismo archivo y da capas vectoriales. Si no, la capa lee a través de un servidor local que el complemento ejecuta en `127.0.0.1`. Los estilos del catálogo dibujan los dos tipos de capa. Un proyecto guardado las vuelve a conectar al reabrirse.
+Las capas PMTiles leen sus teselas del servicio de teselas de Portolan en `https://tiles.portolan-sdi.org` cuando este sirve el archivo. El servicio da cada archivo del registro como teselas vectoriales simples, así que QGIS no lee la cabecera ni el directorio del archivo. Cuando el servicio no sirve el archivo, la capa lee a través de un servidor local que el complemento ejecuta en `127.0.0.1`. Los estilos del catálogo dibujan los dos tipos de capa. Un proyecto guardado las vuelve a conectar al reabrirse.
 
 ## Añadir los archivos de muchos ítems como una capa
 

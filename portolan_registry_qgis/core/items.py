@@ -51,11 +51,16 @@ class ListedItem:
 
 @dataclass(frozen=True)
 class ItemList:
-    """The items that a search found, newest first, the count that matched, and the count of all."""
+    """The items that a search found, newest first, the count that matched, and the count of all.
+
+    ``stopped_after`` is the number of documents that a walk read before it
+    stopped at its limit, or None when the walk read every document.
+    """
 
     items: tuple[ListedItem, ...]
     matching: int
     total: int
+    stopped_after: int | None = None
 
     @property
     def capped(self) -> bool:
@@ -172,6 +177,7 @@ def heading(found: ItemList, area: str | None, years: str | None) -> str:
 
     With no filter, the line gives the count of all items. With a filter, it
     names the filter and gives the count of all items after the matches.
+    Notes follow when the list or the walk stopped at its limit.
     """
     if area is None and years is None:
         text = count("{n} item", "{n} items", found.total)
@@ -192,7 +198,15 @@ def heading(found: ItemList, area: str | None, years: str | None) -> str:
                 "{n} item from {years}, of {total}", "{n} items from {years}, of {total}", n
             )
         text = message.format(n=number(n), area=area, years=years, total=number(found.total))
+    notes = []
     if found.capped:
-        note = _("The list shows the newest {n}.").format(n=number(len(found.items)))
-        text = f"{text}. {note}"
-    return text
+        notes.append(_("The list shows the newest {n}.").format(n=number(len(found.items))))
+    if found.stopped_after is not None:
+        notes.append(
+            count(
+                "The plugin stopped after {n} document. The collection can hold more items.",
+                "The plugin stopped after {n} documents. The collection can hold more items.",
+                found.stopped_after,
+            )
+        )
+    return " ".join([f"{text}.", *notes]) if notes else text

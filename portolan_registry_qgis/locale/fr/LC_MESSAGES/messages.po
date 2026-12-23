@@ -1692,6 +1692,17 @@ msgstr "Le miroir ne donne pas l'URL des items pour ses href de fichier relatifs
 msgid "The mosaic left out {url}: {reason}"
 msgstr "La mosaïque a laissé de côté {url} : {reason}"
 
+#: portolan_registry_qgis/core/items.py
+#, python-brace-format
+msgid "The plugin stopped after {n} document. The collection can hold more items."
+msgid_plural "The plugin stopped after {n} documents. The collection can hold more items."
+msgstr[0] ""
+"L'extension s'est arrêtée après {n} document. La collection peut contenir "
+"plus d'items."
+msgstr[1] ""
+"L'extension s'est arrêtée après {n} documents. La collection peut contenir "
+"plus d'items."
+
 #: portolan_registry_qgis/gui/details.py
 msgid ""
 "The preview is one small file for the whole dataset. It loads fast, but it "

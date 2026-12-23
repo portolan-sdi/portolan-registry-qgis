@@ -1680,6 +1680,17 @@ msgstr "El espejo no da la URL de los ítems para sus href de archivo relativos"
 msgid "The mosaic left out {url}: {reason}"
 msgstr "El mosaico omitió {url}: {reason}"
 
+#: portolan_registry_qgis/core/items.py
+#, python-brace-format
+msgid "The plugin stopped after {n} document. The collection can hold more items."
+msgid_plural "The plugin stopped after {n} documents. The collection can hold more items."
+msgstr[0] ""
+"El complemento se detuvo después de {n} documento. La colección puede tener "
+"más ítems."
+msgstr[1] ""
+"El complemento se detuvo después de {n} documentos. La colección puede tener"
+" más ítems."
+
 #: portolan_registry_qgis/gui/details.py
 msgid ""
 "The preview is one small file for the whole dataset. It loads fast, but it "

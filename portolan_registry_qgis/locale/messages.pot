@@ -1603,6 +1603,13 @@ msgstr ""
 msgid "The mosaic left out {url}: {reason}"
 msgstr ""
 
+#: portolan_registry_qgis/core/items.py
+#, python-brace-format
+msgid "The plugin stopped after {n} document. The collection can hold more items."
+msgid_plural "The plugin stopped after {n} documents. The collection can hold more items."
+msgstr[0] ""
+msgstr[1] ""
+
 #: portolan_registry_qgis/gui/details.py
 msgid ""
 "The preview is one small file for the whole dataset. It loads fast, but it "

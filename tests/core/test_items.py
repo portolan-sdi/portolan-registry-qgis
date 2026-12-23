@@ -228,3 +228,15 @@ def test_heading_of_one_item_and_of_a_capped_list():
     assert items.heading(capped, "the map extent", None) == (
         "12,000 items in the map extent, of 19,336. The list shows the newest 2."
     )
+
+
+def test_heading_says_when_the_walk_stopped_at_its_limit():
+    stopped = ItemList((_entry("a"),), 1, 4950, stopped_after=5000)
+    assert items.heading(stopped, None, None) == (
+        "4,950 items. The plugin stopped after 5,000 documents. The collection can hold more items."
+    )
+    both = ItemList((_entry("a"),), 3, 4950, stopped_after=5000)
+    assert items.heading(both, "the map extent", None) == (
+        "3 items in the map extent, of 4,950. The list shows the newest 1. "
+        "The plugin stopped after 5,000 documents. The collection can hold more items."
+    )

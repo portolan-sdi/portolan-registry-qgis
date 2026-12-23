@@ -104,8 +104,9 @@ def _walked(
     failures: list[tuple[str, str]] = []
     globs: dict[str, None] = {}
     kept: list[entries.ListedItem] = []
-    total = 0
+    total = reads = 0
     for read in walk(fetch_json, document.href, failures, Walk(MAX_WALKED, cancelled, executor)):
+        reads += 1
         globs.update(dict.fromkeys(index_globs(read)))
         if read.kind != "item":
             continue
@@ -122,4 +123,7 @@ def _walked(
             ).format(n=number(len(failures)), start=document.href, first=failures[0][0])
         )
     listed = entries.newest_first(kept)
-    return ItemList(listed[: entries.MAX_LISTED], len(listed), total)
+    # A walk that read MAX_WALKED documents stopped at its limit.
+    walked = reads + len(failures)
+    stopped = walked if walked >= MAX_WALKED else None
+    return ItemList(listed[: entries.MAX_LISTED], len(listed), total, stopped)

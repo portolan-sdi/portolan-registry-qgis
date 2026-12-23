@@ -49,6 +49,7 @@ from portolan_registry_qgis.core.stac import Asset, read_document
 from portolan_registry_qgis.core.style import DEFAULT_STYLE_NAME, archive_urls
 from portolan_registry_qgis.core.tile_service import ServedTiles
 from portolan_registry_qgis.qgis_io import downloader, layers, mosaic, network, parquet_layer
+from portolan_registry_qgis.qgis_io import items as items_module
 from portolan_registry_qgis.qgis_io import tileserver as tileserver_module
 from portolan_registry_qgis.qgis_io.canvas import too_coarse, view_pixel
 from portolan_registry_qgis.qgis_io.crs import crs_of
@@ -1401,6 +1402,17 @@ def test_find_items_reads_each_item_without_duckdb(catalog, monkeypatch):
     found = find_items(tiles, Wanted(WEST_VIEW), fetch_json)
     assert [entry.file.href for entry in found.items] == [_tile(catalog, "a")]
     assert (found.matching, found.total) == (1, 2)
+    assert found.stopped_after is None
+
+
+def test_find_items_says_when_the_walk_stops_at_its_limit(catalog, monkeypatch):
+    monkeypatch.setattr(parquet_query, "duckdb_status", lambda: (False, None))
+    # The walk reads the collection and one of its two items.
+    monkeypatch.setattr(items_module, "MAX_WALKED", 2)
+    tiles = _collection(catalog, "tiles")
+    found = find_items(tiles, Wanted(Everything()), fetch_json)
+    assert found.total == 1
+    assert found.stopped_after == 2
 
 
 def test_find_items_of_quarters_gives_their_overviews(catalog, monkeypatch):

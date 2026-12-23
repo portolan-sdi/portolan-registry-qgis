@@ -116,16 +116,11 @@ class Sweep:
     """Collect results for one catalog."""
 
     def __init__(
-        self,
-        catalog: str,
-        max_documents: int,
-        con: parquet_query.Connection | None,
-        mirror_lists: threading.Semaphore | None = None,
+        self, catalog: str, max_documents: int, con: parquet_query.Connection | None
     ) -> None:
         self.catalog = catalog
         self.max_documents = max_documents
         self.con = con
-        self.mirror_lists = mirror_lists or threading.Semaphore(1)
         self.results: list[Result] = []
 
     def record(self, document: str, check: str, run: Callable[[], str]) -> None:
@@ -183,11 +178,6 @@ class Sweep:
 
         A nested mirror without item URLs passes with a note, because the plugin walks the items.
         """
-        with self.mirror_lists:
-            return self._one_layer(document, mirror)
-
-    def _one_layer(self, document: Document, mirror: str) -> str:
-        """Run the one-layer check while the caller holds a mirror-listing slot."""
         import duckdb
 
         try:
@@ -344,13 +334,12 @@ def sweep_catalog(
     max_documents: int,
     con: parquet_query.Connection | None,
     checks: Executor,
-    mirror_lists: threading.Semaphore | None = None,
 ) -> list[Result]:
     """Walk one catalog, check its documents on ``checks``, and return the results in walk order."""
-    sweep = Sweep(entry.id, max_documents, con, mirror_lists)
+    sweep = Sweep(entry.id, max_documents, con)
     parts: list[tuple[Sweep, Future[None]]] = []
     for document, raw in sweep.walk(entry.url):
-        part = Sweep(entry.id, max_documents, con, mirror_lists)
+        part = Sweep(entry.id, max_documents, con)
         parts.append((part, checks.submit(part.check, document, raw)))
     for part, done in parts:
         done.result()
@@ -412,20 +401,16 @@ def main(argv: list[str] | None = None) -> int:
         "--check-workers", type=int, default=8, help="documents to check at once, in all catalogs"
     )
     parser.add_argument(
-        "--mirror-workers", type=int, default=2, help="mirror listings to hold in memory at once"
-    )
-    parser.add_argument(
         "--catalog-warnings", action="store_true", help="report downstream catalog findings"
     )
     args = parser.parse_args(argv)
     entries = registry_entries(args.only)
     con = parquet_query.connection()
     lock = threading.Lock()
-    mirror_lists = threading.BoundedSemaphore(args.mirror_workers)
     results: list[Result] = []
 
     def run(entry: registry.CatalogEntry, checks: Executor) -> None:
-        found = sweep_catalog(entry, args.max_documents, con, checks, mirror_lists)
+        found = sweep_catalog(entry, args.max_documents, con, checks)
         with lock:
             results.extend(found)
         print(f"{entry.id}: {sum(not r.ok for r in found)} failures", file=sys.stderr)

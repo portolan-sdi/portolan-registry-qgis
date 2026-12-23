@@ -65,6 +65,10 @@ if TYPE_CHECKING:
             """Return the next row, or None when no row remains."""
             ...
 
+        def fetchmany(self, size: int = 1, /) -> list[tuple[Any, ...]]:
+            """Return up to ``size`` of the remaining rows, or an empty list."""
+            ...
+
         def fetchall(self) -> list[tuple[Any, ...]]:
             """Return all remaining rows."""
             ...

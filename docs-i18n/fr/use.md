@@ -1,5 +1,5 @@
 ---
-source_sha256: 94b5670dbb61d8318491d41c7d4afb6f5066aa603ddabed7dc7ff5b46c0f87ba
+source_sha256: f804a325ff1b349343eadc1a602af0e22dd9163475fa6ebe52a68c5ffaf7b32c
 ---
 
 <!-- vale off -->
@@ -167,6 +167,21 @@ Certaines collections stockent un ensemble de tuiles à plusieurs dates, comme u
 Les tuiles d'une collection peuvent utiliser des SCR différents, comme deux zones UTM. GDAL laisse hors d'un VRT un fichier dans un autre SCR. L'extension reprojette les fichiers d'un SCR moins courant vers le SCR le plus courant, pour qu'ils restent dans la mosaïque. Le VRT garde les aperçus, donc QGIS lit de petites tuiles d'aperçu pour une vue large.
 
 Le VRT va dans le même dossier temporaire que les GeoPackages, et l'extension le supprime avec la dernière couche qui le lit. Un projet enregistré conserve les URL des COG et le découpage, et l'extension reconstruit le VRT à l'ouverture du projet.
+
+## Créditer les données
+
+Chaque couche ajoutée par l'extension porte son crédit dans **Propriétés de la couche > Métadonnées** : le titre, la description, la licence, l'éditeur et les liens vers la collection et la licence. L'éditeur est l'organisation qui a produit les données, car la plupart des catalogues enregistrés sont des miroirs hébergés par une autre organisation. L'extension utilise le texte de crédit du champ `attribution` de la collection lorsqu'il existe. Sinon, elle utilise les `providers` ayant le rôle `licensor`, puis `producer`. Lorsque la licence n'a pas de nom standard, le crédit donne le lien vers ses conditions.
+
+La décoration **Étiquette de copyright**, sous **Vue > Décorations**, et les mises en page lisent ce crédit. Dans une étiquette de mise en page, `[% array_to_string(map_credits('Map 1')) %]` affiche le crédit de chaque couche de **Map 1**.
+
+**Copier la citation**, à la fin de **Détails**, copie l'éditeur, l'année, le titre et l'URL du jeu de données sous forme de texte. Lorsque la collection donne sa propre citation dans `sci:citation`, le bouton copie ce texte. Lorsque la collection ne donne pas sa date de publication dans `published`, la citation n'a pas d'année.
+
+Chaque couche enregistre aussi les fichiers qu'elle lit, dans deux propriétés personnalisées. Un script peut s'en servir pour savoir quelle version d'un jeu de données une carte affiche.
+
+| Propriété personnalisée | Valeur |
+|---|---|
+| `portolan/collection_url` | L'URL de la collection |
+| `portolan/source_files` | Une liste JSON avec un objet par fichier : `href`, l'identifiant de l'item dans `item`, `checksum`, `size` et `updated`. Un objet omet ce que le catalogue ne donne pas. Avec des tuiles d'image, la liste contient aussi un fichier que QGIS n'a pas pu ouvrir, et le journal donne son nom |
 
 ## Télécharger
 

@@ -8,6 +8,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass, field, replace
+from math import isfinite
 from typing import TYPE_CHECKING, Any, Literal
 
 from portolan_registry_qgis.core.dates import parse_datetime, temporal_extent
@@ -139,6 +140,10 @@ class Asset:
     source_glob: str | None = None
     # The ``storage:refs`` of the asset.
     refs: tuple[str, ...] = ()
+    # The ID of the item that holds the asset, or None for a collection's asset.
+    item: str | None = None
+    # When the file last changed, from the asset, else from its item or collection.
+    updated: str | None = None
 
     @property
     def read_url(self) -> str | None:
@@ -618,6 +623,7 @@ def _asset(
         index=parquet and (MIRROR_ROLE in roles or is_item_index(columns)),
         described=parquet and isinstance(columns, list) and bool(columns),
         bands=common_names(raw),
+        updated=str_or_none(raw.get("updated"), empty_ok=False),
     )
 
 
@@ -760,18 +766,20 @@ def _with_scheme(asset: Asset, schemes: Mapping[str, Any]) -> Asset:
     return replace(asset, href=href, glob=glob)
 
 
-def storage_parent(document: Document) -> str | None:
-    """Return the collection, else the parent, whose storage schemes an item's ``s3://`` hrefs need.
-
-    None for a catalog, a collection, or an item without an ``s3://`` asset.
-    """
-    if document.kind != "item" or not any(a.source or a.source_glob for a in document.assets):
+def collection_href(document: Document) -> str | None:
+    """Return the collection, else the parent, of an item. None for a catalog or a collection."""
+    if document.kind != "item":
         return None
     for rel in ("collection", "parent"):
         link = next((link for link in document.links if link.rel == rel), None)
         if link is not None:
             return link.href
     return None
+
+
+def root_href(document: Document) -> str:
+    """Return the catalog that holds ``document``: its ``root`` link, else the document itself."""
+    return next((link.href for link in document.links if link.rel == "root"), document.href)
 
 
 def with_schemes(document: Document, inherited: Mapping[str, Any]) -> Document:
@@ -884,7 +892,9 @@ def _gsd(document: dict[str, Any]) -> float | None:
     properties = document.get("properties")
     props = properties if isinstance(properties, dict) else {}
     value = props.get("gsd", document.get("gsd"))
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not isfinite(value) or value <= 0:
         return None
     return float(value)
 
@@ -904,6 +914,9 @@ def read_document(document: object, href: str, base: str | None = None) -> Docum
     props = properties if isinstance(properties, dict) else {}
     doc_id = _text(document, "id") or folder_name(href)
     license_value = document.get("license", props.get("license"))
+    updated = _text(document, "updated") or _text(props, "updated") or None
+    item = doc_id if kind == "item" else None
+    assets = with_partitions(document, href_base, assets_of(document, href_base))
     start, end = temporal_extent(document)
     return Document(
         href=href,
@@ -912,7 +925,9 @@ def read_document(document: object, href: str, base: str | None = None) -> Docum
         title=_text(document, "title") or _text(props, "title") or doc_id,
         description=_text(document, "description") or _text(props, "description"),
         children=children_of(document, href_base),
-        assets=with_partitions(document, href_base, assets_of(document, href_base)),
+        assets=tuple(
+            replace(asset, item=item, updated=asset.updated or updated) for asset in assets
+        ),
         pmtiles=pmtiles_links(links),
         bbox=_bbox_of(document, kind),
         license=license_value if isinstance(license_value, str) else None,
@@ -927,5 +942,5 @@ def read_document(document: object, href: str, base: str | None = None) -> Docum
         attribution=(_text(document, "attribution") or _text(props, "attribution")).strip() or None,
         citation=_citation(document) or _citation(props),
         published=_text(document, "published") or _text(props, "published") or None,
-        updated=_text(document, "updated") or _text(props, "updated") or None,
+        updated=updated,
     )

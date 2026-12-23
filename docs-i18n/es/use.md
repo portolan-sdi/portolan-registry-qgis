@@ -1,5 +1,5 @@
 ---
-source_sha256: 94b5670dbb61d8318491d41c7d4afb6f5066aa603ddabed7dc7ff5b46c0f87ba
+source_sha256: f804a325ff1b349343eadc1a602af0e22dd9163475fa6ebe52a68c5ffaf7b32c
 ---
 
 <!-- vale off -->
@@ -167,6 +167,21 @@ Algunas colecciones guardan un conjunto de teselas en muchas fechas, como un map
 Las teselas de una colección pueden usar SRC distintos, como dos zonas UTM. GDAL deja fuera de un VRT un archivo en otro SRC. El complemento reproyecta los archivos de un SRC menos común al SRC más común, para que se queden en el mosaico. El VRT conserva las vistas generales, así que QGIS lee teselas pequeñas de vista general para una vista amplia.
 
 El VRT va a la misma carpeta temporal que los GeoPackages, y el complemento lo elimina con la última capa que lo lee. Un proyecto guardado conserva las URL de los COG y el recorte, y el complemento vuelve a crear el VRT al abrir el proyecto.
+
+## Dar crédito a los datos
+
+Cada capa que añade el complemento lleva su crédito en **Propiedades de la capa > Metadatos**: el título, la descripción, la licencia, el editor y los enlaces a la colección y a la licencia. El editor es la organización que creó los datos, porque la mayoría de los catálogos registrados son réplicas que aloja otra organización. El complemento usa el texto de crédito del campo `attribution` de la colección cuando existe. Si no, usa los `providers` con el rol `licensor` y, después, `producer`. Cuando la licencia no tiene un nombre estándar, el crédito da el enlace a sus condiciones.
+
+La decoración **Etiqueta de derechos de autor**, en **Ver > Decoraciones**, y las composiciones de impresión leen este crédito. En una etiqueta de composición, `[% array_to_string(map_credits('Map 1')) %]` muestra el crédito de cada capa de **Map 1**.
+
+**Copiar cita**, al final de **Detalles**, copia el editor, el año, el título y la URL del conjunto de datos como texto. Cuando la colección da su propia cita en `sci:citation`, el botón copia ese texto. Cuando la colección no da su fecha de publicación en `published`, la cita no lleva año.
+
+Cada capa registra también los archivos que lee, en dos propiedades personalizadas. Un script puede usarlas para saber qué versión de un conjunto de datos muestra un mapa.
+
+| Propiedad personalizada | Valor |
+|---|---|
+| `portolan/collection_url` | La URL de la colección |
+| `portolan/source_files` | Una lista JSON con un objeto por archivo: `href`, el ID del ítem en `item`, `checksum`, `size` y `updated`. Un objeto omite lo que el catálogo no da. Con teselas de imagen, la lista incluye también un archivo que QGIS no pudo abrir, y el registro da su nombre |
 
 ## Descargar
 

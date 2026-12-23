@@ -7,6 +7,7 @@ from http.server import SimpleHTTPRequestHandler
 import pytest
 
 from portolan_registry_qgis.core import items, mirror, parquet_query
+from portolan_registry_qgis.core.credits import Terms
 from portolan_registry_qgis.core.dates import DateRange
 from portolan_registry_qgis.core.items import ItemList, ListedItem
 from portolan_registry_qgis.core.scope import Everything, MapView, Wanted
@@ -153,13 +154,31 @@ def test_list_query_keeps_the_area_across_the_antimeridian(con, tmp_path):
 def test_listed_item_needs_an_item_url_below_sub_catalogs():
     # A nested index row with a relative href and no self link has no safe base.
     assets = '{"image": {"href": "./a.tif", "type": "image/tiff", "roles": ["data"]}}'
-    row = (11.0, 44.0, 11.64, 44.64, None, None, assets, "[]", "a", None, None)
+    row = (
+        11.0,
+        44.0,
+        11.64,
+        44.64,
+        None,
+        None,
+        assets,
+        "[]",
+        "a",
+        "2025-03-04T05:06:07Z",
+        None,
+        None,
+        None,
+        None,
+        None,
+    )
     nested = mirror.IndexContext(nested=True)
     with pytest.raises(mirror.UnresolvedHrefError):
         items.listed_item(row, "https://x.test/c/items.parquet", nested)
     flat = items.listed_item(row, "https://x.test/c/items.parquet", mirror.IndexContext())
     assert flat is not None
     assert flat.file.href == "https://x.test/c/a.tif"
+    assert flat.file.asset is not None
+    assert flat.file.asset.updated == "2025-03-04T05:06:07Z"
     # An absolute href needs no item URL.
     absolute = assets.replace("./a.tif", "https://y.test/a.tif")
     entry = items.listed_item((*row[:6], absolute, *row[7:]), "https://x.test/c/i.parquet", nested)
@@ -167,12 +186,53 @@ def test_listed_item_needs_an_item_url_below_sub_catalogs():
     assert entry.file.href == "https://y.test/a.tif"
 
 
+def test_listed_item_keeps_the_license_and_the_makers_of_its_row():
+    assets = '{"image": {"href": "./a.tif", "type": "image/tiff", "roles": ["data"]}}'
+    providers = '[{"name": "Survey", "roles": ["producer"]}]'
+    links = '[{"rel": "license", "href": "https://x.test/terms"}, {"rel": "root", "href": "/"}]'
+    row = (11.0, 44.0, 11.64, 44.64, None, None, assets, links, "a", None)
+    credit = ("CC-BY-NC-4.0", providers, "By Survey")
+    url = "https://x.test/c/items.parquet"
+    entry = items.listed_item((*row, *credit, None, None), url, mirror.IndexContext())
+    assert entry is not None
+    assert entry.document is not None
+    assert entry.document.license == "CC-BY-NC-4.0"
+    assert [maker.name for maker in entry.document.providers] == ["Survey"]
+    assert [link.href for link in entry.document.links] == ["https://x.test/terms"]
+    assert entry.document.attribution == "By Survey"
+    blank = items.listed_item((*row, *credit, None, float("nan")), url, mirror.IndexContext())
+    assert blank is not None
+    assert blank.gsd is None
+    file = mirror.row_file((*row, *credit), url, Everything())
+    assert file is not None
+    assert file.terms == Terms(("Survey",), "CC-BY-NC-4.0", "https://x.test/terms", "By Survey")
+    bare = mirror.row_file((*row[:7], "[]", *row[8:], None, None, None), url, Everything())
+    assert bare is not None
+    assert bare.terms is None
+
+
 def test_listed_item_takes_the_storage_schemes_of_the_index():
     assets = (
         '{"image": {"href": "s3://tiles/a.tif", "type": "image/tiff", "roles": ["data"],'
         ' "storage:refs": ["store"]}}'
     )
-    row = (11.0, 44.0, 11.64, 44.64, None, None, assets, "[]", "a", None, None)
+    row = (
+        11.0,
+        44.0,
+        11.64,
+        44.64,
+        None,
+        None,
+        assets,
+        "[]",
+        "a",
+        "2025-03-04T05:06:07Z",
+        None,
+        None,
+        None,
+        None,
+        None,
+    )
     schemes = {"store": {"type": "custom-s3", "platform": "https://store.test", "bucket": "tiles"}}
     url = "https://x.test/c/items.parquet"
     entry = items.listed_item(row, url, mirror.IndexContext(schemes=schemes))

@@ -28,6 +28,7 @@ from qgis.PyQt.QtWidgets import (
 from portolan_registry_qgis.core import mirror, parquet_query, registry
 from portolan_registry_qgis.core.bookmarks import Bookmark
 from portolan_registry_qgis.core.commands import mosaic_commands, ogr2ogr_command, translate_command
+from portolan_registry_qgis.core.credits import Dataset, credit_of
 from portolan_registry_qgis.core.facts import document_extent
 from portolan_registry_qgis.core.hrefs import BROWSER_URL, browser_url, same_href
 from portolan_registry_qgis.core.i18n import _, count
@@ -48,8 +49,13 @@ from portolan_registry_qgis.core.scope import (
     clip_wkt,
     intersects,
 )
-from portolan_registry_qgis.core.stac import Asset, Document, storage_parent, with_schemes
-from portolan_registry_qgis.core.style import archive_urls
+from portolan_registry_qgis.core.stac import (
+    Asset,
+    Document,
+    collection_href,
+    root_href,
+    with_schemes,
+)
 from portolan_registry_qgis.gui.catalog_tree import CatalogTree
 from portolan_registry_qgis.gui.details import SETTINGS_GROUP, DetailsPanel
 from portolan_registry_qgis.gui.downloads import Downloads
@@ -130,6 +136,8 @@ class RegistryWindow(QDialog):
         self._browser_base = browser_base
         self._catalog: CatalogEntry | None = None
         self._document: Document | None = None
+        # The collection of the open item, which gives its credit.
+        self._collection: Document | None = None
         # The years that the collection search and the item lists keep.
         self._dates: DateRange | None = None
         # The kind of each GeoParquet URL that the window read: features, a
@@ -288,6 +296,7 @@ class RegistryWindow(QDialog):
         details.mosaic_button.clicked.connect(self.add_mosaic)
         details.open_browser.clicked.connect(self._open_in_browser)
         details.report.clicked.connect(self._report_problem)
+        details.cite.clicked.connect(self._copy_citation)
         details.favorite_clicked.connect(self._toggle_favorite)
         details.dates_changed.connect(self._dates_changed)
         details.sql_tab.files_needed.connect(self._list_sql_files)
@@ -414,6 +423,7 @@ class RegistryWindow(QDialog):
     def _choose(self, href: str, title: str, item: QTreeWidgetItem | None = None) -> None:
         """Show the document at ``href`` once it is read."""
         self._document = None
+        self._collection = None
         self.details.show_reading(title, self.browser_link(self._browser_target()))
         self._sync_buttons()
         tree = self.catalog_tree.tree
@@ -424,15 +434,18 @@ class RegistryWindow(QDialog):
             if not isinstance(document, Document):
                 self.details.show_failure(title, href, error)
                 return
-            parent = storage_parent(document)
+            parent = collection_href(document)
             if parent is None:
                 self.show_document(document)
                 return
 
             def with_parent(read: object, _error: BaseException | None) -> None:
-                # The item's s3:// hrefs can use the storage schemes of its collection.
+                # The collection gives the credit of the item, and the storage schemes that
+                # its s3:// hrefs can use.
                 if tree.currentItem() is item:
-                    schemes = read.storage if isinstance(read, Document) else {}
+                    collection = read if isinstance(read, Document) else None
+                    self._collection = collection
+                    schemes = collection.storage if collection is not None else {}
                     self.show_document(with_schemes(document, schemes))
 
             self._documents.open(parent, with_parent, quiet=True)
@@ -513,6 +526,23 @@ class RegistryWindow(QDialog):
         self.details.apply_kinds(document, probing=probing)
         self._sync_buttons()
 
+    def dataset(self, document: Document, collection: Document | None = None) -> Dataset:
+        """Return ``document``, an item of ``collection`` or not, with the credit of its data."""
+        current = self._document
+        is_open = current is not None and current.href == document.href
+        entry = self._catalog if is_open else self.registry_list.entry_for(root_href(document))
+        if is_open and document.kind == "item":
+            collection = self._collection
+        return Dataset(document, credit_of(document, collection, entry))
+
+    def _copy_citation(self) -> None:
+        document = self._document
+        if document is not None:
+            self._copied(
+                self.dataset(document).credit.cite,
+                _("Copied the citation of {title}.").format(title=document.title),
+            )
+
     def _extent(self) -> Bbox | None:
         document = self._document
         return document_extent(document, self._catalog) if document is not None else None
@@ -529,30 +559,44 @@ class RegistryWindow(QDialog):
         if document is None:
             return
         tiles, assets = self.details.selected()
-        if tiles:
-            self._loader.add_tiles(document, tiles)
+        items = self.details.selected_items()
+        dataset = self.dataset(document)
+        own = [url for url in tiles if url not in items]
+        if own:
+            self._loader.add_tiles(dataset, own)
+        listed = self.details.selected_tiles()
+        for url in dict.fromkeys(url for url in tiles if url in items):
+            self._loader.add_tiles(self._item_dataset(dataset, items[url]), [url], listed)
         for asset in assets:
-            self._add_file(asset, whole=True)
+            item = items.get(asset.href)
+            source = dataset if item is None else self._item_dataset(dataset, item)
+            self._add_file(source, asset, whole=True)
 
-    def _add_file(self, asset: Asset, *, whole: bool = False) -> None:
+    def _item_dataset(self, dataset: Dataset, item: Document) -> Dataset:
+        """Return ``dataset`` with the credit of ``item``, which can have its own license or makers."""
+        entry = self._catalog or self.registry_list.entry_for(root_href(dataset.document))
+        return replace(dataset, credit=credit_of(item, dataset.document, entry))
+
+    def _add_file(self, dataset: Dataset, asset: Asset, *, whole: bool = False) -> None:
         """Add one file. ``whole`` skips the area, as the All files buttons do."""
         if asset.format == "parquet":
-            self._add_parquet(asset, whole=whole)
+            self._add_parquet(dataset, asset, whole=whole)
         else:
-            self._loader.add_asset(asset)
+            self._loader.add_asset(dataset, asset)
 
     def _view_on_map(self) -> None:
         document, target = self._document, self.details.targets.view
         if document is None or target is None:
             return
         if target.asset is None or target.format == "pmtiles":
-            self._loader.add_tiles(document, [target.href])
+            self._loader.add_tiles(self.dataset(document), [target.href])
         elif uses_preview(document, target):
             self._view_preview(document, target.asset)
         elif target.asset.is_overview:
-            self._loader.add_asset(target.asset, preview_name(document.title))
+            name = preview_name(document.title)
+            self._loader.add_asset(self.dataset(document), target.asset, name)
         else:
-            self._add_file(target.asset)
+            self._add_file(self.dataset(document), target.asset)
 
     def _view_preview(self, document: Document, asset: Asset) -> None:
         """Add the preview of ``document``, or full detail when the preview does not fit.
@@ -570,11 +614,11 @@ class RegistryWindow(QDialog):
                         "the data, then use View on map again for full detail."
                     ).format(title=title)
                 )
-            self._loader.add_preview(document, asset, check=False)
+            self._loader.add_preview(self.dataset(document), asset, check=False)
             return
         if not in_dates:
             self._add_detail(
-                document,
+                self.dataset(document),
                 _(
                     "The preview of {title} does not cover the Item dates. "
                     "View on map adds full detail for the area on screen."
@@ -585,9 +629,10 @@ class RegistryWindow(QDialog):
         crs = crs_of(grid.crs) if grid is not None else None
         canvas = self._iface.mapCanvas()
         coarse = grid is not None and crs is not None and too_coarse(canvas, grid.pixel, crs)
-        if coarse or not self._loader.add_preview(document, asset, check=crs is None):
+        dataset = self.dataset(document)
+        if coarse or not self._loader.add_preview(dataset, asset, check=crs is None):
             self._add_detail(
-                document,
+                self.dataset(document),
                 _(
                     "The map shows more detail than the preview of {title} holds. "
                     "View on map adds full detail for the area on screen."
@@ -599,19 +644,19 @@ class RegistryWindow(QDialog):
         canvas = self._iface.mapCanvas()
         return MapView(view_bbox(canvas.extent(), canvas.mapSettings().destinationCrs()))
 
-    def _add_detail(self, document: Document, note: str | None = None) -> None:
-        """Add the full-detail files of ``document`` on screen as one layer, after ``note``."""
+    def _add_detail(self, dataset: Dataset, note: str | None = None) -> None:
+        """Add the full-detail files of ``dataset`` on screen as one layer, after ``note``."""
         if self.tasks.refuse_when_busy():
             return
         scope = self._screen()
         if note is not None:
             self.messages.info(note)
-        self._loader.add_detail(document, scope, self._limits_for(scope), self._dates)
+        self._loader.add_detail(dataset, scope, self._limits_for(scope), self._dates)
 
     def _load_full_data(self) -> None:
-        asset = self.details.load_asset()
-        if asset is not None:
-            self._add_file(asset)
+        document, asset = self._document, self.details.load_asset()
+        if document is not None and asset is not None:
+            self._add_file(self.dataset(document), asset)
 
     def _parquet_scope(self) -> tuple[Scope, parquet_layer.Limits] | None:
         """Return the scope and the ``parquet_layer.Limits`` it gives.
@@ -641,7 +686,7 @@ class RegistryWindow(QDialog):
         query = self.details.query_for(asset)
         return limits if query.is_default else replace(limits, query=query, queried=asset.href)
 
-    def _add_parquet(self, asset: Asset, *, whole: bool = False) -> None:
+    def _add_parquet(self, dataset: Dataset, asset: Asset, *, whole: bool = False) -> None:
         if not duckdb_ready(self):
             return
         # A glob that HTTPS serves walks the items, which shares the mosaic's progress bar.
@@ -655,9 +700,7 @@ class RegistryWindow(QDialog):
         scope, limits = scoped
         if not whole:
             limits = self._with_query(asset, limits)
-        document = self._document
-        has_tiles = document is not None and bool(archive_urls(document))
-        self._loader.add_parquet(asset, document, scope, limits, has_tiles=has_tiles)
+        self._loader.add_parquet(dataset, asset, scope, limits)
 
     def _zoom(self) -> None:
         bbox = self._extent()
@@ -676,7 +719,7 @@ class RegistryWindow(QDialog):
         scoped = self._parquet_scope()
         if scoped is not None:
             detail = uses_preview(document, self.details.targets.view)
-            self._loader.add_mosaic(document, *scoped, detail=detail)
+            self._loader.add_mosaic(self.dataset(document), *scoped, detail=detail)
 
     def _root_url(self, document: Document) -> str:
         """Return the URL that download paths start from."""
@@ -781,7 +824,7 @@ class RegistryWindow(QDialog):
         self._offer = None
         current = self._document
         if current is not None and same_href(current.href, href):
-            self._add_detail(current)
+            self._add_detail(self.dataset(current))
             return
 
         def opened(document: object, error: BaseException | None) -> None:
@@ -792,7 +835,16 @@ class RegistryWindow(QDialog):
                     )
                 )
                 return
-            self._add_detail(document)
+            parent = collection_href(document)
+            if parent is None:
+                self._add_detail(self.dataset(document))
+                return
+
+            def with_parent(read: object, _error: BaseException | None) -> None:
+                collection = read if isinstance(read, Document) else None
+                self._add_detail(self.dataset(document, collection))
+
+            self._documents.open(parent, with_parent, quiet=True)
 
         self._documents.open(href, opened)
 

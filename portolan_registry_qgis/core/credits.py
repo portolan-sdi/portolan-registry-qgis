@@ -5,14 +5,17 @@ Most registered catalogs are mirrors, so the title of a catalog does not name wh
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from portolan_registry_qgis.core.dates import parse_datetime
 from portolan_registry_qgis.core.format import license_name
+from portolan_registry_qgis.core.stac import collection_href
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from portolan_registry_qgis.core.registry import CatalogEntry
     from portolan_registry_qgis.core.stac import Document
 
@@ -69,6 +72,14 @@ class Credit:
         return ". ".join(part.rstrip(".") for part in (lead, self.title) if part) + f". {self.url}"
 
 
+@dataclass(frozen=True)
+class Dataset:
+    """A document whose files go on the map, and the credit of its data."""
+
+    document: Document
+    credit: Credit
+
+
 def _makers(document: Document) -> tuple[str, ...]:
     """Return the licensors of ``document``, else its producers."""
     for role in ("licensor", "producer"):
@@ -113,6 +124,53 @@ def _year(document: Document) -> int | None:
     return year if year <= datetime.now(UTC).year else None
 
 
+@dataclass(frozen=True)
+class Terms:
+    """The makers, the license, and the credit text that one item states itself."""
+
+    makers: tuple[str, ...] = ()
+    license: str | None = None
+    license_url: str | None = None
+    attribution: str | None = None
+
+
+def terms_of(item: Document) -> Terms:
+    """Return the makers, the license, and the credit text that ``item`` states itself."""
+    return Terms(_makers(item), item.license, _license_link(item), item.attribution)
+
+
+def credit_of_items(credit: Credit, items: Iterable[Terms | None]) -> Credit:
+    """Return the ``credit`` of a layer that merges ``items``, with every maker and license.
+
+    An item takes what it does not state from ``credit``, the credit of its collection.
+    """
+    full: dict[Terms, None] = {}
+    for item in dict.fromkeys(items):
+        own = item or Terms()
+        shares = own.license in (None, credit.license)
+        url = own.license_url or (credit.license_url if shares else None)
+        makers = own.makers or credit.makers
+        text = own.attribution or (credit.attribution if makers == credit.makers else None)
+        full[Terms(makers, own.license or credit.license, url, text)] = None
+    if not full:
+        return credit
+    if any(item.makers != credit.makers for item in full):
+        makers = tuple(dict.fromkeys(name for item in full for name in item.makers))
+        # The citation and the year of the collection credit its makers only.
+        credit = replace(credit, makers=makers, citation=None, year=None)
+    texts = dict.fromkeys(item.attribution or ", ".join(item.makers) for item in full)
+    written = any(item.attribution for item in full)
+    joined = ", ".join(text for text in texts if text)
+    credit = replace(credit, attribution=joined if written else None)
+    licenses = {(item.license, item.license_url): None for item in full}
+    if len(licenses) == 1:
+        ((name, url),) = licenses
+        return replace(credit, license=name, license_url=url)
+    names = [replace(credit, license=name, license_url=url).license_text for name, url in licenses]
+    joined = ", ".join(dict.fromkeys(name for name in names if name))
+    return replace(credit, license=joined, license_url=None)
+
+
 def credit_of(
     document: Document, collection: Document | None = None, entry: CatalogEntry | None = None
 ) -> Credit:
@@ -128,7 +186,9 @@ def credit_of(
     return Credit(
         title=document.title,
         description=next((source.description for source in sources if source.description), ""),
-        url=(collection or document).href,
+        url=collection.href
+        if collection is not None
+        else (collection_href(document) or document.href),
         makers=next((names for source in sources if (names := _makers(source))), ())
         or _only_producer(entry),
         license=license_id,

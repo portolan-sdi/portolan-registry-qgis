@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from portolan_registry_qgis.core.credits import credit_of
+from portolan_registry_qgis.core.credits import Terms, credit_of, credit_of_items, terms_of
 from portolan_registry_qgis.core.registry import parse_registry
 from portolan_registry_qgis.core.stac import read_document
 from tests.stac_builders import make_catalog, make_collection, make_item
@@ -174,3 +174,25 @@ def test_citation(fields, expected):
 )
 def test_malformed_providers_are_dropped(value):
     assert collection(providers=value).providers == ()
+
+
+def test_a_layer_of_many_items_names_each_maker_and_license():
+    parent = credit_of(collection(providers=[CITY], attribution="Made with X"))
+    assert credit_of_items(parent, []) == parent
+    assert credit_of_items(parent, [None, Terms(("City of X",), "CC-BY-4.0")]) == parent
+    survey = Terms(("Survey",), "CC-BY-NC-4.0")
+    assert credit_of_items(parent, [survey]).line == "Survey (CC-BY-NC-4.0)"
+    both = credit_of_items(parent, [None, survey, survey])
+    assert both.line == "Made with X, Survey (CC-BY-4.0, CC-BY-NC-4.0)"
+    assert both.makers == ("City of X", "Survey")
+    plain = credit_of(collection(providers=[CITY]))
+    assert credit_of_items(plain, [None, survey]).attribution is None
+    said = terms_of(item_of(attribution="Photo by Ana"))
+    assert credit_of_items(plain, [said]).line == "Photo by Ana (CC-BY-4.0)"
+    assert credit_of_items(plain, [None, said]).line == "City of X, Photo by Ana (CC-BY-4.0)"
+    # An unnamed license keeps the link to its terms.
+    other = Terms((), "other", "https://x.test/terms")
+    assert credit_of_items(parent, [other]).license_text.endswith(": https://x.test/terms")
+    assert "https://x.test/terms" in credit_of_items(parent, [None, other]).line
+    link = {"rel": "license", "href": "https://x.test/terms"}
+    assert terms_of(item_of(providers=[CITY], links=[link])).makers == ("City of X",)

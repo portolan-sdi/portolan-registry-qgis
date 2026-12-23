@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Each layer that the plugin adds has its title, description, license, publisher, and collection URL in **Layer Properties > Metadata**. The copyright decoration and print layouts show the publisher and the license. The publisher is the organization that made the data, not the host of the mirror.
+- **Copy citation** under **Details** copies the publisher, year, title, and URL of a dataset, or the citation that the publisher wrote.
+- Each layer records the files it reads, with the item ID, checksum, size, and update time of each file, in the custom properties `portolan/collection_url` and `portolan/source_files`.
 - The publisher list shows the licenses of each catalog again, and the search box finds catalogs by license. The registry export changed the form of its license list, and the plugin read no license from it.
 - **All files** lists the items of a collection in an area. Choose an area of interest, and **Only items in the area of interest** turns on. The line above the rows names the area and keeps the count of all items, such as **37 items in the map extent, of 19,336**. **Show all** lists every item again.
 - Each item row shows the item's date, title, and ground sample distance, newest first. DuckDB reads them from the stac-geoparquet mirror in one query, so OpenAerialMap lists the items of all its year catalogs. Without a mirror, the plugin reads up to 5,000 item documents.

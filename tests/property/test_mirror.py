@@ -46,7 +46,7 @@ def test_the_mirror_query_keeps_every_item_in_the_view(
         )
         con.execute(f"COPY m TO '{path}' (FORMAT parquet)")
         sql, params = mirror.mirror_query(parquet_query.read_plan(con, path), chosen)
-        found = {row[-1] for row in con.execute(sql, [path, *params]).fetchall()}
+        found = {row[8] for row in con.execute(sql, [path, *params]).fetchall()}
     # The query keeps the rows that intersects keeps, also across the antimeridian.
     assert found == {str(i) for i, box in enumerate(items) if scope.intersects(box, chosen)}
 

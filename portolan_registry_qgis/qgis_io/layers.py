@@ -373,12 +373,19 @@ def build_pmtiles(
     server: TileServer,
     prepared: PreparedTiles,
     load_image: Callable[[bytes], Any],
+    describe: Callable[[QgsMapLayer, str], None] | None = None,
 ) -> tuple[list[QgsMapLayer], list[str]]:
-    """Create the styled vector tile layers. Call on the main thread."""
+    """Create the styled vector tile layers. Call on the main thread.
+
+    ``describe`` gets each layer and its archive URL before the styles, which
+    keep a copy of the layer's custom properties.
+    """
     warnings = list(prepared.warnings)
     layers: list[QgsMapLayer] = []
     for part in prepared.parts:
         layer = vector_tile_layer(server, part.archive, part.title)
+        if describe is not None:
+            describe(layer, part.archive.url)
         warnings.extend(add_styles(layer, part.styles, load_image))
         layers.append(layer)
     return layers, warnings

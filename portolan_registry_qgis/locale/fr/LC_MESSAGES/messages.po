@@ -298,6 +298,10 @@ msgstr "Choisissez {title} pour ajouter ou télécharger ces fichiers"
 msgid "Clear"
 msgstr "Effacer"
 
+#: portolan_registry_qgis/qgis_io/credit.py
+msgid "Collection"
+msgstr "Collection"
+
 #: portolan_registry_qgis/gui/registry_list.py
 #, python-brace-format
 msgid "Collection search is not available: {reason}"
@@ -332,6 +336,11 @@ msgid_plural "Copied the GDAL commands for a mosaic of {n} files."
 msgstr[0] "Les commandes GDAL d’une mosaïque de {n} fichier ont été copiées."
 msgstr[1] "Les commandes GDAL d’une mosaïque de {n} fichiers ont été copiées."
 
+#: portolan_registry_qgis/gui/window.py
+#, python-brace-format
+msgid "Copied the citation of {title}."
+msgstr "La citation de {title} a été copiée."
+
 #: portolan_registry_qgis/gui/sql_tab.py
 msgid "Copy SQL"
 msgstr "Copier le SQL"
@@ -347,6 +356,16 @@ msgstr "Copiez une commande GDAL équivalente à exécuter hors de QGIS."
 #: portolan_registry_qgis/gui/details.py
 msgid "Copy as GDAL command"
 msgstr "Copier comme commande GDAL"
+
+#: portolan_registry_qgis/gui/details.py
+msgid "Copy citation"
+msgstr "Copier la citation"
+
+#: portolan_registry_qgis/gui/details.py
+msgid "Copy the publisher, year, title, and link of this dataset as text, to cite it"
+msgstr ""
+"Copie l'éditeur, l'année, le titre et le lien de ce jeu de données sous "
+"forme de texte, pour le citer"
 
 #: portolan_registry_qgis/plugin.py
 #, python-brace-format
@@ -841,7 +860,7 @@ msgstr "{name} est restée vide. Son SQL du projet n’a pas été exécuté."
 msgid "Layers: {layers}"
 msgstr "Couches : {layers}"
 
-#: portolan_registry_qgis/core/facts.py
+#: portolan_registry_qgis/core/facts.py portolan_registry_qgis/qgis_io/credit.py
 msgid "License"
 msgstr "Licence"
 

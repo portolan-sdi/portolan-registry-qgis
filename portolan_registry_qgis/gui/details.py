@@ -500,6 +500,16 @@ class DetailsPanel(QScrollArea):
         self.details_box, details = section(_("Details"), "details")
         self.facts = _label(Qt.TextFormat.RichText)
         details.addWidget(self.facts)
+        # Hidden for a catalog, which is not one dataset.
+        self.cite = QToolButton()
+        self.cite.setText(_("Copy citation"))
+        self.cite.setIcon(theme_icon("mActionEditCopy"))
+        self.cite.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.cite.setAutoRaise(True)
+        self.cite.setToolTip(
+            _("Copy the publisher, year, title, and link of this dataset as text, to cite it")
+        )
+        self.cite.hide()
         # Hidden for a catalog without a registry ID, which the form needs.
         self.report = QToolButton()
         # Translators: {arrow} is an arrow that marks a link that leaves QGIS.
@@ -511,7 +521,12 @@ class DetailsPanel(QScrollArea):
             _("Tell the publisher about wrong or broken data in this dataset, on GitHub")
         )
         self.report.hide()
-        details.addWidget(self.report, 0, Qt.AlignmentFlag.AlignLeft)
+        links = QHBoxLayout()
+        links.setSpacing(6)
+        links.addWidget(self.cite)
+        links.addWidget(self.report)
+        links.addStretch(1)
+        details.addLayout(links)
         return self.details_box
 
     def _connect(self) -> None:
@@ -604,6 +619,7 @@ class DetailsPanel(QScrollArea):
         self._probing = False
         self.show_browser_link(link)
         self.report.hide()
+        self.cite.hide()
         self._shown += 1
         self._stop_items()
         self.items_filter.hide()
@@ -668,6 +684,7 @@ class DetailsPanel(QScrollArea):
         self.facts.setText(facts_html(document, publisher, size, self._muted(), link))
         self.show_browser_link(link)
         self.report.setVisible(catalog is not None and catalog.registered)
+        self.cite.setVisible(document.kind != "catalog")
         self.download_all.setToolTip(
             _("Download the files of {title} in the area").format(title=document.title)
         )
@@ -843,7 +860,7 @@ class DetailsPanel(QScrollArea):
             row = QTreeWidgetItem([row_text(entry)])
             row.setData(0, ROLE, entry.file)
             row.setData(0, BADGE_ROLE, _badge(entry.file))
-            row.setData(0, ITEM_ROW_ROLE, True)
+            row.setData(0, ITEM_ROW_ROLE, entry.document or True)
             self.assets.addTopLevelItem(row)
         self._add_more(listed[page:])
         self.mark_on_map()
@@ -882,6 +899,7 @@ class DetailsPanel(QScrollArea):
             else:
                 row.setData(0, ROLE, found)
                 row.setData(0, BADGE_ROLE, _badge(found))
+                row.setData(0, ITEM_ROW_ROLE, read)
             self.mark_on_map()
             self.fit_assets()
             self.state_changed.emit()
@@ -1100,6 +1118,24 @@ class DetailsPanel(QScrollArea):
             elif value.asset is not None:
                 assets.append(value.asset)
         return tiles, assets
+
+    def selected_tiles(self) -> tuple[Asset, ...]:
+        """Return the assets of the selected PMTiles files, which name their items."""
+        values = [row.data(0, ROLE) for row in self.assets.selectedItems()]
+        return tuple(
+            value.asset
+            for value in values
+            if isinstance(value, Loadable) and value.format == "pmtiles" and value.asset is not None
+        )
+
+    def selected_items(self) -> dict[str, Document]:
+        """Return the item of each selected item row, by the URL of its file."""
+        found = {}
+        for row in self.assets.selectedItems():
+            value, item = row.data(0, ROLE), row.data(0, ITEM_ROW_ROLE)
+            if isinstance(value, Loadable) and isinstance(item, Document):
+                found[value.href] = item
+        return found
 
     def scope(self) -> Scope:
         """Return the chosen scope, or Everything when the picker is hidden.

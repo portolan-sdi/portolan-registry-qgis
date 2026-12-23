@@ -31,6 +31,7 @@ from portolan_registry_qgis import plugin as plugin_module
 from portolan_registry_qgis.core import facts as facts_module
 from portolan_registry_qgis.core import loadable, parquet_query
 from portolan_registry_qgis.core import stac as stac_module
+from portolan_registry_qgis.core.credits import Dataset, credit_of
 from portolan_registry_qgis.core.format import human_size
 from portolan_registry_qgis.core.stac import Asset, read_document
 from portolan_registry_qgis.gui import details as details_module
@@ -59,6 +60,7 @@ from portolan_registry_qgis.qgis_io.items import find_items
 from portolan_registry_qgis.qgis_io.layers import PMTILES_PROPERTY
 from portolan_registry_qgis.qgis_io.log import Messages
 from portolan_registry_qgis.qgis_io.tileserver import TileServer, open_archive
+from tests.stac_builders import make_collection
 
 from .conftest import wait_for, write_tile_service
 
@@ -390,7 +392,9 @@ def test_add_csv_reads_its_header_off_the_main_thread(iface, server, catalog, mo
     tasks = tasks_module.TaskController(messages)
     loader = loading_module.Loader(None, iface, server, messages, tasks)
     href = f"{catalog['base']}/table/points.csv"
-    loader.add_asset(Asset("points", href, None, "text/csv", ("data",), None, None, "csv"))
+    document = read_document(make_collection("table"), f"{catalog['base']}/table/collection.json")
+    asset = Asset("points", href, None, "text/csv", ("data",), None, None, "csv")
+    loader.add_asset(Dataset(document, credit_of(document)), asset)
     wait_for(lambda: said, timeout=60)
     assert said[0].startswith("Added points.")
     assert on_main == [False]
@@ -1882,6 +1886,9 @@ def test_saved_project_rebuilds_the_mosaic(iface, catalog, tmp_path, monkeypatch
     plugin.initGui()
     hrefs = [f"{catalog['base']}/tiles/{key}/{key}.tif" for key in ("a", "b")]
     layer = mosaic.build_mosaic(hrefs, "tiles")
+    metadata = layer.metadata()
+    metadata.setRights(["Tile Survey"])
+    layer.setMetadata(metadata)
     project = QgsProject.instance()
     project.addMapLayer(layer)
     first = Path(layer.source())
@@ -1894,6 +1901,7 @@ def test_saved_project_rebuilds_the_mosaic(iface, catalog, tmp_path, monkeypatch
     (restored,) = project.mapLayers().values()
     wait_for(lambda: not mosaic.needs_rebuild(restored) and restored.isValid(), timeout=60)
     assert mosaic.sources(restored) == hrefs
+    assert restored.metadata().rights() == ["Tile Survey"]
     assert Path(restored.source()).is_file()
     assert restored.width() == 164
     plugin.unload()

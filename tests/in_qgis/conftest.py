@@ -319,6 +319,7 @@ def _tiles(root: Path) -> None:
         title="Test tiles",
         description="Two COG items.",
         license="CC-BY-4.0",
+        providers=[{"name": "Tile Survey", "roles": ["licensor"]}],
         extent={
             "spatial": {"bbox": [[11.0, 44.0, 12.64, 44.64]]},
             "temporal": {"interval": [[None, None]]},
@@ -686,6 +687,10 @@ def _build(root: Path) -> dict:
         title="Test points",
         description="Points along a line near Bologna.",
         license="CC-BY-4.0",
+        providers=[
+            {"name": "Mirror Inc", "roles": ["host"]},
+            {"name": "City of Bologna", "roles": ["producer"]},
+        ],
         extent={
             "spatial": {"bbox": [[11.0, 44.0, 13.0, 45.0]]},
             "temporal": {"interval": [[None, None]]},

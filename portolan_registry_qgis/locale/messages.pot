@@ -283,6 +283,10 @@ msgstr ""
 msgid "Clear"
 msgstr ""
 
+#: portolan_registry_qgis/qgis_io/credit.py
+msgid "Collection"
+msgstr ""
+
 #: portolan_registry_qgis/gui/registry_list.py
 #, python-brace-format
 msgid "Collection search is not available: {reason}"
@@ -317,6 +321,11 @@ msgid_plural "Copied the GDAL commands for a mosaic of {n} files."
 msgstr[0] ""
 msgstr[1] ""
 
+#: portolan_registry_qgis/gui/window.py
+#, python-brace-format
+msgid "Copied the citation of {title}."
+msgstr ""
+
 #: portolan_registry_qgis/gui/sql_tab.py
 msgid "Copy SQL"
 msgstr ""
@@ -331,6 +340,14 @@ msgstr ""
 
 #: portolan_registry_qgis/gui/details.py
 msgid "Copy as GDAL command"
+msgstr ""
+
+#: portolan_registry_qgis/gui/details.py
+msgid "Copy citation"
+msgstr ""
+
+#: portolan_registry_qgis/gui/details.py
+msgid "Copy the publisher, year, title, and link of this dataset as text, to cite it"
 msgstr ""
 
 #: portolan_registry_qgis/plugin.py
@@ -813,7 +830,7 @@ msgstr ""
 msgid "Layers: {layers}"
 msgstr ""
 
-#: portolan_registry_qgis/core/facts.py
+#: portolan_registry_qgis/core/facts.py portolan_registry_qgis/qgis_io/credit.py
 msgid "License"
 msgstr ""
 

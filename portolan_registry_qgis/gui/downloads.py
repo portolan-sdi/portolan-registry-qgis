@@ -12,7 +12,8 @@ from typing import TYPE_CHECKING, Any
 from qgis.core import QgsProject
 from qgis.PyQt.QtWidgets import QFileDialog, QMessageBox
 
-from portolan_registry_qgis.core import download, parquet_query
+from portolan_registry_qgis.core import download
+from portolan_registry_qgis.core.geoparquet import NO_GEOMETRY
 from portolan_registry_qgis.core.i18n import _, ngettext, number
 from portolan_registry_qgis.core.loadable import (
     parquet_name,
@@ -169,12 +170,12 @@ class Downloads:
         context = QgsProject.instance().transformContext()
         name = parquet_name(asset)
 
-        def write(task: Any) -> parquet_query.Written:
+        def write(task: Any) -> parquet_layer.Prepared:
             watch = parquet_layer.task_watch(task)
-            return write_clipped(asset, target, limits, context, watch).written
+            return write_clipped(asset, target, limits, context, watch)
 
         def done(result: object, error: BaseException | None) -> None:
-            if not isinstance(result, parquet_query.Written):
+            if not isinstance(result, parquet_layer.Prepared):
                 if parquet_layer.is_interrupt(error):
                     self._messages.info(_("Stopped the download of {name}.").format(name=name))
                 else:
@@ -182,12 +183,16 @@ class Downloads:
                         _("Could not write {path}: {error}").format(path=target, error=error)
                     )
                 return
+            features = result.written.features
+            notice = parquet_layer.whole_file_notice(limits, result, name)
+            if notice is not None and result.written.geometry_type != NO_GEOMETRY:
+                self._messages.warn(notice)
             wrote = ngettext(
                 "Wrote {n} feature of {name} to {path}.",
                 "Wrote {n} features of {name} to {path}.",
-                result.features,
+                features,
             )
-            self._messages.info(wrote.format(n=number(result.features), name=name, path=target))
+            self._messages.info(wrote.format(n=number(features), name=name, path=target))
 
         self._messages.info(
             _("Writing the features of {name} in the chosen area to {path}…").format(

@@ -20,6 +20,7 @@
 - PMTiles layers read their tiles from the Portolan tile service at `https://tiles.portolan-sdi.org` when it serves the archive. QGIS then reads no archive header or directory. Other archives read through the loopback server, as before. Set `PortolanRegistry/tile_service_url` to another service, or to an empty value to turn the service off.
 - **Add as one layer** uses less memory for a large stac-geoparquet mirror. For the 623,475 items of the Fields of the World `fr_2017` benchmark, the peak fell from 4.7 GB to 1.8 GB.
 - A background read no longer waits forever when QGIS drops its task from the queue. Before, on rare occasions, the window kept loading and showed no error.
+- **Load full data** for the map extent works when the map shows the whole world, as in an empty project. Before, it could stop with "Could not transform bounding box to target CRS", or leave out features near 180 degrees.
 - A search for the files of a collection says that no file lies in the chosen area. Before, it said "Could not list the files" and gave no reason.
 
 ## 0.4.0 - 2026-12-07

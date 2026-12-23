@@ -2309,3 +2309,27 @@ def test_an_index_that_the_kinds_reveal_lists_the_items(
     assert not details.dates_row.isHidden()
     wait_for(lambda: rows(details.assets)[-2:] == [ROW_A, ROW_B])
     window.disconnect_canvas()
+
+
+def test_the_window_says_when_the_map_does_not_fit_the_file(
+    iface, server, catalog, monkeypatch, asked
+):
+    monkeypatch.setattr(parquet_layer, "file_bbox", lambda *_args: None)
+    window = open_window(iface, server, catalog)
+    open_collection(window)
+    iface.canvas.setExtent(QgsRectangle(11, 44, 12, 45))
+    window.details.scope_picker.choose(MAP_VIEW)
+
+    def notices():
+        texts = [item.text() for item in iface.bar.items()]
+        return len([text for text in texts if "does not fit the CRS" in text])
+
+    window.details.load_button.click()
+    wait_for(lambda: QgsProject.instance().mapLayers(), timeout=60)
+    assert notices() == 1
+    iface.bar.clearWidgets()
+    window.details.download_all.trigger()
+    wait_for(lambda: any("Wrote 200" in item.text() for item in iface.bar.items()), timeout=60)
+    assert notices() == 1
+    assert asked
+    window.disconnect_canvas()

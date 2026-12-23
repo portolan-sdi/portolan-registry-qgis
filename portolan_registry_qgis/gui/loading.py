@@ -360,6 +360,10 @@ class Loader:
                 return
             # A table has no geometry, so the scope does not limit it.
             limited = in_scope and result.plan.has_geometry
+            notice = parquet_layer.whole_file_notice(limits, result, name)
+            if limited and notice is not None:
+                self._messages.warn(notice)
+                limited = False
             estimate = result.estimate or 0
             if estimate > CONFIRM_FEATURES and not self._confirm_features(
                 name, estimate, in_scope=limited, has_tiles=has_tiles

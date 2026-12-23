@@ -95,7 +95,8 @@ def item_files_in(
                     url=url, error=error
                 )
             )
-    return walked_files(collection.href, wanted, fetch_json, executor, cancelled)
+    how = Walk(MAX_DOCUMENTS, cancelled, executor)
+    return walked_files(collection.href, wanted, fetch_json, how, (names, globs))
 
 
 def _once(files: list[mirrors.ItemFile]) -> list[mirrors.ItemFile]:
@@ -148,7 +149,14 @@ class _Walked:
         if href is None:
             return
         self.found.setdefault(href, mirrors.ItemFile(href, item.bbox, item.start, item.end))
-        key = next((a.key for a in item.assets if a.href == href and not a.described), None)
+        key = next(
+            (
+                a.key
+                for a in item.assets
+                if a.href == href and a.format == "parquet" and not a.described
+            ),
+            None,
+        )
         if key is not None:
             self.unknown.setdefault(key, []).append(href)
 
@@ -157,20 +165,23 @@ def walked_files(
     start: str,
     wanted: Wanted,
     fetch_json: FetchJson,
-    executor: Executor | None = None,
-    cancelled: Callable[[], bool] | None = None,
+    how: Walk | None = None,
+    start_context: tuple[dict[str, tuple[str, ...]], tuple[str, ...]] | None = None,
 ) -> list[mirrors.ItemFile]:
     """Read every item below ``start`` and return the files of the ``wanted`` ones, once each.
 
     An item whose file is a stac-geoparquet index of items gives the files of its rows.
+    ``start_context`` gives the band names and the index globs of ``start``, when known.
     """
+    how = how or Walk(MAX_DOCUMENTS)
+    cancelled = how.cancelled
     failures: list[tuple[str, str]] = []
     walked = _Walked()
-    documents = walk(fetch_json, start, failures, Walk(MAX_DOCUMENTS, cancelled, executor))
+    documents = walk(fetch_json, start, failures, how)
     for count, document in enumerate(documents):
         if count == 0:
             # An item at ``start`` takes the band names and the index globs of its collection.
-            names, globs = _start_context(document, fetch_json)
+            names, globs = start_context or _start_context(document, fetch_json)
             walked.globs.update(dict.fromkeys(globs))
         else:
             names = dict(document.item_bands)
@@ -187,8 +198,15 @@ def walked_files(
     files = list(walked.found.values())
     if not (walked.indexes or walked.unknown) or not parquet_query.duckdb_status()[0]:
         return files
-    con = parquet_query.connection(parquet_layer.extension_directory())
-    among = _indexes_among(con, walked.unknown, cancelled)
+    import duckdb
+
+    try:
+        con = parquet_query.connection(parquet_layer.extension_directory())
+        among = _indexes_among(con, walked.unknown, cancelled)
+    except (duckdb.Error, OSError, ValueError) as error:
+        first = next(iter(walked.indexes), None) or next(iter(walked.unknown.values()))[0]
+        log(_("Could not read {url}: {error}").format(url=first, error=error))
+        return files
     urls = list(dict.fromkeys([*walked.indexes, *among]))
     kept = [file for file in files if file.href not in set(urls)]
     if urls and not (cancelled is not None and cancelled()):

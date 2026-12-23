@@ -1310,6 +1310,43 @@ def test_item_files_of_partition_indexes_skip_the_probe(catalog, monkeypatch):
     assert [file.href for file in walked] == [_tile(catalog, "b")]
 
 
+def _no_connection(*_args, **_kwargs):
+    msg = "A walk of COG items needs no DuckDB connection"
+    raise AssertionError(msg)
+
+
+def test_walked_cog_items_open_no_duckdb(catalog, monkeypatch):
+    monkeypatch.setattr(parquet_query, "connection", _no_connection)
+    href = f"{catalog['base']}/tiles/collection.json"
+    walked = mosaic.walked_files(href, Wanted(Everything()), fetch_json)
+    assert sorted(file.href for file in walked) == [_tile(catalog, "a"), _tile(catalog, "b")]
+
+
+def test_walked_indexes_keep_the_files_when_duckdb_fails(catalog, monkeypatch):
+    def broken(*_args, **_kwargs):
+        msg = "the extension host is blocked"
+        raise OSError(msg)
+
+    monkeypatch.setattr(parquet_query, "connection", broken)
+    href = f"{catalog['base']}/quarters/collection.json"
+    # The quarters keep their files in indexes, so the walk logs the error and gives none.
+    assert mosaic.walked_files(href, Wanted(Everything()), fetch_json) == []
+
+
+def test_an_item_at_the_start_reads_its_collection_once(catalog, monkeypatch):
+    monkeypatch.setattr(parquet_query, "duckdb_status", lambda: (False, None))
+    reads = []
+
+    def counted(href):
+        reads.append(href)
+        return fetch_json(href)
+
+    item_href = f"{catalog['base']}/quarters/quarter=2025.Q4/2025.Q4.json"
+    item = read_document(fetch_json(item_href), item_href)
+    mosaic.item_files_in(item, Wanted(Everything()), counted)
+    assert reads.count(f"{catalog['base']}/quarters/collection.json") == 1
+
+
 def _sample(layer, x, y):
     value, ok = layer.dataProvider().sample(QgsPointXY(x, y), 1)
     return value if ok else None

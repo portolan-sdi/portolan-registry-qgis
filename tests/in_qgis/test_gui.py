@@ -1643,8 +1643,9 @@ def test_the_bar_shows_a_task_share_and_the_time_left(iface, server, catalog, mo
     task = network.run_task("progress", work, lambda *_args: None)
     # The time left counts from the first report, which comes at 1000 s.
     monkeypatch.setattr(time, "monotonic", lambda: 1000.0)
+    # The task reports 10% before the bar follows it.
+    assert started.wait(10)
     tasks.follow(task, "Copying")
-    wait_for(started.is_set)
     wait_for(lambda: tasks.progress.format() == "Copying 10%")
     monkeypatch.setattr(time, "monotonic", lambda: 1010.0)
     step.set()

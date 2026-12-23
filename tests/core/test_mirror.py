@@ -166,26 +166,26 @@ def test_row_file():
     assets = json.dumps({"image": {"href": "./a.tif", "type": COG, "roles": ["data"]}})
     row = (11.0, 44.0, 11.64, 44.64, 0.0, 86400.0, assets, "[]", "a", None)
     items = {"a": f"{BASE}/a/a.json"}
-    found = mirror.row_file(row, url, Everything(), mirror.IndexContext(items))
+    found = mirror.row_file(row, url, Wanted(Everything()), mirror.IndexContext(items))
     assert found == mirror.ItemFile(
         f"{BASE}/a/a.tif",
         (11.0, 44.0, 11.64, 44.64),
         datetime(1970, 1, 1, tzinfo=UTC),
         datetime(1970, 1, 2, tzinfo=UTC),
     )
-    against_file = mirror.row_file(row, url, Everything())
+    against_file = mirror.row_file(row, url, Wanted(Everything()))
     assert against_file is not None
     assert against_file.href == f"{BASE}/a.tif"
     # A row out of the scope gives nothing. The query keeps rows across 180°.
-    assert mirror.row_file(row, url, EAST_AREA, mirror.IndexContext(items)) is None
+    assert mirror.row_file(row, url, Wanted(EAST_AREA), mirror.IndexContext(items)) is None
     # A row with no bbox numbers, no dates, and no ID stays, against the file.
     blank = (None, None, None, None, None, None, assets, "not json", None, None)
-    assert mirror.row_file(blank, url, EAST_AREA, mirror.IndexContext(items)) == mirror.ItemFile(
-        f"{BASE}/a.tif", None, None, None
-    )
+    assert mirror.row_file(
+        blank, url, Wanted(EAST_AREA), mirror.IndexContext(items)
+    ) == mirror.ItemFile(f"{BASE}/a.tif", None, None, None)
     assert (
         mirror.row_file(
-            (*row[:6], "[]", None, "a", None), url, Everything(), mirror.IndexContext(items)
+            (*row[:6], "[]", None, "a", None), url, Wanted(Everything()), mirror.IndexContext(items)
         )
         is None
     )
@@ -324,10 +324,10 @@ def test_row_file_takes_the_storage_schemes_of_the_index():
         }
     }
     url = f"{BASE}/items.parquet"
-    found = mirror.row_file(row, url, Everything(), mirror.IndexContext(schemes=schemes))
+    found = mirror.row_file(row, url, Wanted(Everything()), mirror.IndexContext(schemes=schemes))
     assert found is not None
     assert found.href == "https://data.source.coop/tge-labs/s2/a.tif"
-    plain = mirror.row_file(row, url, Everything())
+    plain = mirror.row_file(row, url, Wanted(Everything()))
     assert plain is not None
     assert plain.href == "https://tge-labs.s3.amazonaws.com/s2/a.tif"
     collection = read_document(
@@ -340,7 +340,7 @@ def test_row_file_of_a_nested_item_with_an_absolute_href():
     assets = json.dumps({"image": {"href": "https://y.test/a.tif", "type": COG, "roles": ["data"]}})
     row = (11.0, 44.0, 11.64, 44.64, None, None, assets, "[]", "a", None)
     found = mirror.row_file(
-        row, f"{BASE}/items.parquet", Everything(), mirror.IndexContext(nested=True)
+        row, f"{BASE}/items.parquet", Wanted(Everything()), mirror.IndexContext(nested=True)
     )
     assert found is not None
     assert found.href == "https://y.test/a.tif"
@@ -402,14 +402,8 @@ def test_item_href_takes_a_cog_then_a_single_geoparquet_file():
     assert mirror.item_href([parquet, _asset("a")]) == f"{BASE}/a.tif"
     assert mirror.item_href([glob, parquet]) == f"{BASE}/p.parquet"
     assert mirror.item_href([glob]) is None
-
-
-def test_split_files():
-    hrefs = [f"{BASE}/a.tif", f"{BASE}/b.parquet", f"{BASE}/c.tif?x=1"]
-    assert mirror.split_files(hrefs) == (
-        [f"{BASE}/a.tif", f"{BASE}/c.tif?x=1"],
-        [f"{BASE}/b.parquet"],
-    )
+    assert mirror.item_href([parquet, _asset("a")], tables=True) == f"{BASE}/p.parquet"
+    assert mirror.item_href([_asset("a")], tables=True) is None
 
 
 @pytest.mark.parametrize(("keep", "clause"), [(True, "TRUE"), (False, "FALSE")])
@@ -690,11 +684,6 @@ def test_item_href_stacks_the_red_green_and_blue_bands():
     assert mirror.item_href([_band("B04", "red"), _band("B03", "green")]) == f"{BASE}/B04.tif"
 
 
-def test_split_files_keeps_a_band_stack_with_the_cogs():
-    stack = f"{BASE}/r.tif\t{BASE}/g.tif\t{BASE}/b.tif"
-    assert mirror.split_files([stack, f"{BASE}/t.parquet"]) == ([stack], [f"{BASE}/t.parquet"])
-
-
 def test_row_file_reads_assets_stored_as_json_text():
     # The Sentinel-2 mosaics store each row's assets as a JSON string, which
     # to_json() returns as a quoted string.
@@ -707,7 +696,7 @@ def test_row_file_reads_assets_stored_as_json_text():
     row = (11.0, 44.0, 11.64, 44.64, None, None, text, json.dumps("[]"), "a", None)
     names = {"B02": ("blue",), "B03": ("green",), "B04": ("red",)}
     found = mirror.row_file(
-        row, f"{BASE}/items.parquet", Everything(), mirror.IndexContext(names=names)
+        row, f"{BASE}/items.parquet", Wanted(Everything()), mirror.IndexContext(names=names)
     )
     assert found is not None
     assert mirror.band_files(found.href) == [

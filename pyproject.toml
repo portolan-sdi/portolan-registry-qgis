@@ -165,6 +165,7 @@ ignore = [
 "portolan_registry_qgis/gui/window.py" = ["ANN401"]
 "portolan_registry_qgis/qgis_io/canvas.py" = ["ANN401"]
 "portolan_registry_qgis/qgis_io/log.py" = ["ANN401"]
+"portolan_registry_qgis/qgis_io/provider.py" = ["N802"]
 "tests/**/*.py" = [
     "ANN", # Mypy checks test types in the typing track.
     "S101", # assert is the point of a test
@@ -263,7 +264,7 @@ disallow_any_generics = false
 # PyQGIS, PyQt, and the GDAL bindings come with QGIS and are absent from the
 # uv environment, so mypy cannot read them.
 [[tool.mypy.overrides]]
-module = ["qgis.*", "osgeo.*", "PyQt5.*", "PyQt6.*"]
+module = ["qgis.*", "osgeo.*", "PyQt5.*", "PyQt6.*", "processing.*"]
 ignore_missing_imports = true
 
 # Without the PyQGIS stubs every Qt and QGIS base class resolves to Any. The
@@ -300,6 +301,16 @@ paths = ["portolan_registry_qgis", "tests", "scripts"]
 sort_by_size = true
 # Frameworks read these names, so the code never reads them itself.
 ignore_names = [
+    # QGIS calls these methods on a Processing provider and its algorithms.
+    "createInstance",
+    "displayName",
+    "helpUrl",
+    "initAlgorithm",
+    "loadAlgorithms",
+    "processAlgorithm",
+    "shortHelpString",
+    # QGIS shows this attribute of a metadata contact.
+    "organization",
     # http.server and socketserver read these class attributes and call these
     # methods on a request handler or a server.
     "protocol_version",
@@ -374,7 +385,7 @@ extend_exclude = [".claude", "scripts"]
 
 [tool.deptry.per_rule_ignores]
 # QGIS supplies these at runtime. They are not installable from PyPI.
-DEP001 = ["qgis", "osgeo", "PyQt5", "PyQt6"]
+DEP001 = ["qgis", "osgeo", "PyQt5", "PyQt6", "processing"]
 # The user installs DuckDB into QGIS's Python, and the plugin imports it
 # lazily (core/parquet_query.py). The dev group carries it for the tests.
 DEP004 = ["duckdb"]

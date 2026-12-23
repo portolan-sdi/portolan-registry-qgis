@@ -187,6 +187,19 @@ def file_bbox(
     return (rect.xMinimum(), rect.yMinimum(), rect.xMaximum(), rect.yMaximum())
 
 
+def whole_file_notice(limits: Limits, read: Planned | Prepared, name: str) -> str | None:
+    """Return the notice that the extent of ``limits`` did not clip ``read``, or None.
+
+    An SQL query takes no area, so it needs no notice.
+    """
+    if limits.extent is None or limits.area is not None or read.clip.bbox is not None:
+        return None
+    if read.query.sql is not None:
+        return None
+    text = _("The area of interest does not fit the CRS of {name}, so the load ignores it.")
+    return text.format(name=name)
+
+
 def file_area(
     area: str,
     file_crs: QgsCoordinateReferenceSystem,
@@ -224,14 +237,24 @@ def plan(
     ``duckdb.InterruptException`` and receives the estimate's progress. Raise
     DuckDBMissingError, GeoParquetError, or ValueError for a bad file or area.
     """
-    limits = limits or Limits()
     watch = watch or parquet_query.Watch()
+    planned = plan_uncounted(url, context, limits or Limits(), extension_dir, watch)
     con = parquet_query.connection(extension_dir)
-    described = describe(url, extension_dir, watch)
-    clip = clip_for(limits, described.crs, context)
-    planned = replace(described, clip=clip, query=limits.query)
     count = parquet_query.estimate(con, url, planned.plan, planned.rows, watch)
     return replace(planned, estimate=count)
+
+
+def plan_uncounted(
+    url: parquet_query.Source,
+    context: QgsCoordinateTransformContext,
+    limits: Limits,
+    extension_dir: str | None,
+    watch: parquet_query.Watch,
+) -> Planned:
+    """Return the ``plan`` of a load that asks no one, without the query that counts features."""
+    described = describe(url, extension_dir, watch)
+    clip = clip_for(limits, described.crs, context)
+    return replace(described, clip=clip, query=limits.query)
 
 
 def describe(
@@ -645,6 +668,15 @@ def close_session(project: QgsProject | None = None) -> None:
     for session in _own_sessions():
         with contextlib.suppress(OSError):
             session.rmdir()
+
+
+def discard_session() -> None:
+    """Delete this session's folder with its files. Call when a process without a window quits.
+
+    QGIS has deleted the project by then, so the function uses no QGIS object.
+    """
+    if _session is not None:
+        shutil.rmtree(_session, ignore_errors=True)
 
 
 def _newest(folder: Path) -> float:

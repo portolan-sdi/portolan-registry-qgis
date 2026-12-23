@@ -289,7 +289,9 @@ class Loader:
         source = asset.read_url
         name = parquet_name(asset)
         if source is None and dataset.document.children:
-            self._add_items(dataset, name, Wanted(scope, self.dates), limits, ITEM_TABLES)
+            self._add_items(
+                dataset, name, Wanted(scope, self.dates, tables=True), limits, ITEM_TABLES
+            )
             return
         if source is None:
             self._messages.warn(
@@ -482,6 +484,9 @@ class Loader:
         tables_only = kind == ITEM_TABLES
 
         def found(result: object, error: BaseException | None, *, cancelled: bool) -> None:
+            if tables_only and self._found_no_table(result, title, cancelled=cancelled):
+                self._tasks.finish(Busy.MOSAIC)
+                return
             picked = self._mosaic_files(
                 result,
                 error,
@@ -492,16 +497,8 @@ class Loader:
             files, label = (None, "") if picked is None else picked
             name = detail_name(title, label) if kind == ITEM_DETAIL else title
             cogs, tables = split_items(files or [])
-            if tables_only:
-                cogs = []
-            if files is None or not cogs:
+            if not cogs:
                 self._tasks.finish(Busy.MOSAIC)
-            if files and tables_only and not tables:
-                self._messages.info(
-                    _("No item of {title} in the chosen area has a GeoParquet file.").format(
-                        title=title
-                    )
-                )
             if tables and not cogs and duckdb_ready(self._parent):
                 credited = items_dataset(dataset, tables)
                 self._add_parquet_source(credited, items_source(tables, name), scope, limits)
@@ -530,23 +527,40 @@ class Loader:
         self,
         document: Document,
         scope: Scope,
-        on_files: Callable[[list[str]], None],
+        on_files: Callable[[list[str] | None], None],
         *,
         stack: str | None = None,
+        tables: bool = False,
     ) -> None:
         """List the files of the items of ``document`` in ``scope``, then give them to ``on_files``.
 
         With ``stack``, a stack of dates keeps its latest date, as in ``_mosaic_files``.
+        ``tables`` lists the GeoParquet files instead of the COGs. A search that fails or
+        stops gives None.
         """
         title = document.title
 
         def found(result: object, error: BaseException | None, *, cancelled: bool) -> None:
             self._tasks.finish(Busy.MOSAIC)
+            if tables and self._found_no_table(result, title, cancelled=cancelled):
+                on_files([])
+                return
             picked = self._mosaic_files(result, error, title, cancelled=cancelled, stack=stack)
-            if picked is not None:
-                on_files([file.href for file in picked[0]])
+            if picked is None:
+                on_files(None)
+                return
+            on_files([file.href for file in split_items(picked[0])[1 if tables else 0]])
 
-        self._walk_items(document, title, Wanted(scope, self.dates), found)
+        self._walk_items(document, title, Wanted(scope, self.dates, tables=tables), found)
+
+    def _found_no_table(self, result: object, title: str, *, cancelled: bool) -> bool:
+        """Return whether a complete search for GeoParquet files found none, and say so."""
+        if cancelled or result != []:
+            return False
+        self._messages.info(
+            _("No item of {title} in the chosen area has a GeoParquet file.").format(title=title)
+        )
+        return True
 
     def _mosaic_files(
         self,

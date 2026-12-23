@@ -61,6 +61,8 @@ from portolan_registry_qgis.qgis_io.tileserver import (
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator
 
+    from qgis.core import QgsCoordinateTransformContext
+
     from portolan_registry_qgis.core.stac import Asset, Document
 
 PMTILES_PROPERTY = "portolan/pmtiles_url"
@@ -220,6 +222,7 @@ def vector_tile_layer(
     server: TileServer,
     archive: Archive | ServedTiles,
     name: str,
+    context: QgsCoordinateTransformContext | None = None,
 ) -> QgsVectorTileLayer:
     """Return a vector tile layer that reads ``archive`` from the tile service, else through ``server``."""
     uri = QgsDataSourceUri()
@@ -232,7 +235,7 @@ def vector_tile_layer(
     if not layer.isValid():
         raise LayerError(_("QGIS could not open the tiles of {url}").format(url=archive.url))
     layer.setCustomProperty(PMTILES_PROPERTY, archive.url)
-    apply_bounds(layer, archive)
+    apply_bounds(layer, archive, context)
     return layer
 
 
@@ -241,18 +244,24 @@ def vector_tile_layer(
 _WEB_MERCATOR_LAT = 85.051129
 
 
-def apply_bounds(layer: QgsVectorTileLayer, archive: Archive | ServedTiles) -> None:
+def apply_bounds(
+    layer: QgsVectorTileLayer,
+    archive: Archive | ServedTiles,
+    context: QgsCoordinateTransformContext | None = None,
+) -> None:
     """Give ``layer`` the extent of ``archive``, so "Zoom to Layer" frames the data.
 
     Call this again after ``setDataSource``, which resets the extent to the
-    whole world. An archive without bounds keeps the world extent.
+    whole world. An archive without bounds keeps the world extent. ``context``
+    defaults to the project's, which only the main thread can read.
     """
     if archive.bounds is None:
         return
     west, south, east, north = archive.bounds
     south = max(south, -_WEB_MERCATOR_LAT)
     north = min(north, _WEB_MERCATOR_LAT)
-    transform = QgsCoordinateTransform(wgs84(), layer.crs(), QgsProject.instance())
+    context = context or QgsProject.instance().transformContext()
+    transform = QgsCoordinateTransform(wgs84(), layer.crs(), context)
     layer.setExtent(transform.transformBoundingBox(QgsRectangle(west, south, east, north)))
 
 
@@ -279,8 +288,7 @@ class PreparedTiles:
     """PMTiles archives read and styles split, ready to become layers.
 
     ``prepare_pmtiles`` builds this off the main thread, because reading an
-    archive header is a network request. ``build_pmtiles`` turns it into layers
-    on the main thread.
+    archive header is a network request. ``build_pmtiles`` turns it into layers.
     """
 
     parts: list[TilePart]
@@ -374,8 +382,9 @@ def build_pmtiles(
     prepared: PreparedTiles,
     load_image: Callable[[bytes], Any],
     describe: Callable[[QgsMapLayer, str], None] | None = None,
+    context: QgsCoordinateTransformContext | None = None,
 ) -> tuple[list[QgsMapLayer], list[str]]:
-    """Create the styled vector tile layers. Call on the main thread.
+    """Create the styled vector tile layers. Off the main thread, give ``context``.
 
     ``describe`` gets each layer and its archive URL before the styles, which
     keep a copy of the layer's custom properties.
@@ -383,7 +392,7 @@ def build_pmtiles(
     warnings = list(prepared.warnings)
     layers: list[QgsMapLayer] = []
     for part in prepared.parts:
-        layer = vector_tile_layer(server, part.archive, part.title)
+        layer = vector_tile_layer(server, part.archive, part.title, context)
         if describe is not None:
             describe(layer, part.archive.url)
         warnings.extend(add_styles(layer, part.styles, load_image))

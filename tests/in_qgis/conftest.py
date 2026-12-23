@@ -18,6 +18,7 @@ import time
 import uuid
 from http.server import SimpleHTTPRequestHandler
 from pathlib import Path
+from types import FrameType
 from typing import Any
 
 import pytest
@@ -109,7 +110,7 @@ def no_bookmarks():
 @pytest.fixture(autouse=True)
 def no_tile_service():
     """Turn the tile service off, so no test reads the live service unless it sets one."""
-    from portolan_registry_qgis.plugin import TILE_SERVICE_SETTING
+    from portolan_registry_qgis.qgis_io.settings import TILE_SERVICE_SETTING
 
     QgsSettings().setValue(TILE_SERVICE_SETTING, "")
     yield
@@ -150,6 +151,11 @@ def qgis_app():
     # Widgets that outlive the application crash the final garbage
     # collection, so collect them while Qt still exists.
     QgsProject.instance().clear()
+    # QGIS 3.34 leaks the error of a failed Processing tool, with the frame of its test.
+    # A raster layer in that frame would outlive GDAL and crash the interpreter.
+    for item in gc.get_objects():
+        if isinstance(item, FrameType) and item.f_code.co_name.startswith("test_"):
+            item.clear()
     gc.collect()
     app.processEvents()
     app.exitQgis()

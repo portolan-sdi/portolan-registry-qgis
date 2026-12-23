@@ -1,5 +1,5 @@
 ---
-source_sha256: f804a325ff1b349343eadc1a602af0e22dd9163475fa6ebe52a68c5ffaf7b32c
+source_sha256: 1f8f2525fdac5c194887e73b5123912173da375575dc6dc8a6b3be1ba6a4237d
 ---
 
 <!-- vale off -->
@@ -194,6 +194,32 @@ Un recurso GeoParquet particionado se descarga como cada archivo que coincide co
 La barra cuenta los bytes descargados cuando el catálogo da el tamaño de cada archivo, y si no, los archivos. Muestra el tiempo restante.
 
 El complemento guarda cada archivo en la carpeta que usted elige, en la misma ruta relativa que en el catálogo, así que la copia se abre como un catálogo STAC local. Después de cada descarga, el complemento verifica el archivo con su `file:checksum` cuando el catálogo lo da. Una segunda ejecución omite los archivos que ya están completos, así que reanuda una descarga interrumpida.
+
+## Usar las herramientas de Procesos
+
+El grupo **Portolan** de la caja de herramientas de Procesos tiene dos herramientas. Ambas funcionan en modelos, en procesos por lotes, en scripts de Python y en `qgis_process`, y no hace falta abrir la ventana Portolan Registry. **URL de la colección** es la dirección del archivo `collection.json`.
+
+**Cargar colección** (`portolan:loadcollection`) devuelve una colección como una sola capa. **Área de interés** limita GeoParquet y los archivos de teselas de imagen. QGIS lee enteros los demás formatos. Cuando una colección tiene varias fechas de las mismas teselas, la capa conserva la más reciente. Cuando una colección tiene varios archivos de un formato, como uno por cada estado, la herramienta carga el primero, y el registro da su nombre. En un modelo, desactive **Añadir la capa al proyecto** para usar la capa solo en el paso siguiente. `qgis_process` descarta sus capas al terminar, así que úsela allí dentro de un modelo que guarde un archivo.
+
+| Formato | Número | Resultado |
+|---|---|---|
+| Automático | 0 | Los datos completos o, si no los hay, las teselas vectoriales o el ráster |
+| Teselas vectoriales (PMTiles) | 1 | Una capa de teselas vectoriales con los estilos del editor |
+| Ráster (COG) | 2 | Una capa ráster. Las imágenes de muchos ítems se unen en un mosaico |
+| GeoParquet | 3 | Una capa vectorial que copia DuckDB |
+| FlatGeobuf, GeoJSON, CSV | 4, 5, 6 | Una capa vectorial, leída por HTTP |
+
+```python
+layer = processing.run(
+    "portolan:loadcollection",
+    {
+        "COLLECTION": "https://example.org/roads/collection.json",
+        "EXTENT": "11.2,11.4,44.4,44.6 [EPSG:4326]",
+    },
+)["OUTPUT"]
+```
+
+**Descargar colección** (`portolan:downloadcollection`) guarda en **Carpeta** una colección y todo lo que contiene, igual que **Descargar** en la ventana. Sus salidas cuentan los archivos que descargó, los que omitió y los que no pudo descargar. El registro da el motivo de cada archivo con error.
 
 ## Informar de un problema
 

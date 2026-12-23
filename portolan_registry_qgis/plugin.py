@@ -8,10 +8,10 @@ from typing import Any
 
 from qgis.core import (
     Qgis,
+    QgsApplication,
     QgsPathResolver,
     QgsProject,
     QgsRasterLayer,
-    QgsSettings,
     QgsVectorLayer,
     QgsVectorTileLayer,
 )
@@ -33,18 +33,22 @@ from portolan_registry_qgis.qgis_io.layers import (
 )
 from portolan_registry_qgis.qgis_io.log import LOG_TAG, log
 from portolan_registry_qgis.qgis_io.network import fetch_bytes, run_task
-from portolan_registry_qgis.qgis_io.tileserver import Archive, TileServer, TileService
+from portolan_registry_qgis.qgis_io.provider import PortolanProvider
+from portolan_registry_qgis.qgis_io.settings import browser_base, registry_url, tile_service
+from portolan_registry_qgis.qgis_io.tileserver import Archive, TileServer
 
 MENU = "&Portolan Registry"
-# A QGIS setting, so a user can point the plugin at a registry mirror.
-REGISTRY_URL_SETTING = "PortolanRegistry/registry_url"
-# A QGIS setting, so a user can point the browser links at a browser mirror.
-BROWSER_URL_SETTING = "PortolanRegistry/browser_url"
-# A QGIS setting for the tile service. An empty value turns the service off.
-TILE_SERVICE_SETTING = "PortolanRegistry/tile_service_url"
 _ICON = Path(__file__).parent / "icon.svg"  # i18n: skip
 # The first QGIS whose QgsPathResolver.setPathPreprocessor binding is safe.
 PATH_PREPROCESSOR_VERSION = 33600
+
+
+def _remove_stale() -> None:
+    """Delete the scratch files of earlier sessions."""
+    try:
+        parquet_layer.remove_stale()
+    except OSError as error:
+        log(_("Could not clean the scratch folder: {error}").format(error=error))
 
 
 class PortolanRegistryPlugin:
@@ -56,6 +60,7 @@ class PortolanRegistryPlugin:
         self.action: QAction | None = None
         self.bug_action: QAction | None = None
         self.window: Any = None
+        self.provider: PortolanProvider | None = None
         self._preprocessor: str | None = None
         self._warned_save = False
 
@@ -64,8 +69,19 @@ class PortolanRegistryPlugin:
         """Return the ID of the path preprocessor the plugin registered, or None."""
         return self._preprocessor
 
+    def initProcessing(self) -> None:
+        """Add the Portolan tools to Processing. ``qgis_process`` calls this without ``initGui``."""
+        if self.provider is None:
+            self.provider = PortolanProvider(self.server)
+            QgsApplication.processingRegistry().addProvider(self.provider)
+        if self.iface is None:
+            # qgis_process never calls unload, so the scratch files go when it quits.
+            _remove_stale()
+            QgsApplication.instance().aboutToQuit.connect(parquet_layer.discard_session)
+
     def initGui(self) -> None:
         """Create the menu entry and toolbar button. QGIS calls this on load."""
+        self.initProcessing()
         self.action = QAction(QIcon(str(_ICON)), "Portolan Registry", self.iface.mainWindow())
         self.action.setCheckable(True)
         self.action.setToolTip(_("Browse the Portolan registry"))
@@ -88,10 +104,7 @@ class PortolanRegistryPlugin:
         # unavailable layer, and _reconnect restores it.
         if Qgis.versionInt() >= PATH_PREPROCESSOR_VERSION:
             self._preprocessor = QgsPathResolver.setPathPreprocessor(parquet_layer.restore_path)
-        try:
-            parquet_layer.remove_stale()
-        except OSError as error:
-            log(_("Could not clean the scratch folder: {error}").format(error=error))
+        _remove_stale()
 
     def unload(self) -> None:
         """Remove everything initGui added. QGIS calls this on unload."""
@@ -119,6 +132,10 @@ class PortolanRegistryPlugin:
             self.iface.removePluginWebMenu(MENU, self.bug_action)
             self.bug_action.deleteLater()
             self.bug_action = None
+        if self.provider is not None:
+            # The registry deletes the provider.
+            QgsApplication.processingRegistry().removeProvider(self.provider)
+            self.provider = None
         self.server.stop()
         parquet_query.close()
         parquet_layer.close_session()
@@ -148,16 +165,9 @@ class PortolanRegistryPlugin:
 
     def _toggle(self, visible: bool) -> None:  # noqa: FBT001 - the toggled(bool) signal gives the value by position
         if self.window is None:
-            from portolan_registry_qgis.core.hrefs import BROWSER_URL
-            from portolan_registry_qgis.core.registry import REGISTRY_URL
             from portolan_registry_qgis.gui.window import RegistryWindow
 
-            settings = QgsSettings()
-            url = settings.value(REGISTRY_URL_SETTING, REGISTRY_URL, type=str)
-            browser = settings.value(BROWSER_URL_SETTING, BROWSER_URL, type=str)
-            self.window = RegistryWindow(
-                self.iface, self.server, url or REGISTRY_URL, browser or BROWSER_URL
-            )
+            self.window = RegistryWindow(self.iface, self.server, registry_url(), browser_base())
             self.window.visibility_changed.connect(self._window_visibility)
         self.window.setVisible(visible)
         if visible:
@@ -270,14 +280,6 @@ class PortolanRegistryPlugin:
                 log(str(failure))
 
         mosaic.start_vrt(_("Build the mosaic {name} again").format(name=name), hrefs, clip, done)
-
-
-def tile_service() -> TileService | None:
-    """Return the tile service that the QGIS settings name, or None when the setting is empty."""
-    from portolan_registry_qgis.core.tile_service import TILE_SERVICE_URL
-
-    url = QgsSettings().value(TILE_SERVICE_SETTING, TILE_SERVICE_URL, type=str)
-    return TileService(url) if url else None
 
 
 def _duckdb_ready_for(url: str) -> bool:

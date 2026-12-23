@@ -124,6 +124,31 @@ def test_run_task_reports_on_main_thread(catalog):
     assert isinstance(failures[0][1], NetworkError)
 
 
+def test_run_task_keeps_an_empty_result():
+    results: list[object] = []
+    run_task("empty", lambda _task: [], lambda result, _error: results.append(result))
+    wait_for(lambda: results)
+    assert results == [[]]
+
+
+def test_a_cancelled_task_with_a_false_result_is_cancelled():
+    """A checksum test returns False on a cancel, which must not look like a mismatch."""
+    ends: list[tuple[object, str]] = []
+    started = threading.Event()
+
+    def compare(task):
+        started.set()
+        while not task.isCanceled():
+            time.sleep(0.01)
+        return False
+
+    task = run_task("compare", compare, lambda result, error: ends.append((result, str(error))))
+    wait_for(started.is_set)
+    task.cancel()
+    wait_for(lambda: ends)
+    assert ends == [(None, "Cancelled")]
+
+
 def test_run_task_logs_an_error_in_its_callback(catalog, monkeypatch):
     # QGIS drops an exception in a task's finished handler. The failure goes
     # to the message log instead, so it does not pass in silence. QGIS 4
@@ -726,6 +751,17 @@ def test_remove_stale(tmp_path, monkeypatch):
     assert other.exists()
 
 
+def test_discard_session_deletes_the_files_of_this_process(tmp_path, monkeypatch):
+    session = tmp_path / "session-1-a"
+    session.mkdir()
+    (session / "copy.gpkg").touch()
+    monkeypatch.setattr(parquet_layer, "_session", session)
+    parquet_layer.discard_session()
+    assert not session.exists()
+    monkeypatch.setattr(parquet_layer, "_session", None)
+    parquet_layer.discard_session()
+
+
 def test_remove_stale_creates_nothing(tmp_path, monkeypatch):
     missing = tmp_path / "layers"
     monkeypatch.setattr(parquet_layer, "scratch_folder", lambda **_: missing)
@@ -1301,6 +1337,18 @@ def test_item_files_fall_back_to_the_walk(catalog, tiles):
     (mirror,) = tiles.assets
     broken = replace(tiles, assets=(replace(mirror, href=f"{catalog['base']}/tiles/gone.parquet"),))
     assert _hrefs(broken, Wanted(WEST_VIEW), fetch_json) == [_tile(catalog, "a")]
+
+
+def test_items_that_only_a_mirror_lists_need_that_mirror(catalog, tiles, monkeypatch):
+    (mirror,) = tiles.assets
+    unlinked = replace(tiles, children=())
+    assert len(_hrefs(unlinked, Wanted(WEST_VIEW), fetch_json)) == 1
+    gone = replace(mirror, href=f"{catalog['base']}/tiles/gone.parquet")
+    with pytest.raises(layers.LayerError, match=r"Could not read .*gone\.parquet"):
+        _hrefs(replace(unlinked, assets=(gone,)), Wanted(WEST_VIEW), fetch_json)
+    monkeypatch.setattr(parquet_query, "duckdb_status", lambda: (False, None))
+    with pytest.raises(layers.LayerError, match="needs DuckDB"):
+        _hrefs(unlinked, Wanted(WEST_VIEW), fetch_json)
 
 
 @pytest.fixture

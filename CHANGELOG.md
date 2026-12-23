@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The Processing toolbox has a **Portolan** group. **Load collection** returns a collection as a layer, limited to an area of interest, for models and scripts. **Download collection** saves a collection to a folder. Both work without the Portolan Registry window.
 - Each layer that the plugin adds has its title, description, license, publisher, and collection URL in **Layer Properties > Metadata**. The copyright decoration and print layouts show the publisher and the license. The publisher is the organization that made the data, not the host of the mirror.
 - **Copy citation** under **Details** copies the publisher, year, title, and URL of a dataset, or the citation that the publisher wrote.
 - Each layer records the files it reads, with the item ID, checksum, size, and update time of each file, in the custom properties `portolan/collection_url` and `portolan/source_files`.
@@ -18,6 +19,7 @@
 - PMTiles layers read their tiles from the Portolan tile service at `https://tiles.portolan-sdi.org` when it serves the archive. QGIS then reads no archive header or directory. Other archives read through the loopback server, as before. Set `PortolanRegistry/tile_service_url` to another service, or to an empty value to turn the service off.
 - **Add as one layer** uses less memory for a large stac-geoparquet mirror. For the 623,475 items of the Fields of the World `fr_2017` benchmark, the peak fell from 4.7 GB to 1.8 GB.
 - A background read no longer waits forever when QGIS drops its task from the queue. Before, on rare occasions, the window kept loading and showed no error.
+- A search for the files of a collection says that no file lies in the chosen area. Before, it said "Could not list the files" and gave no reason.
 
 ## 0.4.0 - 2026-12-07
 

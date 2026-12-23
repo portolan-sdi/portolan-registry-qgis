@@ -31,6 +31,7 @@ from portolan_registry_qgis.core.loadable import (
     only_items,
     parquet_name,
     parquet_to_clip,
+    pick_file,
     pick_targets,
     plan_summary,
     preview_fits,
@@ -477,6 +478,43 @@ def test_uses_preview_needs_an_overview_target_and_items():
     assert not uses_preview(document, None)
     assert not uses_preview(document, _file("pmtiles"))
     assert not uses_preview(document, _file("cog"))
+
+
+def test_pick_file():
+    def picked(document, wanted=None, *, duckdb_ok=True):
+        found = pick_file(document, wanted, duckdb_ok=duckdb_ok)
+        return found.format if found is not None else None
+
+    formats = {
+        "cog": "image/tiff; application=geotiff; profile=cloud-optimized",
+        "csv": "text/csv",
+        "parquet": "application/vnd.apache.parquet",
+    }
+    assets = {
+        key: {"href": f"./{key}", "type": media, "roles": ["data"]}
+        for key, media in formats.items()
+    }
+    document = _collection(assets=assets)
+    # The full data comes before the raster. GeoParquet needs DuckDB.
+    assert picked(document) == "parquet"
+    assert picked(document, duckdb_ok=False) == "csv"
+    assert picked(_collection(assets={"cog": assets["cog"]})) == "cog"
+    assert picked(document, "cog") == "cog"
+    assert picked(document, "geojson") is None
+    # HTTPS cannot list a glob, so another file takes its place.
+    glob = {**assets["parquet"], "href": "./year=*/part.parquet"}
+    assert picked(_collection(assets={"glob": glob, "csv": assets["csv"]})) == "csv"
+    assert picked(_collection(assets={"glob": glob})) == "parquet"
+    both = _collection(assets={"glob": glob, "one": assets["parquet"]})
+    chosen = pick_file(both, "parquet", duckdb_ok=True)
+    assert chosen is not None
+    assert chosen.href == f"{BASE}/parquet"
+    # The items hold the full detail of an overview.
+    links = [{"rel": "item", "href": "./a/a.json"}]
+    items = _collection(links=links, assets={"overview": OVERVIEW})
+    assert picked(items) is None
+    assert picked(items, "cog") is None
+    assert picked(_collection(assets={"overview": OVERVIEW})) == "cog"
 
 
 def test_preview_fits_up_to_the_zoom_limit():

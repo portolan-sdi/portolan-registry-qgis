@@ -36,6 +36,10 @@ def glob_lister(clip: list[Asset] | None = None) -> download.ListGlob | None:
     return list_glob
 
 
+class TargetError(OSError):
+    """The GeoPackage could not go to its place on the disk."""
+
+
 def clipped_target(folder: Path, asset: Asset, root: str) -> Path:
     """Return where the GeoPackage of ``asset`` goes in ``folder``, for a catalog at ``root``."""
     return folder / download.clipped_path(asset.glob or asset.href, root)
@@ -47,7 +51,7 @@ def write_clipped(
     limits: parquet_layer.Limits,
     context: QgsCoordinateTransformContext,
     watch: parquet_query.Watch,
-) -> parquet_query.Written:
+) -> parquet_layer.Prepared:
     """Write the features of ``asset`` within ``limits`` to ``target``. Safe off the main thread.
 
     The query of ``limits`` applies to ``limits.queried`` only. A file with
@@ -57,11 +61,13 @@ def write_clipped(
         limits = replace(limits, query=DEFAULT_QUERY)
     extension_dir = parquet_layer.extension_directory()
     source = asset.read_url or asset.href
-    planned = parquet_layer.plan(source, context, limits, extension_dir, watch)
+    planned = parquet_layer.plan_uncounted(source, context, limits, extension_dir, watch)
     prepared = parquet_layer.prepare(planned, extension_dir, watch)
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(prepared.path), str(target))
+    except OSError as error:
+        raise TargetError(str(error)) from error
     finally:
         parquet_layer.discard_path(prepared.path)
-    return prepared.written
+    return prepared

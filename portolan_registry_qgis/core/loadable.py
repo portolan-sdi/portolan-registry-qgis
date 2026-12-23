@@ -222,6 +222,22 @@ def pick_targets(loadable: tuple[Loadable, ...], *, duckdb_ok: bool) -> Targets:
     return Targets(first(loadable, VIEW_FORMATS), load)
 
 
+def pick_file(document: Document, wanted: str | None, *, duckdb_ok: bool) -> Loadable | None:
+    """Return the file that a load in the format ``wanted`` reads, or None for the files of the items.
+
+    Without ``wanted``, the full data comes first, then the file of View on
+    map. The items replace a preview, because they hold its full detail.
+    """
+    loadable = document.loadable()
+    if wanted is not None:
+        loadable = tuple(item for item in loadable if item.format == wanted)
+    # A glob that nothing can list gives way to another file.
+    readable = tuple(item for item in loadable if is_readable(item, document))
+    view, load = pick_targets(readable or loadable, duckdb_ok=duckdb_ok)
+    found = load or view
+    return None if uses_preview(document, found) else found
+
+
 def needs_probe(document: Document) -> tuple[str, ...]:
     """Return the GeoParquet files of ``document`` to read for their kind.
 

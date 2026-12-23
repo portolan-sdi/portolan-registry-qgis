@@ -170,7 +170,8 @@ class Downloads:
         name = parquet_name(asset)
 
         def write(task: Any) -> parquet_query.Written:
-            return write_clipped(asset, target, limits, context, parquet_layer.task_watch(task))
+            watch = parquet_layer.task_watch(task)
+            return write_clipped(asset, target, limits, context, watch).written
 
         def done(result: object, error: BaseException | None) -> None:
             if not isinstance(result, parquet_query.Written):

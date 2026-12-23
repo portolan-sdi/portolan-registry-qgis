@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING
 
 from qgis.PyQt.QtGui import QImage
 
-from portolan_registry_qgis.core import mirror
 from portolan_registry_qgis.core.credits import credit_of_items
 from portolan_registry_qgis.core.provenance import asset_files, document_files
 from portolan_registry_qgis.qgis_io import layers as layer_io
@@ -21,9 +20,9 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from qgis.core import QgsMapLayer, QgsRasterLayer, QgsVectorLayer
+    from qgis.core import QgsCoordinateTransformContext, QgsMapLayer, QgsRasterLayer, QgsVectorLayer
 
-    from portolan_registry_qgis.core import parquet_query
+    from portolan_registry_qgis.core import mirror, parquet_query
     from portolan_registry_qgis.core.credits import Credit, Dataset
     from portolan_registry_qgis.core.provenance import SourceFile
     from portolan_registry_qgis.core.stac import Asset
@@ -43,9 +42,7 @@ def split_items(
     files: list[mirror.ItemFile],
 ) -> tuple[list[mirror.ItemFile], list[mirror.ItemFile]]:
     """Split item files into COGs, with band stacks, and GeoParquet files."""
-    tables = set(mirror.split_files([file.href for file in files])[1])
-    cogs = [file for file in files if file.href not in tables]
-    return cogs, [file for file in files if file.href in tables]
+    return [file for file in files if not file.table], [file for file in files if file.table]
 
 
 def _sources(files: list[mirror.ItemFile]) -> tuple[SourceFile, ...]:
@@ -72,10 +69,12 @@ def tile_layers(
     prepared: layer_io.PreparedTiles,
     dataset: Dataset,
     listed: tuple[Asset, ...] = (),
+    context: QgsCoordinateTransformContext | None = None,
 ) -> tuple[list[QgsMapLayer], list[str]]:
     """Return the styled layers of the PMTiles in ``prepared``, and the style warnings.
 
-    ``listed`` holds the assets of the archives that belong to items.
+    ``listed`` holds the assets of the archives that belong to items. Off the
+    main thread, give the transform ``context``.
     """
     by_item = {asset.href: asset for asset in listed}
 
@@ -84,7 +83,7 @@ def tile_layers(
         files = asset_files(known) if known else document_files(dataset.document, [url])
         describe_layer(layer, dataset.credit, files)
 
-    return layer_io.build_pmtiles(server, prepared, QImage.fromData, describe)
+    return layer_io.build_pmtiles(server, prepared, QImage.fromData, describe, context)
 
 
 def file_layer(

@@ -56,16 +56,6 @@ def test_skipped_path_reads_back_the_path_of_a_gdal_message(path: str) -> None:
     assert mirror.skipped_path(f"Can't open {path}. Skipping it") == path
 
 
-@given(st.lists(st.one_of(strategies.files, strategies.folders.map("{}a.tif".format)), max_size=6))
-def test_split_files_divides_the_files_in_order(files: list[str]) -> None:
-    hrefs = [f"https://x.test/{name}" if "://" not in name else name for name in files]
-    cogs, tables = mirror.split_files(hrefs)
-    assert sorted(cogs + tables) == sorted(hrefs)
-    assert all(href.endswith(".parquet") for href in tables)
-    assert cogs == [href for href in hrefs if href in cogs]
-    assert tables == [href for href in hrefs if href in tables]
-
-
 # A few footprints and a few years, so stacks are common.
 footprints = st.sampled_from([(0.0, 0.0, 5.0, 5.0), (5.0, 0.0, 10.0, 5.0), None])
 years = st.one_of(st.none(), st.integers(2000, 2003))

@@ -25,7 +25,7 @@ from qgis.PyQt.QtWidgets import (
     QWidget,
 )
 
-from portolan_registry_qgis.core import mirror, parquet_query, registry
+from portolan_registry_qgis.core import parquet_query, registry
 from portolan_registry_qgis.core.bookmarks import Bookmark
 from portolan_registry_qgis.core.commands import mosaic_commands, ogr2ogr_command, translate_command
 from portolan_registry_qgis.core.credits import Dataset, credit_of
@@ -690,12 +690,17 @@ class RegistryWindow(QDialog):
         if scoped is None:
             return
 
-        def listed(hrefs: list[str]) -> None:
+        def listed(hrefs: list[str] | None) -> None:
             # New GeoParquet kinds replace the document with a copy of the same href.
-            if self._document is not None and self._document.href == document.href:
-                self.details.sql_tab.set_item_files(asset, hrefs)
+            if self._document is None or self._document.href != document.href:
+                return
+            if hrefs is not None and self._quiet_scope() != scoped[0]:
+                # The area changed during the search, so the tab asks for the new files.
+                self.details.sql_tab.scope_changed()
+                return
+            self.details.sql_tab.set_item_files(asset, hrefs)
 
-        self._loader.list_item_files(document, scoped[0], listed)
+        self._loader.list_item_files(document, scoped[0], listed, tables=True)
 
     def _map_moved(self) -> None:
         """Follow the map with the SQL of a map-view scope, and offer full detail of a preview."""
@@ -814,8 +819,9 @@ class RegistryWindow(QDialog):
             return
         clip = clip_wkt(scoped[0])
 
-        def listed(hrefs: list[str]) -> None:
-            cogs = mirror.split_files(hrefs)[0]
+        def listed(cogs: list[str] | None) -> None:
+            if cogs is None:
+                return
             if not cogs:
                 self.messages.info(
                     _("No COG of {title} lies in the chosen area.").format(title=document.title)

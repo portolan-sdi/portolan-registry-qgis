@@ -203,10 +203,10 @@ def test_listed_item_keeps_the_license_and_the_makers_of_its_row():
     blank = items.listed_item((*row, *credit, None, float("nan")), url, mirror.IndexContext())
     assert blank is not None
     assert blank.gsd is None
-    file = mirror.row_file((*row, *credit), url, Everything())
+    file = mirror.row_file((*row, *credit), url, Wanted(Everything()))
     assert file is not None
     assert file.terms == Terms(("Survey",), "CC-BY-NC-4.0", "https://x.test/terms", "By Survey")
-    bare = mirror.row_file((*row[:7], "[]", *row[8:], None, None, None), url, Everything())
+    bare = mirror.row_file((*row[:7], "[]", *row[8:], None, None, None), url, Wanted(Everything()))
     assert bare is not None
     assert bare.terms is None
 

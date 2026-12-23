@@ -102,6 +102,8 @@ class ItemFile:
     end: datetime | None
     # A record of the file, or of each band file of a stack.
     sources: tuple[SourceFile, ...] = field(default=(), compare=False)
+    # A GeoParquet file, as its media type or its URL says. Other files are COGs.
+    table: bool = field(default=False, compare=False)
     # The makers and the license that the item states, or None.
     terms: Terms | None = field(default=None, compare=False)
 
@@ -186,15 +188,19 @@ def rgb_source(cogs: Iterable[Asset], names: Mapping[str, tuple[str, ...]]) -> s
 
 
 def item_href(
-    assets: Iterable[Asset], names: Mapping[str, tuple[str, ...]] | None = None
+    assets: Iterable[Asset],
+    names: Mapping[str, tuple[str, ...]] | None = None,
+    *,
+    tables: bool = False,
 ) -> str | None:
     """Return the source "Add as one layer" reads from an item.
 
     A ``visual`` COG comes first, then a red, green, and blue stack, then the
     first COG, then a single GeoParquet file. ``names`` maps asset keys to band names.
+    ``tables`` leaves out the COGs.
     """
     data = only_data(assets)
-    cogs = [asset for asset in data if asset.format == "cog"]
+    cogs = [asset for asset in data if asset.format == "cog" and not tables]
     visual = next((asset.href for asset in cogs if "visual" in asset.roles), None)
     found = visual or rgb_source(cogs, names or {}) or cog_href(cogs)
     if found is not None:
@@ -204,10 +210,9 @@ def item_href(
     )
 
 
-def split_files(hrefs: list[str]) -> tuple[list[str], list[str]]:
-    """Split item sources into COGs, with band stacks, and GeoParquet files."""
-    tables = [href for href in hrefs if asset_format(band_files(href)[0], None) == "parquet"]
-    return [href for href in hrefs if href not in set(tables)], tables
+def is_table(href: str, assets: Iterable[Asset]) -> bool:
+    """Return whether the source ``href`` of an item is a GeoParquet file of its ``assets``."""
+    return any(asset.href == href and asset.format == "parquet" for asset in assets)
 
 
 def _covering(plan: ReadPlan) -> Covering | None:
@@ -482,7 +487,7 @@ def listed_files(
         result = cursor.execute(sql, [urls, *params])
         while rows := result.fetchmany(_BATCH_ROWS):
             for *row, source in rows:
-                file = row_file(tuple(row), source, wanted.scope, context or IndexContext())
+                file = row_file(tuple(row), source, wanted, context)
                 if file is not None:
                     found.setdefault(file.href, file)
     return list(found.values())
@@ -503,7 +508,7 @@ def row_bbox(corners: list[Any]) -> Bbox | None:
 
 
 def row_file(
-    row: tuple[Any, ...], url: str, scope: Scope, context: IndexContext | None = None
+    row: tuple[Any, ...], url: str, wanted: Wanted, context: IndexContext | None = None
 ) -> ItemFile | None:
     """Return the file of one row of ``mirror_query``, or None to skip the row.
 
@@ -513,15 +518,15 @@ def row_file(
     context = context or IndexContext()
     *corners, start, end, assets, links, item_id, updated = row[:10]
     box = row_bbox(corners)
-    if not scopes.intersects(box, scope):
+    if not scopes.intersects(box, wanted.scope):
         return None
     base, raw = row_item(assets, links, item_id, url, context)
     found = assets_of(raw, base or url)
-    href = item_href(found, context.names)
+    href = item_href(found, context.names, tables=wanted.tables)
     if href is None:
         return None
     # A nested item can sit in any folder, so the mirror file is no safe base.
-    moved = item_href(assets_of(raw, urljoin(url, "nested/")), context.names)
+    moved = item_href(assets_of(raw, urljoin(url, "nested/")), context.names, tables=wanted.tables)
     if base is None and context.nested and moved != href:
         raise UnresolvedHrefError(_("The mirror gives no item URL for its relative file hrefs"))
     sources = source_files(
@@ -536,6 +541,7 @@ def row_file(
         from_epoch(start),
         from_epoch(end),
         sources,
+        is_table(href, found),
         _row_terms(links, row[10:], base or url),
     )
 

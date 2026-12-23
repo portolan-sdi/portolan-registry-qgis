@@ -43,10 +43,14 @@ Scope = Everything | MapView | Area
 
 @dataclass(frozen=True)
 class Wanted:
-    """The items to find: those in ``scope`` and in ``dates``."""
+    """The items to find: those in ``scope`` and in ``dates``.
+
+    ``tables`` takes the GeoParquet file of an item that has a COG too.
+    """
 
     scope: Scope
     dates: DateRange | None = None
+    tables: bool = False
 
 
 def bbox_of(scope: Scope) -> Bbox | None:

@@ -189,6 +189,32 @@ The bar counts the bytes downloaded when the catalog gives the size of every fil
 
 The plugin saves each file in the folder you pick, at the same relative path as in the catalog, so the copy opens as a local STAC catalog. After each download, the plugin checks the file against its `file:checksum` when the catalog gives one. A second run skips files that are already complete, so it resumes an interrupted download.
 
+## Use the Processing tools
+
+The **Portolan** group of the Processing toolbox has two tools. Both work in models, in batch runs, in Python scripts, and in `qgis_process`, and the Portolan Registry window does not have to be open. **Collection URL** is the address of the `collection.json` file.
+
+**Load collection** (`portolan:loadcollection`) returns a collection as one layer. **Area of interest** limits GeoParquet and the files of image tiles. QGIS reads the other formats whole. When a collection has several dates of the same tiles, the layer keeps the latest. When a collection has several files of one format, such as one for each state, the tool loads the first, and the log gives its name. In a model, turn off **Add the layer to the project** to keep the layer for the next step only. `qgis_process` drops its layers when it ends, so use this tool there inside a model that saves a file.
+
+| Format | Number | Result |
+|---|---|---|
+| Automatic | 0 | The full data, else the vector tiles or the raster |
+| Vector tiles (PMTiles) | 1 | A vector tile layer with the publisher's styles |
+| Raster (COG) | 2 | A raster layer. The images of many items join as one mosaic |
+| GeoParquet | 3 | A vector layer that DuckDB copies |
+| FlatGeobuf, GeoJSON, CSV | 4, 5, 6 | A vector layer, read over HTTP |
+
+```python
+layer = processing.run(
+    "portolan:loadcollection",
+    {
+        "COLLECTION": "https://example.org/roads/collection.json",
+        "EXTENT": "11.2,11.4,44.4,44.6 [EPSG:4326]",
+    },
+)["OUTPUT"]
+```
+
+**Download collection** (`portolan:downloadcollection`) saves a collection and everything below it to **Folder**, as **Download** in the window does. Its outputs count the files that it downloaded, skipped, and could not download. The log gives the reason for each file that failed.
+
 ## Report a problem
 
 **Report a problem ↗** at the end of **Details** opens the registry's dataset problem form on GitHub. The form arrives with the catalog ID, the STAC document and its browser page, the date of today, and the plugin and QGIS versions. Choose the kind of problem, then say what is wrong, how you found it, and why it matters. The registry then mails the person who registered the catalog. The plugin sends nothing itself. The button shows only for a catalog that has an ID in the registry.

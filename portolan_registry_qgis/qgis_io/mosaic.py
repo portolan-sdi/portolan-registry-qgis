@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from osgeo import gdal, ogr
-from qgis.core import QgsProviderRegistry, QgsRasterLayer
+from qgis.core import Qgis, QgsProviderRegistry, QgsRasterLayer
 
 from portolan_registry_qgis.core import mirror as mirrors
 from portolan_registry_qgis.core import parquet_query
@@ -74,11 +74,14 @@ def item_files_in(
     """Return the file of each ``wanted`` item below ``collection``: its COG, else its GeoParquet.
 
     The stac-geoparquet files of items answer through DuckDB when they can.
-    Else the function walks the items at any depth. Safe off the main thread.
+    Else the function walks the items at any depth. Raise LayerError when only
+    the files could list the items. Safe off the main thread.
     """
     context = _start_context(collection, fetch_json)
     start = with_schemes(collection, context.schemes)
     indexes = mirrors.mirror_hrefs(with_index_globs(start, context.globs))
+    # Without a link to an item, a walk finds nothing, whatever the area holds.
+    alone = start.kind != "item" and not start.children
     if indexes and parquet_query.duckdb_status()[0]:
         import duckdb
 
@@ -93,11 +96,17 @@ def item_files_in(
         except (duckdb.Error, OSError, ValueError) as error:
             if cancelled is not None and cancelled():
                 return []
+            if alone:
+                message = _("Could not read {url}: {error}").format(url=url, error=error)
+                raise LayerError(message) from error
             log(
                 _("Could not read {url}, so the plugin reads each item: {error}").format(
                     url=url, error=error
-                )
+                ),
+                Qgis.MessageLevel.Info,
             )
+    elif indexes and alone:
+        raise LayerError(_("QGIS needs DuckDB to read the list of the items"))
     how = Walk(MAX_DOCUMENTS, cancelled, executor, schemes=context.schemes)
     return walked_files(collection.href, wanted, fetch_json, how, context)
 
@@ -160,11 +169,14 @@ class _Walked:
         for url in mirrors.mirror_hrefs(item):
             self.indexes.append(url)
             self.schemes[url] = item.storage
-        href = mirrors.item_href(item.assets, self.bands)
+        href = mirrors.item_href(item.assets, self.bands, tables=wanted.tables)
         if href is None:
             return
         sources = source_files(mirrors.band_files(href), item.assets)
-        file = mirrors.ItemFile(href, item.bbox, item.start, item.end, sources, terms_of(item))
+        table = mirrors.is_table(href, item.assets)
+        file = mirrors.ItemFile(
+            href, item.bbox, item.start, item.end, sources, table, terms_of(item)
+        )
         self.found.setdefault(href, file)
         key = next(
             (
@@ -206,6 +218,7 @@ def walked_files(
     failures: list[tuple[str, str]] = []
     walked = _Walked()
     documents = walk(fetch_json, start, failures, how)
+    count = 0
     for count, document in enumerate(documents):
         if count == 0:
             # An item at ``start`` takes the context of its collection.
@@ -216,6 +229,12 @@ def walked_files(
         else:
             walked.bands.update(dict(document.item_bands))
             walked.add(document, wanted)
+    if count + 1 + len(failures) >= how.max_documents:
+        log(
+            _("Read the first {n} documents below {start}, and left out the rest.").format(
+                n=number(how.max_documents), start=start
+            )
+        )
     if failures:
         log(
             ngettext(

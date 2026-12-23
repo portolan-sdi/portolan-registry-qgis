@@ -33,6 +33,7 @@ from portolan_registry_qgis.core import loadable, parquet_query
 from portolan_registry_qgis.core import stac as stac_module
 from portolan_registry_qgis.core.credits import Dataset, credit_of
 from portolan_registry_qgis.core.format import human_size
+from portolan_registry_qgis.core.scope import Everything
 from portolan_registry_qgis.core.stac import Asset, read_document
 from portolan_registry_qgis.gui import details as details_module
 from portolan_registry_qgis.gui import downloads as downloads_module
@@ -46,11 +47,6 @@ from portolan_registry_qgis.gui.details import SETTINGS_GROUP
 from portolan_registry_qgis.gui.scope import EVERYTHING, FROM_LAYER, MAP_VIEW
 from portolan_registry_qgis.gui.widgets import BADGE_ROLE, ON_MAP_ROLE, ROLE
 from portolan_registry_qgis.gui.window import RegistryWindow
-from portolan_registry_qgis.plugin import (
-    BROWSER_URL_SETTING,
-    REGISTRY_URL_SETTING,
-    TILE_SERVICE_SETTING,
-)
 from portolan_registry_qgis.qgis_io import layers as layer_io
 from portolan_registry_qgis.qgis_io import mosaic, network, parquet_layer
 from portolan_registry_qgis.qgis_io.canvas import PREVIEW_OF, PREVIEW_TITLE
@@ -59,6 +55,11 @@ from portolan_registry_qgis.qgis_io.downloader import DownloadJob
 from portolan_registry_qgis.qgis_io.items import find_items
 from portolan_registry_qgis.qgis_io.layers import PMTILES_PROPERTY
 from portolan_registry_qgis.qgis_io.log import Messages
+from portolan_registry_qgis.qgis_io.settings import (
+    BROWSER_URL_SETTING,
+    REGISTRY_URL_SETTING,
+    TILE_SERVICE_SETTING,
+)
 from portolan_registry_qgis.qgis_io.tileserver import TileServer, open_archive
 from tests.stac_builders import make_collection
 
@@ -2026,13 +2027,41 @@ def test_the_thumbnail_shows_when_the_kinds_change(iface, server, catalog, monke
     window.disconnect_canvas()
 
 
+def test_a_search_for_tables_says_when_the_items_hold_cogs_only(iface, server, catalog):
+    window = open_item_files(iface, server, catalog)
+    loader = loading_module.Loader(window, iface, server, window.messages, window.tasks)
+    dataset = window.dataset(window.document)
+    listed: list[list[str] | None] = []
+    loader.list_item_files(window.document, Everything(), listed.append, tables=True)
+    wait_for(lambda: listed)
+    assert listed == [[]]
+    assert "has a GeoParquet file" in iface.bar.currentItem().text()
+    loader.list_item_files(window.document, Everything(), listed.append, tables=True)
+    window.tasks.stop()
+    wait_for(lambda: len(listed) == 2)
+    assert listed[1] is None
+    iface.bar.clearWidgets()
+    media = "application/vnd.apache.parquet"
+    glob = {"href": "./*/part.parquet", "type": media, "roles": ["data"]}
+    raw = network.fetch_json(window.document.href)
+    assert isinstance(raw, dict)
+    raw["assets"] = {"glob": glob}
+    document = read_document(raw, window.document.href)
+    (asset,) = document.assets
+    dataset = dataclasses.replace(dataset, document=document)
+    loader.add_parquet(dataset, asset, Everything(), parquet_layer.Limits())
+    wait_for(lambda: iface.bar.currentItem() and not window.tasks.is_busy())
+    assert "has a GeoParquet file" in iface.bar.currentItem().text()
+    window.disconnect_canvas()
+
+
 def test_the_sql_files_arrive_when_the_kinds_change(iface, server, catalog, monkeypatch):
     window = open_item_files(iface, server, catalog)
     pending = []
     monkeypatch.setattr(
         loading_module.Loader,
         "list_item_files",
-        lambda _self, _document, _scope, on_files, **_kwargs: pending.append(on_files),
+        lambda _self, _document, _scope, on_files, *, tables: pending.append((on_files, tables)),
     )
     given = []
     monkeypatch.setattr(
@@ -2043,8 +2072,38 @@ def test_the_sql_files_arrive_when_the_kinds_change(iface, server, catalog, monk
     assert len(pending) == 1
     # The window marks the GeoParquet kinds in a copy while the walk runs.
     monkeypatch.setattr(window, "_document", dataclasses.replace(window.document))
-    pending[0](["https://example.com/a.parquet"])
+    on_files, tables = pending[0]
+    # An item with a COG gives its GeoParquet file too.
+    assert tables
+    on_files(["https://example.com/a.parquet"])
     assert given == [["https://example.com/a.parquet"]]
+    window.disconnect_canvas()
+
+
+def test_a_search_for_files_that_ends_after_the_area_changed_runs_again(
+    iface, server, catalog, monkeypatch
+):
+    window = open_item_files(iface, server, catalog)
+    tab = window.details.sql_tab
+    window.details.scope_picker.choose(EVERYTHING)
+    pending, given, asked = [], [], []
+    monkeypatch.setattr(
+        loading_module.Loader,
+        "list_item_files",
+        lambda _self, _document, _scope, on_files, *, tables: pending.append(on_files),
+    )
+    monkeypatch.setattr(tab, "set_item_files", lambda asset, hrefs: given.append(hrefs))
+    asset = next(asset for asset in window.document.assets if asset.format == "parquet")
+    tab.files_needed.emit(asset)
+    window.details.scope_picker.choose(MAP_VIEW)
+    monkeypatch.setattr(tab, "scope_changed", lambda: asked.append(True))
+    pending[0](["https://example.com/a.parquet"])
+    assert given == []
+    assert asked == [True]
+    # Cancel gives no list. The search then stays stopped.
+    pending[0](None)
+    assert given == [None]
+    assert asked == [True]
     window.disconnect_canvas()
 
 

@@ -1,5 +1,5 @@
 ---
-source_sha256: f804a325ff1b349343eadc1a602af0e22dd9163475fa6ebe52a68c5ffaf7b32c
+source_sha256: 1f8f2525fdac5c194887e73b5123912173da375575dc6dc8a6b3be1ba6a4237d
 ---
 
 <!-- vale off -->
@@ -194,6 +194,32 @@ Une ressource GeoParquet partitionnée se télécharge sous la forme de chaque f
 La barre compte les octets téléchargés quand le catalogue donne la taille de chaque fichier, et sinon les fichiers. Elle montre le temps restant.
 
 L'extension enregistre chaque fichier dans le dossier que vous choisissez, au même chemin relatif que dans le catalogue, donc la copie s'ouvre comme un catalogue STAC local. Après chaque téléchargement, l'extension vérifie le fichier avec sa `file:checksum` quand le catalogue en donne une. Une seconde exécution ignore les fichiers déjà complets, donc elle reprend un téléchargement interrompu.
+
+## Utiliser les outils de traitement
+
+Le groupe **Portolan** de la boîte à outils de traitements contient deux outils. Les deux fonctionnent dans les modèles, dans les traitements par lot, dans les scripts Python et dans `qgis_process`, et il n'est pas nécessaire d'ouvrir la fenêtre Portolan Registry. **URL de la collection** est l'adresse du fichier `collection.json`.
+
+**Charger une collection** (`portolan:loadcollection`) renvoie une collection en une seule couche. **Zone d'intérêt** limite le GeoParquet et les fichiers de tuiles d'image. QGIS lit les autres formats en entier. Lorsqu'une collection a plusieurs dates des mêmes tuiles, la couche garde la plus récente. Lorsqu'une collection a plusieurs fichiers d'un même format, par exemple un par État, l'outil charge le premier, et le journal donne son nom. Dans un modèle, désactivez **Ajouter la couche au projet** pour garder la couche pour l'étape suivante seulement. `qgis_process` supprime ses couches à la fin, donc utilisez-y cet outil dans un modèle qui enregistre un fichier.
+
+| Format | Numéro | Résultat |
+|---|---|---|
+| Automatique | 0 | Les données complètes, sinon les tuiles vectorielles ou le raster |
+| Tuiles vectorielles (PMTiles) | 1 | Une couche de tuiles vectorielles avec les styles de l'éditeur |
+| Raster (COG) | 2 | Une couche raster. Les images de plusieurs items forment une mosaïque |
+| GeoParquet | 3 | Une couche vectorielle copiée par DuckDB |
+| FlatGeobuf, GeoJSON, CSV | 4, 5, 6 | Une couche vectorielle, lue par HTTP |
+
+```python
+layer = processing.run(
+    "portolan:loadcollection",
+    {
+        "COLLECTION": "https://example.org/roads/collection.json",
+        "EXTENT": "11.2,11.4,44.4,44.6 [EPSG:4326]",
+    },
+)["OUTPUT"]
+```
+
+**Télécharger une collection** (`portolan:downloadcollection`) enregistre dans **Dossier** une collection et tout ce qu'elle contient, comme **Télécharger** dans la fenêtre. Ses sorties comptent les fichiers téléchargés, ignorés et en échec. Le journal donne la raison de chaque échec.
 
 ## Signaler un problème
 

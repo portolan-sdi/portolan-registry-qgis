@@ -79,6 +79,10 @@ msgstr ""
 "Ajouter en une seule couche les fichiers en détail complet de {title} pour "
 "la zone à l'écran."
 
+#: portolan_registry_qgis/qgis_io/provider.py
+msgid "Add the layer to the project"
+msgstr "Ajouter la couche au projet"
+
 #: portolan_registry_qgis/gui/loading.py
 msgid "Add the mosaic?"
 msgstr "Ajouter la mosaïque ?"
@@ -186,8 +190,13 @@ msgid "Any"
 msgstr "Tous"
 
 #: portolan_registry_qgis/gui/details.py
+#: portolan_registry_qgis/qgis_io/provider.py
 msgid "Area of interest"
 msgstr "Zone d'intérêt"
+
+#: portolan_registry_qgis/qgis_io/provider.py
+msgid "Automatic"
+msgstr "Automatique"
 
 #. The symbol for bytes in a file size. French writes "o", for octet.
 #: portolan_registry_qgis/core/format.py
@@ -229,6 +238,7 @@ msgstr "Annuler"
 
 #. Why a file did not download. The user cancelled it.
 #. Why a task stopped. The user cancelled it.
+#: portolan_registry_qgis/qgis_io/blocking.py
 #: portolan_registry_qgis/qgis_io/downloader.py
 #: portolan_registry_qgis/qgis_io/mosaic.py
 #: portolan_registry_qgis/qgis_io/network.py
@@ -299,8 +309,13 @@ msgid "Clear"
 msgstr "Effacer"
 
 #: portolan_registry_qgis/qgis_io/credit.py
+#: portolan_registry_qgis/qgis_io/provider.py
 msgid "Collection"
 msgstr "Collection"
+
+#: portolan_registry_qgis/qgis_io/provider.py
+msgid "Collection URL"
+msgstr "URL de la collection"
 
 #: portolan_registry_qgis/gui/registry_list.py
 #, python-brace-format
@@ -340,6 +355,13 @@ msgstr[1] "Les commandes GDAL d’une mosaïque de {n} fichiers ont été copié
 #, python-brace-format
 msgid "Copied the citation of {title}."
 msgstr "La citation de {title} a été copiée."
+
+#: portolan_registry_qgis/qgis_io/blocking.py
+#, python-brace-format
+msgid "Copied {n} feature."
+msgid_plural "Copied {n} features."
+msgstr[0] "{n} entité copiée."
+msgstr[1] "{n} entités copiées."
 
 #: portolan_registry_qgis/gui/sql_tab.py
 msgid "Copy SQL"
@@ -436,6 +458,7 @@ msgid "Could not find the full-detail files of {title}: {error}"
 msgstr "Impossible de trouver les fichiers en détail complet de {title} : {error}"
 
 #: portolan_registry_qgis/gui/loading.py
+#: portolan_registry_qgis/qgis_io/blocking.py
 #, python-brace-format
 msgid "Could not list the files of {title}: {error}"
 msgstr "Impossible de lister les fichiers de {title} : {error}"
@@ -472,6 +495,7 @@ msgstr ""
 "rechargez."
 
 #: portolan_registry_qgis/gui/registry_list.py
+#: portolan_registry_qgis/qgis_io/blocking.py
 #, python-brace-format
 msgid "Could not read the Portolan registry: {error}"
 msgstr "Impossible de lire le registre Portolan : {error}"
@@ -496,7 +520,7 @@ msgstr "Impossible de lire les lignes : {error}"
 msgid "Could not read the style {url}: {error}"
 msgstr "Impossible de lire le style {url} : {error}"
 
-#: portolan_registry_qgis/gui/window.py
+#: portolan_registry_qgis/gui/window.py portolan_registry_qgis/qgis_io/blocking.py
 #, python-brace-format
 msgid "Could not read which GeoParquet file has geometry: {error}"
 msgstr "Impossible de lire quel fichier GeoParquet a une géométrie : {error}"
@@ -515,7 +539,9 @@ msgstr[1] "Impossible de lire {n} documents sous {start}, le premier étant {fir
 msgid "Could not read {url}, so the plugin reads each item: {error}"
 msgstr "Impossible de lire {url}, l'extension lit donc chaque item : {error}"
 
-#: portolan_registry_qgis/gui/details.py portolan_registry_qgis/qgis_io/mosaic.py
+#: portolan_registry_qgis/gui/details.py
+#: portolan_registry_qgis/qgis_io/blocking.py
+#: portolan_registry_qgis/qgis_io/mosaic.py
 #: portolan_registry_qgis/qgis_io/tileserver.py
 #, python-brace-format
 msgid "Could not read {url}: {error}"
@@ -535,6 +561,11 @@ msgstr "Impossible de rouvrir {url} : {error}"
 #, python-brace-format
 msgid "Could not transform the extent: {error}"
 msgstr "Impossible de transformer l'emprise : {error}"
+
+#: portolan_registry_qgis/qgis_io/blocking.py
+#, python-brace-format
+msgid "Could not write the GeoPackage: {error}"
+msgstr "Impossible d'écrire le GeoPackage : {error}"
 
 #: portolan_registry_qgis/gui/downloads.py
 #, python-brace-format
@@ -610,6 +641,10 @@ msgstr "Téléchargement"
 msgid "Download cancelled: {summary}."
 msgstr "Téléchargement annulé : {summary}."
 
+#: portolan_registry_qgis/qgis_io/provider.py
+msgid "Download collection"
+msgstr "Télécharger une collection"
+
 #: portolan_registry_qgis/gui/downloads.py
 msgid "Download into folder"
 msgstr "Télécharger dans le dossier"
@@ -641,6 +676,31 @@ msgstr "Télécharger les fichiers de {title} dans la zone"
 msgid "Downloaded bytes do not match file:checksum"
 msgstr "Les octets téléchargés ne correspondent pas à file:checksum"
 
+#: portolan_registry_qgis/qgis_io/provider.py
+msgid ""
+"Downloads a collection of a Portolan catalog, and everything below it, into "
+"a folder.\n"
+"\n"
+"Collection URL is the address of the collection.json file.\n"
+"\n"
+"With an area of interest, the tool leaves out the items outside it, and "
+"saves each GeoParquet file of the collection as a GeoPackage of the features"
+" inside. The GeoParquet files of items download whole.\n"
+"\n"
+"A second run into the same folder skips the files that are complete."
+msgstr ""
+"Télécharge dans un dossier une collection d'un catalogue Portolan et tout ce"
+" qu'elle contient.\n"
+"\n"
+"URL de la collection est l'adresse du fichier collection.json.\n"
+"\n"
+"Avec une zone d'intérêt, l'outil laisse de côté les items situés en dehors "
+"et enregistre chaque fichier GeoParquet de la collection en GeoPackage des "
+"entités à l'intérieur. Les fichiers GeoParquet des items sont téléchargés en"
+" entier.\n"
+"\n"
+"Une deuxième exécution dans le même dossier ignore les fichiers complets."
+
 #. a button that asks where to download the files.
 #: portolan_registry_qgis/gui/details.py
 msgid "Download…"
@@ -663,6 +723,7 @@ msgid "Draw an area…"
 msgstr "Dessiner une zone…"
 
 #: portolan_registry_qgis/gui/loading.py
+#: portolan_registry_qgis/qgis_io/blocking.py
 #, python-brace-format
 msgid "DuckDB could not read {url}: {error}"
 msgstr "DuckDB n'a pas pu lire {url} : {error}"
@@ -703,6 +764,18 @@ msgstr "Fichier"
 msgid "File: {title} ({format})"
 msgstr "Fichier : {title} ({format})"
 
+#: portolan_registry_qgis/qgis_io/provider.py
+msgid "Files already present"
+msgstr "Fichiers déjà présents"
+
+#: portolan_registry_qgis/qgis_io/provider.py
+msgid "Files downloaded"
+msgstr "Fichiers téléchargés"
+
+#: portolan_registry_qgis/qgis_io/provider.py
+msgid "Files that failed"
+msgstr "Fichiers en échec"
+
 #: portolan_registry_qgis/gui/sql_tab.py
 msgid "Filter rows"
 msgstr "Filtrer les lignes"
@@ -728,6 +801,7 @@ msgid "Find the GeoParquet file with geometry"
 msgstr "Trouver le fichier GeoParquet avec géométrie"
 
 #: portolan_registry_qgis/gui/loading.py
+#: portolan_registry_qgis/qgis_io/blocking.py
 #, python-brace-format
 msgid "Finding the files of {title} in the area…"
 msgstr "Recherche des fichiers de {title} dans la zone…"
@@ -752,9 +826,17 @@ msgid_plural "First {n} matching rows"
 msgstr[0] "{n} ligne correspondante"
 msgstr[1] "{n} premières lignes correspondantes"
 
+#: portolan_registry_qgis/qgis_io/provider.py
+msgid "Folder"
+msgstr "Dossier"
+
 #: portolan_registry_qgis/gui/loading.py
 msgid "For a quick look, use View on map instead."
 msgstr "Pour un aperçu rapide, utilisez plutôt Voir sur la carte."
+
+#: portolan_registry_qgis/qgis_io/provider.py
+msgid "Format"
+msgstr "Format"
 
 #. The first year of a range of years.
 #: portolan_registry_qgis/gui/dates.py
@@ -799,12 +881,25 @@ msgstr ""
 "que les données de cette zone. Une mosaïque n'affiche que les pixels à "
 "l'intérieur."
 
+#: portolan_registry_qgis/qgis_io/blocking.py
+#, python-brace-format
+msgid ""
+"GeoParquet needs DuckDB {minimum} or newer in the Python of QGIS. To install"
+" it, run: {command}"
+msgstr ""
+"GeoParquet nécessite DuckDB {minimum} ou plus récent dans le Python de QGIS."
+" Pour l'installer, exécutez : {command}"
+
 #: portolan_registry_qgis/gui/loading.py
 #, python-brace-format
 msgid "GeoParquet needs DuckDB {minimum} or newer, and it is not installed."
 msgstr ""
 "GeoParquet nécessite DuckDB {minimum} ou plus récent, et DuckDB n'est pas "
 "installé."
+
+#: portolan_registry_qgis/qgis_io/provider.py
+msgid "Give the URL of a collection."
+msgstr "Indiquez l'URL d'une collection."
 
 #: portolan_registry_qgis/core/download.py
 #, python-brace-format
@@ -885,6 +980,7 @@ msgid "List {title}"
 msgstr "Lister {title}"
 
 #: portolan_registry_qgis/gui/downloads.py
+#: portolan_registry_qgis/qgis_io/blocking.py
 #, python-brace-format
 msgid "Listing everything below {title}…"
 msgstr "Liste de tout le contenu sous {title}…"
@@ -937,6 +1033,10 @@ msgstr "Charger"
 msgid "Load GeoParquet"
 msgstr "Charger le GeoParquet"
 
+#: portolan_registry_qgis/qgis_io/provider.py
+msgid "Load collection"
+msgstr "Charger une collection"
+
 #: portolan_registry_qgis/gui/details.py
 msgid "Load data"
 msgstr "Charger les données"
@@ -952,6 +1052,35 @@ msgstr "Charger la table"
 #: portolan_registry_qgis/gui/loading.py
 msgid "Load the features?"
 msgstr "Charger les entités ?"
+
+#: portolan_registry_qgis/qgis_io/provider.py
+msgid ""
+"Loads a collection of a Portolan catalog as a layer.\n"
+"\n"
+"Collection URL is the address of the collection.json file.\n"
+"\n"
+"Area of interest limits GeoParquet and the files of image tiles. QGIS reads "
+"the other formats whole.\n"
+"\n"
+"Automatic takes the full data first, for analysis. Without it, the tool "
+"takes the vector tiles or the raster.\n"
+"\n"
+"Add the layer to the project shows the result on the map. In a model, turn "
+"it off to keep the layer for the next step only."
+msgstr ""
+"Charge une collection d'un catalogue Portolan en tant que couche.\n"
+"\n"
+"URL de la collection est l'adresse du fichier collection.json.\n"
+"\n"
+"Zone d'intérêt limite le GeoParquet et les fichiers de tuiles d'image. QGIS "
+"lit les autres formats en entier.\n"
+"\n"
+"Automatique prend d'abord les données complètes, pour l'analyse. Sinon, "
+"l'outil prend les tuiles vectorielles ou le raster.\n"
+"\n"
+"Ajouter la couche au projet montre le résultat sur la carte. Dans un modèle,"
+" désactivez cette option pour garder la couche pour l'étape suivante "
+"seulement."
 
 #: portolan_registry_qgis/core/query.py
 #, python-brace-format
@@ -1019,14 +1148,20 @@ msgid "No collection matches these filters."
 msgstr "Aucune collection ne correspond à ces filtres."
 
 #: portolan_registry_qgis/gui/loading.py
+#: portolan_registry_qgis/qgis_io/blocking.py
 msgid "No feature intersects the chosen area."
 msgstr "Aucune entité n'intersecte la zone choisie."
+
+#: portolan_registry_qgis/qgis_io/provider.py
+msgid "No file could be downloaded."
+msgstr "Aucun fichier n'a pu être téléchargé."
 
 #: portolan_registry_qgis/qgis_io/mosaic.py
 msgid "No file intersects the area"
 msgstr "Aucun fichier n'intersecte la zone"
 
 #: portolan_registry_qgis/gui/loading.py
+#: portolan_registry_qgis/qgis_io/blocking.py
 #, python-brace-format
 msgid "No file of {title} lies in the chosen area."
 msgstr "Aucun fichier de {title} ne se trouve dans la zone choisie."
@@ -1036,6 +1171,7 @@ msgid "No item in the area has a GeoParquet file."
 msgstr "Aucun élément de la zone n’a de fichier GeoParquet."
 
 #: portolan_registry_qgis/gui/loading.py
+#: portolan_registry_qgis/qgis_io/blocking.py
 #, python-brace-format
 msgid "No item of {title} in the chosen area has a GeoParquet file."
 msgstr "Aucun item de {title} dans la zone choisie n'a de fichier GeoParquet."
@@ -1100,6 +1236,7 @@ msgid "Open vector tiles of {title}"
 msgstr "Ouvrir les tuiles vectorielles de {title}"
 
 #: portolan_registry_qgis/gui/loading.py
+#: portolan_registry_qgis/qgis_io/blocking.py
 #, python-brace-format
 msgid "Opening {n} COG for the mosaic…"
 msgid_plural "Opening {n} COGs for the mosaic…"
@@ -1149,6 +1286,7 @@ msgid "Publisher"
 msgstr "Éditeur"
 
 #: portolan_registry_qgis/gui/loading.py
+#: portolan_registry_qgis/qgis_io/blocking.py
 #, python-brace-format
 msgid "QGIS cannot list the files of {glob} over HTTPS."
 msgstr "QGIS ne peut pas lister les fichiers de {glob} par HTTPS."
@@ -1235,6 +1373,10 @@ msgstr "QGIS n'a pas pu ouvrir {url} : {error}"
 msgid "QGIS default style"
 msgstr "Style par défaut de QGIS"
 
+#: portolan_registry_qgis/qgis_io/mosaic.py
+msgid "QGIS needs DuckDB to read the list of the items"
+msgstr "QGIS a besoin de DuckDB pour lire la liste des éléments"
+
 #: portolan_registry_qgis/qgis_io/layers.py
 msgid ""
 "QGIS reads the file, but GDAL does not. A GDAL network setting, such as a "
@@ -1252,6 +1394,10 @@ msgstr ""
 "QGIS s'exécute dans un Flatpak : installez donc DuckDB dans votre dossier "
 "utilisateur depuis un terminal :"
 
+#: portolan_registry_qgis/qgis_io/provider.py
+msgid "Raster (COG)"
+msgstr "Raster (COG)"
+
 #: portolan_registry_qgis/gui/registry_list.py
 msgid "Read the Portolan registry"
 msgstr "Lire le registre Portolan"
@@ -1265,6 +1411,11 @@ msgstr "Lire l'index des collections"
 #, python-brace-format
 msgid "Read the columns of {url}"
 msgstr "Lire les colonnes de {url}"
+
+#: portolan_registry_qgis/qgis_io/mosaic.py
+#, python-brace-format
+msgid "Read the first {n} documents below {start}, and left out the rest."
+msgstr "Les {n} premiers documents de {start} ont été lus, et le reste a été omis."
 
 #: portolan_registry_qgis/gui/window.py
 msgid "Read the registry again"
@@ -1300,6 +1451,7 @@ msgid "Reading the first rows…"
 msgstr "Lecture des premières lignes…"
 
 #: portolan_registry_qgis/gui/loading.py
+#: portolan_registry_qgis/qgis_io/blocking.py
 #, python-brace-format
 msgid "Reading {name} with DuckDB…"
 msgstr "Lecture de {name} avec DuckDB…"
@@ -1576,6 +1728,18 @@ msgstr "La zone est vide."
 msgid "The area is not a polygon."
 msgstr "La zone n'est pas un polygone."
 
+#: portolan_registry_qgis/qgis_io/parquet_layer.py
+#, python-brace-format
+msgid "The area of interest does not fit the CRS of {name}, so the load ignores it."
+msgstr ""
+"La zone d'intérêt ne tient pas dans le SCR de {name}, donc le chargement "
+"l'ignore."
+
+#: portolan_registry_qgis/qgis_io/blocking.py
+#, python-brace-format
+msgid "The area of interest does not limit {format}. QGIS reads the file in place."
+msgstr "La zone d'intérêt ne limite pas {format}. QGIS lit le fichier sur place."
+
 #: portolan_registry_qgis/core/loadable.py
 #, python-brace-format
 msgid ""
@@ -1686,6 +1850,7 @@ msgid "The list shows the newest {n}."
 msgstr "La liste montre les {n} plus récents."
 
 #: portolan_registry_qgis/core/loadable.py
+#: portolan_registry_qgis/qgis_io/blocking.py
 msgid "The listing stopped at its document limit."
 msgstr "La liste s'est arrêtée à sa limite de documents."
 
@@ -1786,9 +1951,17 @@ msgstr[1] ""
 msgid "The read returned nothing"
 msgstr "La lecture n'a rien renvoyé"
 
+#: portolan_registry_qgis/gui/sql_tab.py
+msgid "The search for the files stopped. Open this tab again to repeat it."
+msgstr "La recherche des fichiers s'est arrêtée. Rouvrez cet onglet pour la relancer."
+
 #: portolan_registry_qgis/gui/loading.py
 msgid "Then restart QGIS."
 msgstr "Puis redémarrez QGIS."
+
+#: portolan_registry_qgis/qgis_io/downloader.py
+msgid "This QGIS has no file downloader"
+msgstr "Ce QGIS n'a pas de téléchargeur de fichiers"
 
 #: portolan_registry_qgis/core/loadable.py
 msgid "This entry has no files of its own. Choose a dataset in the tree."
@@ -1857,6 +2030,10 @@ msgstr "Diverses"
 #: portolan_registry_qgis/core/stac.py
 msgid "Vector tiles"
 msgstr "Tuiles vectorielles"
+
+#: portolan_registry_qgis/qgis_io/provider.py
+msgid "Vector tiles (PMTiles)"
+msgstr "Tuiles vectorielles (PMTiles)"
 
 #: portolan_registry_qgis/qgis_io/downloader.py
 #, python-brace-format
@@ -2076,6 +2253,7 @@ msgstr[1] ""
 "un GeoPackage sur le disque, ce qui prend du temps et de l'espace disque."
 
 #: portolan_registry_qgis/gui/loading.py
+#: portolan_registry_qgis/qgis_io/blocking.py
 #, python-brace-format
 msgid "{name} is empty."
 msgstr "{name} est vide."
@@ -2137,6 +2315,21 @@ msgid "{n} failed"
 msgid_plural "{n} failed"
 msgstr[0] "{n} en échec"
 msgstr[1] "{n} en échec"
+
+#: portolan_registry_qgis/qgis_io/blocking.py
+#, python-brace-format
+msgid ""
+"{n} feature has no geometry, because its geometry type does not fit the "
+"layer."
+msgid_plural ""
+"{n} features have no geometry, because their geometry type does not fit the "
+"layer."
+msgstr[0] ""
+"{n} entité n'a pas de géométrie, car son type de géométrie ne convient pas à"
+" la couche."
+msgstr[1] ""
+"{n} entités n'ont pas de géométrie, car leur type de géométrie ne convient "
+"pas à la couche."
 
 #: portolan_registry_qgis/gui/catalog_tree.py
 #, python-brace-format
@@ -2285,6 +2478,32 @@ msgstr "{title} (détail complet)"
 #, python-brace-format
 msgid "{title} (preview)"
 msgstr "{title} (aperçu)"
+
+#: portolan_registry_qgis/qgis_io/blocking.py
+#, python-brace-format
+msgid "{title} has no file in this format. It has: {formats}."
+msgstr "{title} n'a aucun fichier dans ce format. Formats présents : {formats}."
+
+#: portolan_registry_qgis/qgis_io/blocking.py
+#, python-brace-format
+msgid "{title} has no file that QGIS can open."
+msgstr "{title} n'a aucun fichier que QGIS puisse ouvrir."
+
+#: portolan_registry_qgis/qgis_io/blocking.py
+#, python-brace-format
+msgid ""
+"{title} has several dates of the same tiles. The layer shows the latest, "
+"{period}."
+msgstr ""
+"{title} a plusieurs dates des mêmes tuiles. La couche montre la plus "
+"récente, {period}."
+
+#: portolan_registry_qgis/qgis_io/blocking.py
+#, python-brace-format
+msgid "{title} has {n} {format} file. The layer holds only {name}."
+msgid_plural "{title} has {n} {format} files. The layer holds only {name}."
+msgstr[0] "{title} a {n} fichier {format}. La couche ne contient que {name}."
+msgstr[1] "{title} a {n} fichiers {format}. La couche ne contient que {name}."
 
 #: portolan_registry_qgis/gui/loading.py
 #, python-brace-format

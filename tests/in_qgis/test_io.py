@@ -24,6 +24,7 @@ from qgis.core import (
     QgsProject,
     QgsRasterLayer,
     QgsRectangle,
+    QgsTask,
     QgsVectorLayer,
     QgsWkbTypes,
 )
@@ -138,6 +139,46 @@ def test_run_task_logs_an_error_in_its_callback(catalog, monkeypatch):
     wait_for(lambda: logged)
     assert "broken failed after the task ended" in logged[0]
     assert "ValueError: broken on purpose" in logged[0]
+
+
+def test_a_task_starts_before_run_task_returns():
+    # QGIS can drop a task that is still in the queue when the event loop runs.
+    pool = QgsApplication.taskManager().threadPool()
+    wait_for(lambda: pool.activeThreadCount() == 0)
+    queued = []
+    done = []
+    for _index in range(50):
+        task = run_task("quick", lambda _task: 1, lambda r, _e: done.append(r))
+        queued.append(task.status() == QgsTask.TaskStatus.Queued)
+        wait_for(lambda: len(done) == len(queued))
+    assert not any(queued)
+
+
+def test_tasks_above_the_thread_count_wait_outside_the_qgis_queue():
+    manager = QgsApplication.taskManager()
+    count = manager.threadPool().maxThreadCount() + 3
+    wait_for(lambda: manager.threadPool().activeThreadCount() == 0)
+    release = threading.Event()
+    done = []
+
+    def work(_task):
+        return release.wait(20)
+
+    def ended(index):
+        return lambda result, error: done.append((index, result, error))
+
+    tasks = [run_task("wait", work, ended(index)) for index in range(count)]
+    try:
+        assert not any(t.status() == QgsTask.TaskStatus.Queued for t in manager.activeTasks())
+        # A cancel ends a pending task before a thread is free.
+        tasks[-1].cancel()
+        assert [(index, result) for index, result, _error in done] == [(count - 1, None)]
+        assert str(done[0][2]) == "Cancelled"
+    finally:
+        release.set()
+    wait_for(lambda: len(done) == count)
+    assert sorted(index for index, _result, _error in done) == list(range(count))
+    assert all(result is True for _index, result, _error in done[1:])
 
 
 def test_archive_header_and_tiles(catalog):

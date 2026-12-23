@@ -82,7 +82,7 @@ def _wrap(longitude: float) -> float:
     return (longitude + 180) % 360 - 180
 
 
-def _spans(west: float, east: float) -> tuple[tuple[float, float], ...]:
+def spans(west: float, east: float) -> tuple[tuple[float, float], ...]:
     """Return the longitude ranges of a box, each with its west edge first.
 
     A box with ``west`` greater than ``east`` crosses the antimeridian and
@@ -111,8 +111,8 @@ def intersects(bbox: Bbox | None, scope: Scope) -> bool:
         return False
     return any(
         start <= area_end and end >= area_start
-        for start, end in _spans(west, east)
-        for area_start, area_end in _spans(area_west, area_east)
+        for start, end in spans(west, east)
+        for area_start, area_end in spans(area_west, area_east)
     )
 
 

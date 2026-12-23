@@ -39,14 +39,8 @@ def test_the_mirror_query_keeps_every_item_in_the_view(
         con.execute(f"COPY m TO '{path}' (FORMAT parquet)")
         sql, params = mirror.mirror_query(parquet_query.read_plan(con, path), chosen)
         found = {row[-1] for row in con.execute(sql, [path, *params]).fetchall()}
-    inside = {str(i) for i, box in enumerate(items) if scope.intersects(box, chosen)}
-    # The query keeps a row across the antimeridian for row_href to test.
-    across = {str(i) for i, box in enumerate(items) if box[0] > box[2]}
-    assert inside <= found
-    if view[0] <= view[2]:
-        assert found - across == inside - across
-    else:
-        assert found == {str(i) for i in range(len(items))}
+    # The query keeps the rows that intersects keeps, also across the antimeridian.
+    assert found == {str(i) for i, box in enumerate(items) if scope.intersects(box, chosen)}
 
 
 @given(st.text())

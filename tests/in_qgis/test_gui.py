@@ -2081,6 +2081,7 @@ def test_an_item_takes_the_storage_schemes_of_its_collection(iface, server, cata
     wait_for(lambda: window.document is not None and window.document.id == "stored")
     wait_for(lambda: hasattr(asset_row(window, "b").data(0, ROLE), "asset"))
     assert asset_row(window, "b").data(0, ROLE).href == f"{base}/tiles/b/b.tif"
+    window.disconnect_canvas()
 
 
 def test_the_item_filter_keeps_the_items_in_the_area(iface, server, catalog):
@@ -2138,7 +2139,9 @@ def test_the_item_filter_reads_the_items_without_duckdb(iface, server, catalog, 
     window = open_item_files(iface, server, catalog)
     details = window.details
     # Without DuckDB, the plugin reads each item document.
-    wait_for(lambda: rows(details.assets) == [ROW_A, ROW_B])
+    # Without DuckDB and with no filter, the rows page the item documents of the collection.
+    wait_for(lambda: all(hasattr(asset_row(window, k).data(0, ROLE), "asset") for k in "ab"))
+    assert rows(details.assets) == ["a", "b"]
     assert details.items_line.text() == "2 items"
     iface.canvas.setExtent(QgsRectangle(11.9, 43.9, 12.5, 44.7))
     details.scope_picker.choose(MAP_VIEW)
@@ -2176,11 +2179,19 @@ def test_the_item_list_keeps_its_answer_when_the_kinds_change(iface, server, cat
     window.disconnect_canvas()
 
 
-def test_an_index_that_the_kinds_reveal_lists_the_items(iface, server, catalog, monkeypatch):
+@pytest.mark.parametrize("linked", [True, False], ids=["item-links", "no-item-links"])
+def test_an_index_that_the_kinds_reveal_lists_the_items(
+    iface, server, catalog, monkeypatch, linked
+):
     window = open_item_files(iface, server, catalog)
     details = window.details
     wait_for(lambda: rows(details.assets) == [ROW_A, ROW_B])
     full = window.document
+    if not linked:
+        # Without item links, only the index can show that the document holds items.
+        full = dataclasses.replace(
+            full, children=(), links=tuple(link for link in full.links if link.rel != "items")
+        )
     mirror = next(asset.href for asset in full.assets if "collection-mirror" in asset.roles)
     # Before the read of its kind, the mirror is a plain GeoParquet file.
     plain = dataclasses.replace(
@@ -2194,8 +2205,10 @@ def test_an_index_that_the_kinds_reveal_lists_the_items(iface, server, catalog, 
     )
     monkeypatch.setattr(window, "_document", plain)
     details.show_document(plain, None, None)
-    # Each row reads its item document.
-    wait_for(lambda: rows(details.assets)[-2:] == ["a", "b"])
+    if linked:
+        # Each row reads its item document.
+        wait_for(lambda: rows(details.assets)[-2:] == ["a", "b"])
+    assert details.dates_row.isHidden() is not linked
     marked = dataclasses.replace(
         plain,
         assets=tuple(
@@ -2205,5 +2218,6 @@ def test_an_index_that_the_kinds_reveal_lists_the_items(iface, server, catalog, 
     )
     monkeypatch.setattr(window, "_document", marked)
     details.apply_kinds(marked, probing=False)
-    wait_for(lambda: rows(details.assets) == [ROW_A, ROW_B])
+    assert not details.dates_row.isHidden()
+    wait_for(lambda: rows(details.assets)[-2:] == [ROW_A, ROW_B])
     window.disconnect_canvas()

@@ -266,19 +266,28 @@ def date_filter(plan: ReadPlan, dates: DateRange | None) -> tuple[str, list[Any]
 
 
 def _scope_filter(plan: ReadPlan, scope: Scope) -> tuple[list[str], list[Any]]:
-    """Return the WHERE tests and parameters that keep the items in ``scope``."""
+    """Return the WHERE tests and parameters that keep the items in ``scope``.
+
+    The longitude tests match ``scope.intersects``, also across 180°.
+    """
     box = scopes.bbox_of(scope)
-    if box is None or box[0] > box[2]:
+    if box is None:
         return [], []
     xmin, ymin, xmax, ymax = _bbox_columns(plan)
     west, south, east, north = box
-    where = [
-        f"({xmin} > {xmax} OR ({xmax} >= ? AND {xmin} <= ?))",
-        f"{ymax} >= ?",
-        f"{ymin} <= ?",
-    ]
-    params: list[Any] = [west, east, south, north]
-    if isinstance(scope, scopes.Area) and plan.has_geometry:
+    sides = scopes.spans(west, east)
+    longitudes: list[str] = []
+    params: list[Any] = []
+    for start, end in sides:
+        # A row with xmin > xmax crosses 180°: it covers xmin to 180 and -180 to xmax.
+        longitudes.append(
+            f"(CASE WHEN {xmin} > {xmax} THEN ({xmin} <= ? OR {xmax} >= ?) "
+            f"ELSE ({xmax} >= ? AND {xmin} <= ?) END)"
+        )
+        params += [end, start, start, end]
+    where = [f"({' OR '.join(longitudes)})", f"{ymax} >= ?", f"{ymin} <= ?"]
+    params += [south, north]
+    if isinstance(scope, scopes.Area) and plan.has_geometry and sides == ((west, east),):
         where.append(f"({xmin} > {xmax} OR ST_Intersects({shape(plan)}, ST_GeomFromText(?)))")
         params.append(scope.wkt)
     return where, params

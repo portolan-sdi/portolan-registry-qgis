@@ -11,7 +11,7 @@ import pytest
 from portolan_registry_qgis.core import mirror, parquet_query
 from portolan_registry_qgis.core.dates import DASH, DateRange
 from portolan_registry_qgis.core.geoparquet import plan_read
-from portolan_registry_qgis.core.scope import Everything, MapView, Wanted
+from portolan_registry_qgis.core.scope import Area, Everything, MapView, Wanted
 from portolan_registry_qgis.core.stac import Asset, read_document
 from tests.loopback import base_url, serve
 from tests.stac_builders import make_collection
@@ -96,7 +96,7 @@ def test_mirror_query_reads_a_list_bbox():
     assert "bbox[1]" in sql
     assert "links" not in sql
     assert "NULL, NULL FROM" in sql
-    assert params == [10.9, 11.5, 43.9, 44.7]
+    assert params == [11.5, 10.9, 10.9, 11.5, 43.9, 44.7]
 
 
 def test_mirror_query_reads_a_struct_bbox():
@@ -119,9 +119,13 @@ def test_mirror_query_tests_the_area_against_the_geometry():
     assert params[-1] == EAST_AREA.wkt
     # A map view tests the box only.
     assert "ST_Intersects" not in mirror.mirror_query(plan, WEST_VIEW)[0]
-    # A box across the antimeridian keeps every row for the caller to test.
+    # A box across the antimeridian tests the longitudes on each side, and no geometry.
     across = MapView((170.0, -10.0, -170.0, 10.0))
-    assert "WHERE" not in mirror.mirror_query(plan, across)[0]
+    sql, params = mirror.mirror_query(plan, across)
+    assert sql.count("CASE WHEN") == 2
+    assert params == [180.0, 170.0, 170.0, 180.0, -170.0, -180.0, -180.0, -170.0, -10.0, 10.0]
+    wrapped = Area("POLYGON((170 -10,190 -10,190 10,170 10,170 -10))", (170.0, -10.0, 190.0, 10.0))
+    assert "ST_Intersects" not in mirror.mirror_query(plan, wrapped)[0]
 
 
 def test_mirror_query_needs_bbox_and_assets():

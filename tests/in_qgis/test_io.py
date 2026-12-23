@@ -45,7 +45,7 @@ from portolan_registry_qgis.core.loadable import has_item_files, only_items
 from portolan_registry_qgis.core.mirror import latest_period, mirror_href
 from portolan_registry_qgis.core.multihash import file_matches
 from portolan_registry_qgis.core.scope import Everything, Wanted
-from portolan_registry_qgis.core.stac import Asset, read_document
+from portolan_registry_qgis.core.stac import Asset, read_document, with_schemes
 from portolan_registry_qgis.core.style import DEFAULT_STYLE_NAME, archive_urls
 from portolan_registry_qgis.core.tile_service import ServedTiles
 from portolan_registry_qgis.qgis_io import downloader, layers, mosaic, network, parquet_layer
@@ -1404,6 +1404,11 @@ def test_find_items_take_the_storage_schemes_of_the_collection(catalog):
         _tile(catalog, "a"),
         _tile(catalog, "b"),
     ]
+    # An item takes the schemes that the window gave it from its collection.
+    href = f"{catalog['base']}/stored/a/a.json"
+    item = with_schemes(read_document(fetch_json(href), href), stored.storage)
+    alone = find_items(item, Wanted(Everything()), fetch_json)
+    assert [entry.file.href for entry in alone.items] == [_tile(catalog, "a")]
 
 
 def test_find_items_reads_each_item_without_duckdb(catalog, monkeypatch):

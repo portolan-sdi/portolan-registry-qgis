@@ -9,7 +9,7 @@ import pytest
 from portolan_registry_qgis.core import items, mirror, parquet_query
 from portolan_registry_qgis.core.dates import DateRange
 from portolan_registry_qgis.core.items import ItemList, ListedItem
-from portolan_registry_qgis.core.scope import Everything, Wanted
+from portolan_registry_qgis.core.scope import Everything, MapView, Wanted
 from portolan_registry_qgis.core.stac import Loadable, read_document
 from tests.loopback import base_url, serve
 from tests.stac_builders import make_item
@@ -123,6 +123,31 @@ def test_list_query_orders_equal_dates_by_id(con, tmp_path):
     con.execute(f"COPY ({' UNION ALL '.join(selects)}) TO '{path}' (FORMAT parquet)")
     found, _, _ = _search(con, path, Wanted(Everything()))
     assert [entry.title for entry in found] == ["m", "y", "z"]
+
+
+def test_list_query_keeps_the_area_across_the_antimeridian(con, tmp_path):
+    # Fiji sits on both sides of 180°, Italy on neither, and one item crosses it.
+    boxes = {"east": (178.0, 179.0), "west": (-179.5, -178.5), "across": (179.5, -179.5)}
+    boxes["italy"] = (11.0, 12.0)
+    selects = [
+        f"SELECT '{key}' AS id, NULL::TIMESTAMPTZ AS datetime, "
+        f"{{'xmin': {west}::DOUBLE, 'ymin': -18.0::DOUBLE, 'xmax': {east}::DOUBLE, "
+        "'ymax': -17.0::DOUBLE} AS bbox, "
+        f"to_json({{'image': {{'href': 'https://x.test/{key}.tif', 'type': '{COG}', "
+        "'roles': ['data']}}) AS assets, "
+        "[]::STRUCT(rel VARCHAR, href VARCHAR)[] AS links"
+        for key, (west, east) in boxes.items()
+    ]
+    path = str(tmp_path / "items.parquet")
+    con.execute(f"COPY ({' UNION ALL '.join(selects)}) TO '{path}' (FORMAT parquet)")
+    fiji = MapView((177.0, -19.0, -178.0, -16.0))
+    found, matching, total = _search(con, path, Wanted(fiji))
+    assert sorted(entry.title for entry in found) == ["across", "east", "west"]
+    assert (matching, total) == (3, 4)
+    # A view past 180° wraps to the same place.
+    past, matching, _ = _search(con, path, Wanted(MapView((177.0, -19.0, 182.0, -16.0))))
+    assert sorted(entry.title for entry in past) == ["across", "east", "west"]
+    assert matching == 3
 
 
 def test_listed_item_needs_an_item_url_below_sub_catalogs():
@@ -244,6 +269,8 @@ def test_heading_of_one_item_and_of_a_capped_list():
     assert items.heading(capped, "the map extent", None) == (
         "12,000 items in the map extent, of 19,336. The list shows the newest 2."
     )
+    # A paged list has no listed items yet, so it gives the count only.
+    assert items.heading(ItemList((), 2, 2), None, None) == "2 items"
 
 
 def test_heading_says_when_the_walk_stopped_at_its_limit():

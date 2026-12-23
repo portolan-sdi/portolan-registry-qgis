@@ -64,8 +64,8 @@ class ItemList:
 
     @property
     def capped(self) -> bool:
-        """Whether the list holds fewer items than matched."""
-        return len(self.items) < self.matching
+        """Whether the list holds some of the matched items, but not all."""
+        return 0 < len(self.items) < self.matching
 
 
 def list_query(plan: ReadPlan, wanted: Wanted) -> tuple[str, list[Any]]:

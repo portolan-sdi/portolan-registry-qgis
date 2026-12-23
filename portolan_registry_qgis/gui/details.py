@@ -50,6 +50,7 @@ from portolan_registry_qgis.core.loadable import (
     is_table,
     item_file,
     loadable_tip,
+    only_items,
     pick_targets,
     uses_preview,
 )
@@ -996,7 +997,11 @@ class DetailsPanel(QScrollArea):
         scope, area = self._area_filter()
         dates = self._dates if self._dates is not None and self._dates.active else None
         years = (dates.label() or _("the chosen dates")) if dates is not None else None
-        if area is None and dates is None and mirror_href(document) is None:
+        # Without DuckDB, a mirror cannot list the items, so a flat collection pages its children.
+        paged = mirror_href(document) is None or (
+            only_items(document) and not parquet_query.duckdb_status()[0]
+        )
+        if area is None and dates is None and paged:
             # Each row reads its item document when it shows.
             total = len(document.children)
             self.items_line.setText(html.escape(heading(ItemList((), total, total), None, None)))

@@ -12,6 +12,7 @@
 - The plugin marks an item's GeoParquet file as an index when the collection's `partition:glob` names the file and the collection's `table:columns` describe an index. **Add as one layer** then reads no file to learn its kind.
 - An `s3://` href or `partition:glob` takes its HTTPS address from the catalog's `storage:schemes`. Before, the Source Cooperative glob of the Sentinel-2 mosaics resolved to an Amazon S3 host that answers 404.
 - PMTiles layers read their tiles from the Portolan tile service at `https://tiles.portolan-sdi.org` when it serves the archive. QGIS then reads no archive header or directory. Other archives read through the loopback server, as before. Set `PortolanRegistry/tile_service_url` to another service, or to an empty value to turn the service off.
+- A background read no longer waits forever when QGIS drops its task from the queue. Before, on rare occasions, the window kept loading and showed no error.
 
 ## 0.4.0 - 2026-12-07
 

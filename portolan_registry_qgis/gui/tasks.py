@@ -170,6 +170,9 @@ class TaskController(QFrame):
         self.show_fraction(None, message)
         self.track(task)
         task.progressChanged.connect(self._task_progress)
+        # The task can report before the connection.
+        if task.progress() > 0:
+            self.show_fraction(task.progress() / 100, message)
 
     def release(self, task: QgsTask) -> None:
         """Hide the bar when it still shows ``task``."""

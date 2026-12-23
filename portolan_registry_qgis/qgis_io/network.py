@@ -8,7 +8,9 @@ main thread, which is where ``run_task`` sends it.
 from __future__ import annotations
 
 import json
+import time
 import traceback
+from collections import deque
 from concurrent.futures import Executor, Future
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ParamSpec, TypeVar
@@ -20,7 +22,7 @@ from qgis.core import (
     QgsNetworkReplyContent,
     QgsTask,
 )
-from qgis.PyQt.QtCore import QEventLoop, QRunnable, QThreadPool, QUrl
+from qgis.PyQt.QtCore import QEventLoop, QRunnable, QThreadPool, QTimer, QUrl
 from qgis.PyQt.QtNetwork import QNetworkReply, QNetworkRequest
 
 from portolan_registry_qgis.core.hrefs import is_http_url
@@ -36,6 +38,10 @@ _ACCEPT = b"application/geo+json, application/json"
 # wrapper is not. Without a reference the wrapper is collected mid-run and its
 # on_finished callback never fires.
 _RUNNING: set[Any] = set()
+# The longest wait for a free thread to take a new task.
+_START_SECONDS = 0.25
+# The time between two looks for a free thread.
+_RETRY_MILLISECONDS = 20
 
 
 class NetworkError(OSError):
@@ -250,14 +256,62 @@ def run_task(
                     task=description, trace=traceback.format_exc()
                 )
             )
+        _QUEUE.start()
 
     flags = QgsTask.Flag.CanCancel
     if hidden:
         flags = flags | QgsTask.Flag.Hidden | QgsTask.Flag.Silent
     task = QgsTask.fromFunction(description, function, on_finished=finished, flags=flags)
     _RUNNING.add(task)
-    QgsApplication.taskManager().addTask(task)
+    _QUEUE.add(task, finished)
     return task
+
+
+class _TaskQueue:
+    """Hold the tasks that wait for a free thread of the QGIS task manager.
+
+    Use it on the main thread only.
+    """
+
+    def __init__(self) -> None:
+        self._pending: deque[tuple[QgsTask, Callable[[BaseException | None], None]]] = deque()
+        self._retrying = False
+
+    def add(self, task: QgsTask, finished: Callable[[BaseException | None], None]) -> None:
+        """Start ``task`` when a thread is free. A cancel before that calls ``finished``."""
+        self._pending.append((task, finished))
+        task.taskTerminated.connect(self.start)
+        self.start()
+
+    def start(self) -> None:
+        """End the cancelled tasks, then give QGIS one task for each free thread."""
+        # The task manager keeps a pointer to the deleted QRunnable of each
+        # task that ran. When a queued QRunnable has the same address, the
+        # manager removes it from the queue, and its task never runs. Thus no
+        # task may be in the queue when the event loop runs.
+        for entry in [entry for entry in self._pending if entry[0].isCanceled()]:
+            if entry in self._pending:
+                self._pending.remove(entry)
+                entry[1](None)
+        manager = QgsApplication.taskManager()
+        pool = manager.threadPool()
+        while self._pending and pool.activeThreadCount() < pool.maxThreadCount():
+            task, _finished = self._pending.popleft()
+            manager.addTask(task)
+            deadline = time.monotonic() + _START_SECONDS
+            while task.status() == QgsTask.TaskStatus.Queued and time.monotonic() < deadline:
+                time.sleep(0.0005)
+        if self._pending and not self._retrying:
+            # Another plugin can hold the threads, so no signal tells when one is free.
+            self._retrying = True
+            QTimer.singleShot(_RETRY_MILLISECONDS, self._retry)
+
+    def _retry(self) -> None:
+        self._retrying = False
+        self.start()
+
+
+_QUEUE = _TaskQueue()
 
 
 class _Job(QRunnable):

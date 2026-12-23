@@ -25,6 +25,7 @@ _S3_PATH = re.compile(r"^s3(?:[.-]([a-z0-9-]+))?\.amazonaws\.com$", re.IGNORECAS
 _REGION_PREFIX = re.compile(r"^([a-z]{2}(?:-gov)?-[a-z]+-\d)\.")
 # The ``storage:schemes`` types of an S3 API, from the storage extension's best practices.
 _S3_SCHEMES = frozenset({"aws-s3", "custom-s3"})  # i18n: skip - STAC values
+_AWS_HOST = ".amazonaws.com"  # i18n: skip - a host suffix
 # A variable of a ``platform`` URI template, such as ``{bucket}``.
 _TEMPLATE_VARIABLE = re.compile(r"\{([^{}]+)\}")
 
@@ -129,14 +130,11 @@ def bucket_region(bucket: str) -> str | None:
     return match.group(1) if match else None
 
 
-def _s3_https(bucket: str, tail: str, region: str | None = None) -> str:
-    """Return the HTTPS URL of an S3 object. A dotted bucket uses the path style.
-
-    ``region`` names the region of a dotted bucket, else its name gives it.
-    """
+def _s3_https(bucket: str, tail: str) -> str:
+    """Return the HTTPS URL of an S3 object. A dotted bucket uses the path style."""
     if "." not in bucket:
         return f"https://{bucket}.s3.amazonaws.com{tail}"  # i18n: skip - a URL
-    region = region or bucket_region(bucket)
+    region = bucket_region(bucket)
     host = f"s3.{region}.amazonaws.com" if region else "s3.amazonaws.com"  # i18n: skip - a host
     return f"https://{host}/{bucket}{tail}"
 
@@ -165,18 +163,23 @@ def scheme_https(href: str, schemes: Mapping[str, object], refs: Iterable[str] =
             continue
         # A platform without ``{bucket}`` is a path-style endpoint.
         virtual = "{bucket}" in str(scheme.get("platform"))  # i18n: skip - a template variable
-        if virtual and "." in bucket and _is_aws(endpoint):
-            # The AWS certificate covers one label, so a dotted bucket takes the path style.
-            region = scheme.get("region")
-            return _s3_https(bucket, tail, region if isinstance(region, str) else None)
+        if virtual and "." in bucket:
+            endpoint = _path_style(endpoint, bucket)
         return endpoint.rstrip("/") + (tail if virtual else f"/{bucket}{tail}")
     return None
 
 
-def _is_aws(url: str) -> bool:
-    """Return whether ``url`` is on an ``amazonaws.com`` host."""
-    host = urlsplit(url).hostname or ""
-    return host.endswith(".amazonaws.com")  # i18n: skip - a host
+def _path_style(endpoint: str, bucket: str) -> str:
+    """Return the AWS ``endpoint`` with ``bucket`` moved from its host to its path.
+
+    The AWS certificate covers one host label, so a dotted bucket cannot lead the host.
+    """
+    parts = urlsplit(endpoint)
+    host = parts.netloc
+    if not host.startswith(f"{bucket}.") or not host.endswith(_AWS_HOST):
+        return endpoint
+    path = f"/{bucket}{parts.path}"
+    return urlunsplit((parts.scheme, host.removeprefix(f"{bucket}."), path, "", ""))
 
 
 def _endpoint(scheme: Mapping[str, object], bucket: str) -> str | None:

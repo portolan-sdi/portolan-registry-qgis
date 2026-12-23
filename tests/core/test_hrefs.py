@@ -448,6 +448,27 @@ AWS = {
             id="dotted-bucket-with-an-unfilled-template",
         ),
         pytest.param(
+            "s3://my.bucket/k/a.tif",
+            {"aws": {"type": "aws-s3", "platform": "https://{bucket}.s3.eu-west-3.amazonaws.com"}},
+            ("aws",),
+            "https://s3.eu-west-3.amazonaws.com/my.bucket/k/a.tif",
+            id="dotted-bucket-keeps-the-region-of-the-platform",
+        ),
+        pytest.param(
+            "s3://my.bucket/k/a.tif",
+            {"aws": {"type": "aws-s3", "platform": "https://s3.eu-west-3.amazonaws.com/{bucket}"}},
+            ("aws",),
+            "https://s3.eu-west-3.amazonaws.com/my.bucket/k/a.tif",
+            id="dotted-bucket-in-the-path-stays",
+        ),
+        pytest.param(
+            "s3://my.bucket/k/a.tif",
+            {"cdn": {"type": "custom-s3", "platform": "https://{bucket}.cdn.test"}},
+            ("cdn",),
+            "https://my.bucket.cdn.test/k/a.tif",
+            id="dotted-bucket-at-another-host-stays",
+        ),
+        pytest.param(
             "s3://tge-labs/k/a.tif",
             {"az": {**SOURCE_COOP, "type": "ms-azure"}, "bad": "text"},
             (),

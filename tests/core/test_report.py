@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -73,7 +74,7 @@ def test_bug_url_fills_the_version():
 
 
 def test_bug_url_when_duckdb_is_not_installed():
-    versions = Versions(**{**VERSIONS.__dict__, "duckdb": None})
+    versions = dataclasses.replace(VERSIONS, duckdb=None)
     version = fields(bug_url("https://tracker.test/issues", versions))["version"]
     assert "; DuckDB not installed; " in version
 

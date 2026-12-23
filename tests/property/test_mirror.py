@@ -19,14 +19,22 @@ from tests.property import strategies
 boxes = strategies.boxes(st.integers(-180, 180).map(float), st.integers(-90, 90).map(float))
 
 
-@given(st.lists(boxes, min_size=1, max_size=8), boxes)
+# Rows can give longitudes past 180°, or no bbox at all.
+shifted = boxes.map(lambda box: (box[0] + 360, box[1], box[2] + 360, box[3]))
+rows_boxes = st.one_of(boxes, shifted, st.none())
+
+
+@given(st.lists(rows_boxes, min_size=1, max_size=8), boxes)
 def test_the_mirror_query_keeps_every_item_in_the_view(
-    items: list[strategies.Box], view: strategies.Box
+    items: list[strategies.Box | None], view: strategies.Box
 ) -> None:
     pytest.importorskip("duckdb")
 
     chosen = scope.MapView(view)
-    rows = [{"xmin": w, "ymin": s, "xmax": e, "ymax": n} for w, s, e, n in items]
+    rows = [
+        None if box is None else dict(zip(("xmin", "ymin", "xmax", "ymax"), box, strict=True))
+        for box in items
+    ]
     with tempfile.TemporaryDirectory() as folder, contextlib.closing(duck.connect()) as con:
         path = str(Path(folder) / "items.parquet")
         con.execute(

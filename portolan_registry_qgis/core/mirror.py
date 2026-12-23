@@ -265,10 +265,37 @@ def date_filter(plan: ReadPlan, dates: DateRange | None) -> tuple[str, list[Any]
     return f"(({undated} AND {keep}) OR (NOT ({undated}) AND {dated}))", params
 
 
+def _wrapped(column: str) -> str:
+    """Return SQL that moves the longitude ``column`` into -180..180, as ``scope.spans`` does."""
+    return (
+        f"(CASE WHEN {column} BETWEEN -180 AND 180 THEN {column} "
+        f"ELSE (({column} + 180) % 360 + 360) % 360 - 180 END)"
+    )
+
+
+def _longitude_test(
+    xmin: str, xmax: str, sides: tuple[tuple[float, float], ...]
+) -> tuple[str, list[Any]]:
+    """Return SQL that keeps a row whose longitudes meet one of ``sides``, and its parameters."""
+    row_west, row_east = _wrapped(xmin), _wrapped(xmax)
+    tests: list[str] = []
+    params: list[Any] = []
+    for start, end in sides:
+        # A row with its west past its east crosses 180°: it covers west to 180 and -180 to east.
+        tests.append(
+            f"(CASE WHEN {xmin} <= {xmax} AND {xmax} - {xmin} >= 360 THEN TRUE "
+            f"WHEN {row_west} > {row_east} THEN ({row_west} <= ? OR {row_east} >= ?) "
+            f"ELSE ({row_east} >= ? AND {row_west} <= ?) END)"
+        )
+        params += [end, start, start, end]
+    return f"({' OR '.join(tests)})", params
+
+
 def _scope_filter(plan: ReadPlan, scope: Scope) -> tuple[list[str], list[Any]]:
     """Return the WHERE tests and parameters that keep the items in ``scope``.
 
-    The longitude tests match ``scope.intersects``, also across 180°.
+    The tests keep the rows that ``scope.intersects`` keeps, also across 180°
+    and for a row without a bbox.
     """
     box = scopes.bbox_of(scope)
     if box is None:
@@ -276,19 +303,16 @@ def _scope_filter(plan: ReadPlan, scope: Scope) -> tuple[list[str], list[Any]]:
     xmin, ymin, xmax, ymax = _bbox_columns(plan)
     west, south, east, north = box
     sides = scopes.spans(west, east)
-    longitudes: list[str] = []
-    params: list[Any] = []
-    for start, end in sides:
-        # A row with xmin > xmax crosses 180°: it covers xmin to 180 and -180 to xmax.
-        longitudes.append(
-            f"(CASE WHEN {xmin} > {xmax} THEN ({xmin} <= ? OR {xmax} >= ?) "
-            f"ELSE ({xmax} >= ? AND {xmin} <= ?) END)"
-        )
-        params += [end, start, start, end]
-    where = [f"({' OR '.join(longitudes)})", f"{ymax} >= ?", f"{ymin} <= ?"]
+    longitudes, params = _longitude_test(xmin, xmax, sides)
+    missing = " OR ".join(f"{column} IS NULL" for column in (xmin, ymin, xmax, ymax))
+    where = [f"({missing} OR ({longitudes} AND {ymax} >= ? AND {ymin} <= ?))"]
     params += [south, north]
     if isinstance(scope, scopes.Area) and plan.has_geometry and sides == ((west, east),):
-        where.append(f"({xmin} > {xmax} OR ST_Intersects({shape(plan)}, ST_GeomFromText(?)))")
+        # The geometry test needs a row in -180..180 that does not cross 180°.
+        plain = f"{xmin} <= {xmax} AND {xmin} >= -180 AND {xmax} <= 180"
+        where.append(
+            f"({missing} OR NOT ({plain}) OR ST_Intersects({shape(plan)}, ST_GeomFromText(?)))"
+        )
         params.append(scope.wkt)
     return where, params
 

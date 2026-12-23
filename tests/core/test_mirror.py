@@ -122,7 +122,7 @@ def test_mirror_query_tests_the_area_against_the_geometry():
     # A box across the antimeridian tests the longitudes on each side, and no geometry.
     across = MapView((170.0, -10.0, -170.0, 10.0))
     sql, params = mirror.mirror_query(plan, across)
-    assert sql.count("CASE WHEN") == 2
+    assert sql.count("THEN TRUE") == 2
     assert params == [180.0, 170.0, 170.0, 180.0, -170.0, -180.0, -180.0, -170.0, -10.0, 10.0]
     wrapped = Area("POLYGON((170 -10,190 -10,190 10,170 10,170 -10))", (170.0, -10.0, 190.0, 10.0))
     assert "ST_Intersects" not in mirror.mirror_query(plan, wrapped)[0]

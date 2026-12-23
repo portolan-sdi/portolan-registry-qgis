@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gc
 import os
 import shutil
 import sys
@@ -658,6 +659,30 @@ def test_sweep_keeps_files_that_layers_read(catalog):
     project.removeAllMapLayers()
     parquet_layer.sweep(project)
     assert not kept.path.exists()
+
+
+@pytest.mark.parametrize("kind", ["copy", "mosaic"])
+def test_a_layer_outside_the_project_keeps_its_file(catalog, kind):
+    """A script holds the result of a Processing tool, which no project holds."""
+    if kind == "copy":
+        _, prepared = _load(_parquet_url(catalog))
+        layer, _ = parquet_layer.build(prepared, "loose")
+        path = prepared.path
+    else:
+        layer = mosaic.build_mosaic([_tile(catalog, "a")], "loose")
+        path = Path(layer.source())
+    project = QgsProject.instance()
+    parquet_layer.sweep(project)
+    assert path.exists()
+    # The project takes the layer and gives it back.
+    project.addMapLayer(layer)
+    taken = project.takeMapLayer(layer)
+    parquet_layer.sweep(project)
+    assert path.exists()
+    del layer, taken
+    gc.collect()
+    parquet_layer.sweep(project)
+    assert not path.exists()
 
 
 def test_sweep_covers_earlier_plugin_loads(catalog, monkeypatch):

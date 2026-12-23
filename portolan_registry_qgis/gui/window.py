@@ -35,19 +35,15 @@ from portolan_registry_qgis.core.i18n import _, count
 from portolan_registry_qgis.core.loadable import (
     has_item_files,
     needs_probe,
-    preview_in_dates,
-    preview_name,
     uses_preview,
     with_kinds,
 )
 from portolan_registry_qgis.core.scope import (
-    Area,
     Everything,
     MapView,
     Scope,
     Wanted,
     clip_wkt,
-    intersects,
 )
 from portolan_registry_qgis.core.stac import (
     Asset,
@@ -70,8 +66,9 @@ from portolan_registry_qgis.gui.pictures import (
 )
 from portolan_registry_qgis.gui.registry_list import RegistryList
 from portolan_registry_qgis.gui.report import bug_label, open_bug_report, open_problem_report
-from portolan_registry_qgis.gui.scope import ScopeError, view_bbox
+from portolan_registry_qgis.gui.scope import ScopeError
 from portolan_registry_qgis.gui.tasks import TaskController
+from portolan_registry_qgis.gui.viewer import Viewer
 from portolan_registry_qgis.gui.widgets import open_url, theme_icon
 from portolan_registry_qgis.qgis_io import parquet_layer
 from portolan_registry_qgis.qgis_io.canvas import (
@@ -79,10 +76,8 @@ from portolan_registry_qgis.qgis_io.canvas import (
     PREVIEW_TITLE,
     CanvasError,
     coarse_previews,
-    too_coarse,
     zoom_to,
 )
-from portolan_registry_qgis.qgis_io.crs import crs_of
 from portolan_registry_qgis.qgis_io.documents import DocumentCache
 from portolan_registry_qgis.qgis_io.log import Messages, log
 from portolan_registry_qgis.qgis_io.mosaic import clip_geojson
@@ -166,6 +161,7 @@ class RegistryWindow(QDialog):
             iface, self.images, self.world, self._documents, lambda: self._document
         )
         self._loader = Loader(self, iface, server, self.messages, self.tasks)
+        self._viewer = Viewer(iface, self._loader, self.messages, self.tasks)
         self._downloads = Downloads(self, self.messages, self.tasks)
         self.details.sql_tab.set_limits(self._quiet_limits)
         self._build()
@@ -586,72 +582,8 @@ class RegistryWindow(QDialog):
 
     def _view_on_map(self) -> None:
         document, target = self._document, self.details.targets.view
-        if document is None or target is None:
-            return
-        if target.asset is None or target.format == "pmtiles":
-            self._loader.add_tiles(self.dataset(document), [target.href])
-        elif uses_preview(document, target):
-            self._view_preview(document, target.asset)
-        elif target.asset.is_overview:
-            name = preview_name(document.title)
-            self._loader.add_asset(self.dataset(document), target.asset, name)
-        else:
-            self._add_file(self.dataset(document), target.asset)
-
-    def _view_preview(self, document: Document, asset: Asset) -> None:
-        """Add the preview of ``document``, or full detail when the preview does not fit.
-
-        The preview does not fit when it is too coarse for the map, or outside the Item
-        dates. A map away from the collection gets the preview, which moves the map to it.
-        """
-        title = document.title
-        in_dates = preview_in_dates(asset, self._dates)
-        if not intersects(document_extent(document, self._catalog), self._screen()):
-            if not in_dates:
-                self.messages.info(
-                    _(
-                        "The preview of {title} does not cover the Item dates. Zoom in on "
-                        "the data, then use View on map again for full detail."
-                    ).format(title=title)
-                )
-            self._loader.add_preview(self.dataset(document), asset, check=False)
-            return
-        if not in_dates:
-            self._add_detail(
-                self.dataset(document),
-                _(
-                    "The preview of {title} does not cover the Item dates. "
-                    "View on map adds full detail for the area on screen."
-                ).format(title=title),
-            )
-            return
-        grid = asset.grid
-        crs = crs_of(grid.crs) if grid is not None else None
-        canvas = self._iface.mapCanvas()
-        coarse = grid is not None and crs is not None and too_coarse(canvas, grid.pixel, crs)
-        dataset = self.dataset(document)
-        if coarse or not self._loader.add_preview(dataset, asset, check=crs is None):
-            self._add_detail(
-                self.dataset(document),
-                _(
-                    "The map shows more detail than the preview of {title} holds. "
-                    "View on map adds full detail for the area on screen."
-                ).format(title=title),
-            )
-
-    def _screen(self) -> MapView:
-        """Return the area on screen as a map-view scope."""
-        canvas = self._iface.mapCanvas()
-        return MapView(view_bbox(canvas.extent(), canvas.mapSettings().destinationCrs()))
-
-    def _add_detail(self, dataset: Dataset, note: str | None = None) -> None:
-        """Add the full-detail files of ``dataset`` on screen as one layer, after ``note``."""
-        if self.tasks.refuse_when_busy():
-            return
-        scope = self._screen()
-        if note is not None:
-            self.messages.info(note)
-        self._loader.add_detail(dataset, scope, self._limits_for(scope), self._dates)
+        if document is not None and target is not None:
+            self._viewer.view(self.dataset(document), target, self._dates, self._extent())
 
     def _load_full_data(self) -> None:
         document, asset = self._document, self.details.load_asset()
@@ -670,16 +602,7 @@ class RegistryWindow(QDialog):
         except ScopeError as error:
             self.messages.warn(str(error))
             return None
-        return scope, self._limits_for(scope)
-
-    def _limits_for(self, scope: Scope) -> parquet_layer.Limits:
-        canvas = self._iface.mapCanvas()
-        if isinstance(scope, MapView):
-            crs = canvas.mapSettings().destinationCrs()
-            return parquet_layer.Limits(extent=canvas.extent(), extent_crs=crs)
-        if isinstance(scope, Area):
-            return parquet_layer.Limits(area=scope.wkt)
-        return parquet_layer.Limits()
+        return scope, self._viewer.limits_for(scope)
 
     def _with_query(self, asset: Asset, limits: parquet_layer.Limits) -> parquet_layer.Limits:
         """Add the chosen rows and columns of ``asset`` to ``limits``."""
@@ -824,7 +747,7 @@ class RegistryWindow(QDialog):
         self._offer = None
         current = self._document
         if current is not None and same_href(current.href, href):
-            self._add_detail(self.dataset(current))
+            self._viewer.add_detail(self.dataset(current), self._dates)
             return
 
         def opened(document: object, error: BaseException | None) -> None:
@@ -837,12 +760,12 @@ class RegistryWindow(QDialog):
                 return
             parent = collection_href(document)
             if parent is None:
-                self._add_detail(self.dataset(document))
+                self._viewer.add_detail(self.dataset(document), self._dates)
                 return
 
             def with_parent(read: object, _error: BaseException | None) -> None:
                 collection = read if isinstance(read, Document) else None
-                self._add_detail(self.dataset(document, collection))
+                self._viewer.add_detail(self.dataset(document, collection), self._dates)
 
             self._documents.open(parent, with_parent, quiet=True)
 
@@ -857,7 +780,7 @@ class RegistryWindow(QDialog):
     def _quiet_limits(self) -> parquet_layer.Limits | None:
         """Return the limits of the chosen scope, or None while the choice is not complete."""
         scope = self._quiet_scope()
-        return None if scope is None else self._limits_for(scope)
+        return None if scope is None else self._viewer.limits_for(scope)
 
     # ---------- GDAL commands ----------
 

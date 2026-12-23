@@ -5,11 +5,11 @@ With an area, each GeoParquet file downloads as a GeoPackage of its features.
 
 from __future__ import annotations
 
-import shutil
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from qgis.core import QgsProject
 from qgis.PyQt.QtWidgets import QFileDialog, QMessageBox
 
 from portolan_registry_qgis.core import download, parquet_query
@@ -20,10 +20,10 @@ from portolan_registry_qgis.core.loadable import (
     plan_summary,
     split_plan,
 )
-from portolan_registry_qgis.core.query import DEFAULT_QUERY
 from portolan_registry_qgis.gui.loading import duckdb_ready
 from portolan_registry_qgis.gui.tasks import Busy
 from portolan_registry_qgis.qgis_io import parquet_layer
+from portolan_registry_qgis.qgis_io.clipped import clipped_target, glob_lister, write_clipped
 from portolan_registry_qgis.qgis_io.network import fetch_document, run_task
 
 if TYPE_CHECKING:
@@ -35,23 +35,6 @@ if TYPE_CHECKING:
     from portolan_registry_qgis.core.stac import Asset, Document
     from portolan_registry_qgis.gui.tasks import TaskController
     from portolan_registry_qgis.qgis_io.log import Messages
-
-
-def _list_glob(skip: set[str]) -> download.ListGlob | None:
-    """Return a function that lists the files of a bucket glob with DuckDB, or None without it.
-
-    The function returns no file for a glob in ``skip``, which downloads clipped instead.
-    """
-    if not parquet_query.duckdb_status()[0]:
-        return None
-    extension_dir = parquet_layer.extension_directory()
-
-    def list_glob(url: str) -> list[str]:
-        if url in skip:
-            return []
-        return parquet_query.list_files(parquet_query.connection(extension_dir), url)
-
-    return list_glob
 
 
 @dataclass(frozen=True)
@@ -96,7 +79,7 @@ class Downloads:
         if not globs:
             self._tasks.start_job(folder, files)
             return
-        list_glob = _list_glob(set())
+        list_glob = glob_lister()
 
         def listing(_task: object) -> tuple[list[download.PlannedFile], list[str]]:
             found: list[download.PlannedFile] = []
@@ -135,14 +118,12 @@ class Downloads:
             return
         title = document.title
 
-        clipped = {asset.read_url for asset in clip if asset.read_url is not None}
-
         def build(task: Any, executor: Executor) -> download.Plan:
             # The start takes the storage schemes that the open document took from its collection.
             walk = download.Walk(
                 cancelled=task.isCanceled,
                 executor=executor,
-                list_glob=_list_glob(clipped),
+                list_glob=glob_lister(clip),
                 schemes=document.storage,
             )
             return download.plan(fetch_document, document.href, root, walk, wanted)
@@ -173,11 +154,8 @@ class Downloads:
         if whole.files:
             self._tasks.start_job(listed.folder, whole.files)
         for asset in listed.clip:
-            target = listed.folder / download.clipped_path(asset.glob or asset.href, listed.root)
-            limits = listed.limits
-            if asset.href != limits.queried:
-                limits = replace(limits, query=DEFAULT_QUERY)
-            self._download_clipped(asset, target, limits)
+            target = clipped_target(listed.folder, asset, listed.root)
+            self._download_clipped(asset, target, listed.limits)
 
     def _confirm(self, plan: download.Plan, clipped: int = 0) -> bool:
         question = _("Download now?")
@@ -187,24 +165,12 @@ class Downloads:
         return answer == QMessageBox.StandardButton.Yes
 
     def _download_clipped(self, asset: Asset, target: Path, limits: parquet_layer.Limits) -> None:
-        """Write the features of a GeoParquet file in the scope to a GeoPackage at ``target``.
-
-        A file with no geometry column has nothing to clip, so the copy
-        holds every row.
-        """
-        extension_dir = parquet_layer.extension_directory()
-        plan = parquet_layer.planner(asset.read_url or asset.href, limits, extension_dir)
+        """Write the features of a GeoParquet file in the scope to a GeoPackage at ``target``."""
+        context = QgsProject.instance().transformContext()
         name = parquet_name(asset)
 
         def write(task: Any) -> parquet_query.Written:
-            planned = plan(task)
-            prepared = parquet_layer.prepare(planned, extension_dir, parquet_layer.task_watch(task))
-            try:
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(prepared.path), str(target))
-            finally:
-                parquet_layer.discard_path(prepared.path)
-            return prepared.written
+            return write_clipped(asset, target, limits, context, parquet_layer.task_watch(task))
 
         def done(result: object, error: BaseException | None) -> None:
             if not isinstance(result, parquet_query.Written):

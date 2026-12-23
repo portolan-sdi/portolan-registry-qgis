@@ -1693,7 +1693,7 @@ msgstr "La liste s'est arrêtée à sa limite de documents."
 msgid "The map moved to show it."
 msgstr "La carte s'est déplacée pour l'afficher."
 
-#: portolan_registry_qgis/gui/window.py
+#: portolan_registry_qgis/gui/viewer.py
 #, python-brace-format
 msgid ""
 "The map shows more detail than the preview of {title} holds. View on map "
@@ -1732,7 +1732,7 @@ msgstr ""
 " vite, mais il paraît flou de près. Le détail complet ne lit que les "
 "fichiers de la zone à l'écran."
 
-#: portolan_registry_qgis/gui/window.py
+#: portolan_registry_qgis/gui/viewer.py
 #, python-brace-format
 msgid ""
 "The preview of {title} does not cover the Item dates. View on map adds full "
@@ -1741,7 +1741,7 @@ msgstr ""
 "L'aperçu de {title} ne couvre pas les Dates des items. Voir sur la carte "
 "ajoute le détail complet de la zone à l'écran."
 
-#: portolan_registry_qgis/gui/window.py
+#: portolan_registry_qgis/gui/viewer.py
 #, python-brace-format
 msgid ""
 "The preview of {title} does not cover the Item dates. Zoom in on the data, "

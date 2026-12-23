@@ -16,6 +16,7 @@ import tempfile
 import threading
 import time
 import uuid
+from collections import Counter
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -34,6 +35,7 @@ from qgis.core import (
     QgsVectorFileWriter,
     QgsVectorLayer,
 )
+from qgis.PyQt.QtCore import Qt
 
 from portolan_registry_qgis.core import parquet_query
 from portolan_registry_qgis.core.geoparquet import LAYER, WHOLE_FILE, Clip
@@ -45,7 +47,7 @@ from portolan_registry_qgis.qgis_io.filter_expression import parse_filter
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from qgis.core import QgsCoordinateTransformContext, QgsTask
+    from qgis.core import QgsCoordinateTransformContext, QgsMapLayer, QgsTask
 
     from portolan_registry_qgis.core.geoparquet import ReadPlan
     from portolan_registry_qgis.core.stac import Bbox
@@ -86,9 +88,12 @@ _SCRATCH_FILE = re.compile(
 # SQLite keeps the first four next to a GeoPackage while a connection is
 # open. GDAL writes raster statistics to the last.
 _SIDECARS = ("", "-wal", "-shm", "-journal", ".aux.xml")  # i18n: skip - file suffixes
-_lock = threading.Lock()
+# Reentrant, because a layer that the garbage collector deletes calls _let_go.
+_lock = threading.RLock()
 _session: Path | None = None
 _pending: set[Path] = set()
+# How many open layers read each file. A layer outside the project counts too.
+_held: Counter[Path] = Counter()
 
 
 @dataclass(frozen=True)
@@ -349,7 +354,7 @@ def build(prepared: Prepared, name: str) -> tuple[QgsVectorLayer, int]:
                 path=prepared.path, error=layer.error().summary()
             )
         )
-    release_path(prepared.path)
+    hold_path(prepared.path, layer)
     layer.setCustomProperty(SOURCE_PROPERTY, parquet_query.source_text(prepared.url))
     bbox, area = prepared.clip.to_text()
     layer.setCustomProperty(BBOX_PROPERTY, bbox)
@@ -526,7 +531,7 @@ def reopen(layer: QgsVectorLayer, prepared: Prepared) -> None:
     if not layer.isValid():
         discard_path(prepared.path)
         raise OSError(_("QGIS could not open {path}").format(path=prepared.path))
-    release_path(prepared.path)
+    hold_path(prepared.path, layer)
     layer.triggerRepaint()
 
 
@@ -544,7 +549,8 @@ def _own_sessions() -> list[Path]:
 def new_path(suffix: str) -> Path:
     """Return a new ``.gpkg`` or ``.vrt`` path in this session's scratch folder.
 
-    The sweep keeps the file until ``release_path`` or ``discard_path`` runs.
+    The sweep keeps the file until ``discard_path`` runs, or until the layer of
+    ``hold_path`` is deleted.
     """
     global _session  # noqa: PLW0603 - one scratch folder per QGIS session
     if suffix not in _SUFFIXES:
@@ -559,10 +565,24 @@ def new_path(suffix: str) -> Path:
         return path
 
 
-def release_path(path: Path) -> None:
-    """Let the sweep delete ``path`` once no layer reads it. Call after a layer opens it."""
+def hold_path(path: Path, layer: QgsMapLayer) -> None:
+    """Let the sweep delete ``path`` once ``layer`` is deleted. Call after ``layer`` opens it.
+
+    The layer keeps the file in a project and outside one, such as the
+    result of a Processing tool in a script.
+    """
     with _lock:
         _pending.discard(path)
+        _held[path] += 1
+    # A direct connection runs in the thread that deletes the layer, before the next sweep.
+    layer.willBeDeleted.connect(lambda: _let_go(path), Qt.ConnectionType.DirectConnection)
+
+
+def _let_go(path: Path) -> None:
+    with _lock:
+        _held[path] -= 1
+        if _held[path] <= 0:
+            del _held[path]
 
 
 def _remove(path: Path) -> None:
@@ -599,14 +619,14 @@ def _in_use(project: QgsProject) -> set[Path]:
 
 
 def sweep(project: QgsProject | None = None) -> None:
-    """Delete this QGIS's GeoPackages and mosaics that no layer in ``project`` reads.
+    """Delete this QGIS's GeoPackages and mosaics that no layer reads.
 
-    A layer the user duplicated reads the same file, so the file stays until
-    the last layer that reads it is gone. The sweep also covers the folders
+    A copy that the user made of a layer in ``project`` reads the same file, so
+    the file stays until the last layer that reads it is gone. The sweep also covers the folders
     of earlier plugin loads in this QGIS.
     """
     with _lock:
-        keep = set(_pending)
+        keep = _pending | set(_held)
     keep |= _in_use(project or QgsProject.instance())
     for session in _own_sessions():
         for suffix in _SUFFIXES:

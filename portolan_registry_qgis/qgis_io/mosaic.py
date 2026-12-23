@@ -613,7 +613,7 @@ def open_mosaic(path: Path, hrefs: list[str], name: str, clip: str | None = None
         raise LayerError(
             _("QGIS could not open the mosaic: {error}").format(error=layer.error().summary())
         )
-    parquet_layer.release_path(path)
+    parquet_layer.hold_path(path, layer)
     layer.setCustomProperty(SOURCES_PROPERTY, "\n".join(hrefs))
     if clip:
         layer.setCustomProperty(CLIP_PROPERTY, clip)
@@ -674,7 +674,7 @@ def reopen(layer: QgsRasterLayer, path: Path) -> None:
     if not layer.isValid():
         parquet_layer.discard_path(path)
         raise LayerError(_("QGIS could not open the mosaic {path}").format(path=path))
-    parquet_layer.release_path(path)
+    parquet_layer.hold_path(path, layer)
     layer.triggerRepaint()
 
 

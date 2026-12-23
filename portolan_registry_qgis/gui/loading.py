@@ -3,26 +3,32 @@
 from __future__ import annotations
 
 import html
-from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from qgis.core import Qgis
 from qgis.PyQt.QtCore import Qt
-from qgis.PyQt.QtGui import QImage
 from qgis.PyQt.QtWidgets import QMessageBox
 
 from portolan_registry_qgis.core import mirror, parquet_query
-from portolan_registry_qgis.core.credits import credit_of_items
 from portolan_registry_qgis.core.i18n import _, count, ngettext, number
 from portolan_registry_qgis.core.loadable import detail_name, parquet_name, preview_name
-from portolan_registry_qgis.core.provenance import asset_files, document_files
+from portolan_registry_qgis.core.provenance import asset_files
 from portolan_registry_qgis.core.scope import Everything, Wanted, clip_wkt
 from portolan_registry_qgis.core.style import archive_urls
 from portolan_registry_qgis.gui.tasks import Busy
 from portolan_registry_qgis.qgis_io import layers as layer_io
 from portolan_registry_qgis.qgis_io import mosaic, parquet_layer
 from portolan_registry_qgis.qgis_io.canvas import add_layers, mark_preview, too_coarse
-from portolan_registry_qgis.qgis_io.credit import describe_layer
+from portolan_registry_qgis.qgis_io.loading import (
+    ParquetSource,
+    copy_layer,
+    file_layer,
+    items_dataset,
+    items_source,
+    mosaic_layer,
+    split_items,
+    tile_layers,
+)
 from portolan_registry_qgis.qgis_io.log import log
 from portolan_registry_qgis.qgis_io.network import fetch_bytes, fetch_document, run_task
 
@@ -35,7 +41,6 @@ if TYPE_CHECKING:
 
     from portolan_registry_qgis.core.credits import Credit, Dataset
     from portolan_registry_qgis.core.dates import DateRange
-    from portolan_registry_qgis.core.provenance import SourceFile
     from portolan_registry_qgis.core.scope import Scope
     from portolan_registry_qgis.core.stac import Asset, Document
     from portolan_registry_qgis.gui.tasks import TaskController, Walked
@@ -56,32 +61,6 @@ STACK_COMMANDS = "commands"
 ITEM_TABLES = "tables"
 ITEM_LAYER = "layer"
 ITEM_DETAIL = "detail"
-
-
-@dataclass(frozen=True)
-class _ParquetSource:
-    """The GeoParquet that DuckDB reads for one layer, the layer name, and a record of the files."""
-
-    source: parquet_query.Source
-    name: str
-    files: tuple[SourceFile, ...]
-
-
-def _split(files: list[mirror.ItemFile]) -> tuple[list[mirror.ItemFile], list[mirror.ItemFile]]:
-    """Split item files into COGs, with band stacks, and GeoParquet files."""
-    tables = set(mirror.split_files([file.href for file in files])[1])
-    cogs = [file for file in files if file.href not in tables]
-    return cogs, [file for file in files if file.href in tables]
-
-
-def _sources(files: list[mirror.ItemFile]) -> tuple[SourceFile, ...]:
-    """Return the record of each file that a layer of ``files`` reads."""
-    return tuple(source for file in files for source in file.sources)
-
-
-def _items_credit(credit: Credit, files: list[mirror.ItemFile]) -> Credit:
-    """Return ``credit`` with the makers and the licenses of the items of ``files``."""
-    return credit_of_items(credit, (file.terms for file in files))
 
 
 def zoomed(message: str, *, moved: bool) -> str:
@@ -206,24 +185,16 @@ class Loader:
         """
         document = dataset.document
         picked = list(dict.fromkeys(urls))
-        by_item = {asset.href: asset for asset in listed}
 
         def prepare(_task: object) -> layer_io.PreparedTiles:
             return layer_io.prepare_pmtiles(document, picked, fetch_bytes, self._server.service)
-
-        def describe(layer: Any, url: str) -> None:
-            known = by_item.get(url)
-            files = asset_files(known) if known else document_files(document, [url])
-            describe_layer(layer, dataset.credit, files)
 
         def done(result: object, error: BaseException | None) -> None:
             if not isinstance(result, layer_io.PreparedTiles):
                 self._messages.warn(_("Could not add vector tiles: {error}").format(error=error))
                 return
             try:
-                layers, warnings = layer_io.build_pmtiles(
-                    self._server, result, QImage.fromData, describe
-                )
+                layers, warnings = tile_layers(self._server, result, dataset, listed)
             except layer_io.LayerError as failure:
                 self._messages.warn(str(failure))
                 return
@@ -271,11 +242,10 @@ class Loader:
         name: str | None = None,
     ) -> None:
         try:
-            layer = layer_io.asset_layer(asset, name, header=header)
+            layer = file_layer(dataset, asset, name, header)
         except layer_io.LayerError as failure:
             self._messages.warn(str(failure))
             return
-        describe_layer(layer, dataset.credit, asset_files(asset))
         self.add_layer(layer)
 
     def add_preview(self, dataset: Dataset, asset: Asset, *, check: bool) -> bool:
@@ -286,7 +256,7 @@ class Loader:
         """
         document = dataset.document
         try:
-            layer = layer_io.asset_layer(asset, preview_name(document.title))
+            layer = file_layer(dataset, asset, preview_name(document.title))
         except layer_io.LayerError as failure:
             self._messages.warn(str(failure))
             return True
@@ -294,7 +264,6 @@ class Loader:
         if check and too_coarse(canvas, layer.rasterUnitsPerPixelX(), layer.crs()):
             return False
         mark_preview(layer, document.href, document.title)
-        describe_layer(layer, dataset.credit, asset_files(asset))
         self.add_layer(layer)
         return True
 
@@ -327,13 +296,13 @@ class Loader:
                 _("QGIS cannot list the files of {glob} over HTTPS.").format(glob=asset.glob)
             )
             return
-        read_from = _ParquetSource(source, name, asset_files(asset))
+        read_from = ParquetSource(source, name, asset_files(asset))
         self._add_parquet_source(dataset, read_from, scope, limits)
 
     def _add_parquet_source(
         self,
         dataset: Dataset,
-        read_from: _ParquetSource,
+        read_from: ParquetSource,
         scope: Scope,
         limits: parquet_layer.Limits,
     ) -> None:
@@ -401,7 +370,7 @@ class Loader:
     def _copy_parquet(
         self,
         credit: Credit,
-        read_from: _ParquetSource,
+        read_from: ParquetSource,
         planned: parquet_layer.Planned,
         *,
         in_scope: bool,
@@ -434,7 +403,7 @@ class Loader:
     def _show_copy(
         self,
         credit: Credit,
-        read_from: _ParquetSource,
+        read_from: ParquetSource,
         planned: parquet_layer.Planned,
         prepared: parquet_layer.Prepared,
         *,
@@ -452,11 +421,10 @@ class Loader:
             )
             return
         try:
-            layer, refused = parquet_layer.build(prepared, name)
+            layer, refused = copy_layer(credit, read_from, prepared)
         except OSError as failure:
             self._messages.warn(str(failure))
             return
-        describe_layer(layer, credit, read_from.files)
         moved = self._add_layers([layer])
         notes = [
             zoomed(
@@ -523,7 +491,7 @@ class Loader:
             )
             files, label = (None, "") if picked is None else picked
             name = detail_name(title, label) if kind == ITEM_DETAIL else title
-            cogs, tables = _split(files or [])
+            cogs, tables = split_items(files or [])
             if tables_only:
                 cogs = []
             if files is None or not cogs:
@@ -535,10 +503,8 @@ class Loader:
                     )
                 )
             if tables and not cogs and duckdb_ready(self._parent):
-                hrefs = [file.href for file in tables]
-                read_from = _ParquetSource(hrefs, name, _sources(tables))
-                credited = replace(dataset, credit=_items_credit(dataset.credit, tables))
-                self._add_parquet_source(credited, read_from, scope, limits)
+                credited = items_dataset(dataset, tables)
+                self._add_parquet_source(credited, items_source(tables, name), scope, limits)
             if cogs:
                 self._build_mosaic(dataset.credit, cogs, name, clip_wkt(scope))
 
@@ -662,11 +628,10 @@ class Loader:
                     )
                 return
             try:
-                layer = mosaic.open_mosaic(result, hrefs, name, clip)
+                layer = mosaic_layer(credit, files, result, name, clip)
             except layer_io.LayerError as failure:
                 self._messages.warn(str(failure))
                 return
-            describe_layer(layer, _items_credit(credit, files), _sources(files))
             moved = self._add_layers([layer])
             added = ngettext(
                 "Added {n} file of {name} as one layer.",

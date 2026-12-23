@@ -1604,7 +1604,7 @@ msgstr ""
 msgid "The map moved to show it."
 msgstr ""
 
-#: portolan_registry_qgis/gui/window.py
+#: portolan_registry_qgis/gui/viewer.py
 #, python-brace-format
 msgid ""
 "The map shows more detail than the preview of {title} holds. View on map "
@@ -1634,14 +1634,14 @@ msgid ""
 "screen."
 msgstr ""
 
-#: portolan_registry_qgis/gui/window.py
+#: portolan_registry_qgis/gui/viewer.py
 #, python-brace-format
 msgid ""
 "The preview of {title} does not cover the Item dates. View on map adds full "
 "detail for the area on screen."
 msgstr ""
 
-#: portolan_registry_qgis/gui/window.py
+#: portolan_registry_qgis/gui/viewer.py
 #, python-brace-format
 msgid ""
 "The preview of {title} does not cover the Item dates. Zoom in on the data, "

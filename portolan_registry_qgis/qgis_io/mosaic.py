@@ -14,15 +14,17 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from osgeo import gdal, ogr
-from qgis.core import QgsProviderRegistry, QgsRasterLayer
+from qgis.core import Qgis, QgsProviderRegistry, QgsRasterLayer
 
 from portolan_registry_qgis.core import mirror as mirrors
 from portolan_registry_qgis.core import parquet_query
 from portolan_registry_qgis.core import scope as scopes
+from portolan_registry_qgis.core.credits import terms_of
 from portolan_registry_qgis.core.dates import in_range
 from portolan_registry_qgis.core.download import Walk, walk
 from portolan_registry_qgis.core.i18n import _, ngettext, number
 from portolan_registry_qgis.core.loadable import index_globs, with_index_globs
+from portolan_registry_qgis.core.provenance import source_files
 from portolan_registry_qgis.core.stac import read_fetched, with_schemes
 from portolan_registry_qgis.qgis_io import parquet_layer
 from portolan_registry_qgis.qgis_io.layers import (
@@ -72,11 +74,14 @@ def item_files_in(
     """Return the file of each ``wanted`` item below ``collection``: its COG, else its GeoParquet.
 
     The stac-geoparquet files of items answer through DuckDB when they can.
-    Else the function walks the items at any depth. Safe off the main thread.
+    Else the function walks the items at any depth. Raise LayerError when only
+    the files could list the items. Safe off the main thread.
     """
     context = _start_context(collection, fetch_json)
     start = with_schemes(collection, context.schemes)
     indexes = mirrors.mirror_hrefs(with_index_globs(start, context.globs))
+    # Without a link to an item, a walk finds nothing, whatever the area holds.
+    alone = start.kind != "item" and not start.children
     if indexes and parquet_query.duckdb_status()[0]:
         import duckdb
 
@@ -91,11 +96,17 @@ def item_files_in(
         except (duckdb.Error, OSError, ValueError) as error:
             if cancelled is not None and cancelled():
                 return []
+            if alone:
+                message = _("Could not read {url}: {error}").format(url=url, error=error)
+                raise LayerError(message) from error
             log(
                 _("Could not read {url}, so the plugin reads each item: {error}").format(
                     url=url, error=error
-                )
+                ),
+                Qgis.MessageLevel.Info,
             )
+    elif indexes and alone:
+        raise LayerError(_("QGIS needs DuckDB to read the list of the items"))
     how = Walk(MAX_DOCUMENTS, cancelled, executor, schemes=context.schemes)
     return walked_files(collection.href, wanted, fetch_json, how, context)
 
@@ -158,10 +169,15 @@ class _Walked:
         for url in mirrors.mirror_hrefs(item):
             self.indexes.append(url)
             self.schemes[url] = item.storage
-        href = mirrors.item_href(item.assets, self.bands)
+        href = mirrors.item_href(item.assets, self.bands, tables=wanted.tables)
         if href is None:
             return
-        self.found.setdefault(href, mirrors.ItemFile(href, item.bbox, item.start, item.end))
+        sources = source_files(mirrors.band_files(href), item.assets)
+        table = mirrors.is_table(href, item.assets)
+        file = mirrors.ItemFile(
+            href, item.bbox, item.start, item.end, sources, table, terms_of(item)
+        )
+        self.found.setdefault(href, file)
         key = next(
             (
                 a.key
@@ -202,6 +218,7 @@ def walked_files(
     failures: list[tuple[str, str]] = []
     walked = _Walked()
     documents = walk(fetch_json, start, failures, how)
+    count = 0
     for count, document in enumerate(documents):
         if count == 0:
             # An item at ``start`` takes the context of its collection.
@@ -212,6 +229,12 @@ def walked_files(
         else:
             walked.bands.update(dict(document.item_bands))
             walked.add(document, wanted)
+    if count + 1 + len(failures) >= how.max_documents:
+        log(
+            _("Read the first {n} documents below {start}, and left out the rest.").format(
+                n=number(how.max_documents), start=start
+            )
+        )
     if failures:
         log(
             ngettext(
@@ -609,7 +632,7 @@ def open_mosaic(path: Path, hrefs: list[str], name: str, clip: str | None = None
         raise LayerError(
             _("QGIS could not open the mosaic: {error}").format(error=layer.error().summary())
         )
-    parquet_layer.release_path(path)
+    parquet_layer.hold_path(path, layer)
     layer.setCustomProperty(SOURCES_PROPERTY, "\n".join(hrefs))
     if clip:
         layer.setCustomProperty(CLIP_PROPERTY, clip)
@@ -660,14 +683,17 @@ def needs_rebuild(layer: object) -> bool:
 def reopen(layer: QgsRasterLayer, path: Path) -> None:
     """Point a mosaic layer at a VRT that ``write_vrt`` wrote. Call on the main thread.
 
-    The layer keeps its name, style, and properties. Raise LayerError when
+    The layer keeps its name, style, metadata, and properties. Raise LayerError when
     QGIS cannot open the VRT.
     """
+    # setDataSource puts the empty metadata of the VRT in place of the layer's own.
+    metadata = layer.metadata()
     layer.setDataSource(str(path), layer.name(), "gdal")
+    layer.setMetadata(metadata)
     if not layer.isValid():
         parquet_layer.discard_path(path)
         raise LayerError(_("QGIS could not open the mosaic {path}").format(path=path))
-    parquet_layer.release_path(path)
+    parquet_layer.hold_path(path, layer)
     layer.triggerRepaint()
 
 

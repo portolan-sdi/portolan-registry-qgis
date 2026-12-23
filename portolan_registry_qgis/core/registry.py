@@ -17,6 +17,7 @@ from portolan_registry_qgis.core.stac import (
     horizontal_bbox,
     int_or_none,
     links_of,
+    providers_of,
     str_or_none,
 )
 
@@ -50,6 +51,8 @@ class CatalogEntry:
     deprecated_since: str | None = None
     deprecated_reason: str | None = None
     superseded_by: str | None = None
+    # The organizations that made the data, which a mirror did not.
+    producers: tuple[str, ...] = ()
 
     @property
     def registered(self) -> bool:
@@ -94,11 +97,20 @@ def unregistered(url: str, title: str) -> CatalogEntry:
     )
 
 
+def _licenses(value: object) -> tuple[str, ...]:
+    """Return the license IDs of a list of ``{id, count}`` objects, or of the older ID-to-count map."""
+    if isinstance(value, dict):
+        return tuple(sorted(value))
+    if not isinstance(value, list):
+        return ()
+    ids = {str_or_none(raw.get("id"), empty_ok=False) for raw in value if isinstance(raw, dict)}
+    return tuple(sorted(ident for ident in ids if ident is not None))
+
+
 def _entry(link: dict[str, Any], href: str, title: str | None) -> CatalogEntry:
     def field(name: str) -> object:
         return link.get(_PREFIX + name)
 
-    licenses = field("licenses")
     logo = field("logo")
     return CatalogEntry(
         id=str_or_none(field("id"), empty_ok=False) or href,
@@ -106,7 +118,7 @@ def _entry(link: dict[str, Any], href: str, title: str | None) -> CatalogEntry:
         url=href,
         status=str_or_none(field("status"), empty_ok=False) or "unknown",
         bbox=horizontal_bbox(link.get("bbox")),
-        licenses=tuple(sorted(licenses)) if isinstance(licenses, dict) else (),
+        licenses=_licenses(field("licenses")),
         collection_count=int_or_none(field("collection_count")),
         feature_count=int_or_none(field("feature_count")),
         total_size_bytes=int_or_none(field("total_size_bytes")),
@@ -117,6 +129,7 @@ def _entry(link: dict[str, Any], href: str, title: str | None) -> CatalogEntry:
         deprecated_since=str_or_none(field("deprecated_since"), empty_ok=False),
         deprecated_reason=str_or_none(field("deprecated_reason"), empty_ok=False),
         superseded_by=str_or_none(field("superseded_by"), empty_ok=False),
+        producers=tuple(provider.name for provider in providers_of(field("producers"))),
     )
 
 

@@ -1,5 +1,5 @@
 ---
-source_sha256: 94b5670dbb61d8318491d41c7d4afb6f5066aa603ddabed7dc7ff5b46c0f87ba
+source_sha256: 115cc8642c594cc54cf32ec4d1353963aaf1cb30f814f394d24c36abc416e054
 ---
 
 <!-- vale off -->
@@ -168,6 +168,21 @@ Las teselas de una colección pueden usar SRC distintos, como dos zonas UTM. GDA
 
 El VRT va a la misma carpeta temporal que los GeoPackages, y el complemento lo elimina con la última capa que lo lee. Un proyecto guardado conserva las URL de los COG y el recorte, y el complemento vuelve a crear el VRT al abrir el proyecto.
 
+## Dar crédito a los datos
+
+Cada capa que añade el complemento lleva su crédito en **Propiedades de la capa > Metadatos**: el título, la descripción, la licencia, el editor y los enlaces a la colección y a la licencia. El editor es la organización que creó los datos, porque la mayoría de los catálogos registrados son réplicas que aloja otra organización. El complemento usa el texto de crédito del campo `attribution` de la colección cuando existe. Si no, usa los `providers` con el rol `licensor` y, después, `producer`. Cuando la licencia no tiene un nombre estándar, el crédito da el enlace a sus condiciones.
+
+La decoración **Etiqueta de derechos de autor**, en **Ver > Decoraciones**, y las composiciones de impresión leen este crédito. En una etiqueta de composición, `[% array_to_string(map_credits('Map 1')) %]` muestra el crédito de cada capa de **Map 1**. En la decoración, `[% array_to_string(array_distinct(array_filter(array_foreach(@map_layers, to_string(layer_property(@element, 'attribution'))), @element <> ''))) %]` muestra el crédito de cada capa del complemento.
+
+**Copiar cita**, al final de **Detalles**, copia el editor, el año, el título y la URL del conjunto de datos como texto. Cuando la colección da su propia cita en `sci:citation`, el botón copia ese texto. Cuando la colección no da su fecha de publicación en `published`, la cita no lleva año.
+
+Cada capa registra también los archivos que lee, en dos propiedades personalizadas. Un script puede usarlas para saber qué versión de un conjunto de datos muestra un mapa.
+
+| Propiedad personalizada | Valor |
+|---|---|
+| `portolan/collection_url` | La URL de la colección |
+| `portolan/source_files` | Una lista JSON con un objeto por archivo: `href`, el ID del ítem en `item`, `checksum`, `size` y `updated`. Un objeto omite lo que el catálogo no da. Con teselas de imagen, la lista incluye también un archivo que QGIS no pudo abrir, y el registro da su nombre |
+
 ## Descargar
 
 **Descargar**, en **Añadir al mapa**, guarda el nodo elegido y todo lo que hay debajo de él en el área de interés, después de mostrar el número de archivos y el tamaño conocido. Omite cada ítem cuya extensión queda fuera del área, y cada ítem fuera de las **Fechas de los ítems** de una colección de ítems. Indica cuántos omitió. Con una extensión del mapa o un área, guarda cada archivo GeoParquet como un GeoPackage que contiene solo los objetos espaciales del área. El GeoPackage toma el nombre del archivo con la extensión `.gpkg`.
@@ -179,6 +194,38 @@ Un recurso GeoParquet particionado se descarga como cada archivo que coincide co
 La barra cuenta los bytes descargados cuando el catálogo da el tamaño de cada archivo, y si no, los archivos. Muestra el tiempo restante.
 
 El complemento guarda cada archivo en la carpeta que usted elige, en la misma ruta relativa que en el catálogo, así que la copia se abre como un catálogo STAC local. Después de cada descarga, el complemento verifica el archivo con su `file:checksum` cuando el catálogo lo da. Una segunda ejecución omite los archivos que ya están completos, así que reanuda una descarga interrumpida.
+
+## Usar el panel Navegador
+
+El panel **Navegador** de QGIS tiene una entrada **Portolan**. Muestra los publicadores del registro. Abra un publicador para ver su catálogo como un árbol. Cuando todos los hijos de una colección son ítems, una sola entrada, como **240 archivos**, los representa a todos. Haga doble clic en ella para añadir los archivos que se ven en pantalla como una sola capa. El mensaje emergente de una entrada da su URL, que es la que piden las herramientas de Procesos.
+
+Haga doble clic en un conjunto de datos, o arrástrelo al mapa, para añadirlo como lo hace **Ver en el mapa**. Un conjunto de datos sin PMTiles ni COG añade sus datos completos en el área que se ve en pantalla, o los archivos de sus ítems. Cuando el mapa no muestra ninguna parte del conjunto de datos, se carga entero. El mapa se mueve hasta un conjunto de datos que no muestra, o que es solo un punto en él. Una carga de más de 1 000 000 de objetos pregunta antes. La barra de estado de QGIS muestra el progreso. Las fechas, el área de interés y el SQL de la ventana Portolan Registry no se aplican aquí.
+
+## Usar las herramientas de Procesos
+
+El grupo **Portolan** de la caja de herramientas de Procesos tiene dos herramientas. Ambas funcionan en modelos, en procesos por lotes, en scripts de Python y en `qgis_process`, y no hace falta abrir la ventana Portolan Registry. **URL de la colección** es la dirección del archivo `collection.json`.
+
+**Cargar colección** (`portolan:loadcollection`) devuelve una colección como una sola capa. **Área de interés** limita GeoParquet y los archivos de teselas de imagen. QGIS lee enteros los demás formatos. Cuando una colección tiene varias fechas de las mismas teselas, la capa conserva la más reciente. Cuando una colección tiene varios archivos de un formato, como uno por cada estado, la herramienta carga el primero, y el registro da su nombre. En un modelo, desactive **Añadir la capa al proyecto** para usar la capa solo en el paso siguiente. `qgis_process` descarta sus capas al terminar, así que úsela allí dentro de un modelo que guarde un archivo.
+
+| Formato | Número | Resultado |
+|---|---|---|
+| Automático | 0 | Los datos completos o, si no los hay, las teselas vectoriales o el ráster |
+| Teselas vectoriales (PMTiles) | 1 | Una capa de teselas vectoriales con los estilos del editor |
+| Ráster (COG) | 2 | Una capa ráster. Las imágenes de muchos ítems se unen en un mosaico |
+| GeoParquet | 3 | Una capa vectorial que copia DuckDB |
+| FlatGeobuf, GeoJSON, CSV | 4, 5, 6 | Una capa vectorial, leída por HTTP |
+
+```python
+layer = processing.run(
+    "portolan:loadcollection",
+    {
+        "COLLECTION": "https://example.org/roads/collection.json",
+        "EXTENT": "11.2,11.4,44.4,44.6 [EPSG:4326]",
+    },
+)["OUTPUT"]
+```
+
+**Descargar colección** (`portolan:downloadcollection`) guarda en **Carpeta** una colección y todo lo que contiene, igual que **Descargar** en la ventana. Sus salidas cuentan los archivos que descargó, los que omitió y los que no pudo descargar. El registro da el motivo de cada archivo con error.
 
 ## Informar de un problema
 

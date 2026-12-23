@@ -762,19 +762,20 @@ def test_an_item_takes_the_storage_schemes_of_its_collection():
     assert stac.with_schemes(bare, {}) is bare
 
 
-def test_storage_parent_names_the_collection_of_an_s3_item():
+def test_collection_href_names_the_collection_of_an_item():
     href = "https://data.source.coop/tge-labs/s2/a.json"
     collection = {"rel": "collection", "href": "./collection.json"}
     parent = {"rel": "parent", "href": "../catalog.json"}
     item = read_document({**_storage_item(), "links": [parent, collection]}, href)
-    assert stac.storage_parent(item) == "https://data.source.coop/tge-labs/s2/collection.json"
+    assert stac.collection_href(item) == "https://data.source.coop/tge-labs/s2/collection.json"
     orphan = read_document({**_storage_item(), "links": [parent]}, href)
-    assert stac.storage_parent(orphan) == "https://data.source.coop/tge-labs/catalog.json"
-    assert stac.storage_parent(read_document({**_storage_item(), "links": []}, href)) is None
+    assert stac.collection_href(orphan) == "https://data.source.coop/tge-labs/catalog.json"
+    assert stac.collection_href(read_document({**_storage_item(), "links": []}, href)) is None
     plain = make_item("p", assets={"a": {"href": "./a.tif", "roles": ["data"]}})
-    assert stac.storage_parent(read_document({**plain, "links": [collection]}, href)) is None
+    plain_href = stac.collection_href(read_document({**plain, "links": [collection]}, href))
+    assert plain_href == "https://data.source.coop/tge-labs/s2/collection.json"
     folder = read_document({**make_collection("c"), "storage:schemes": SOURCE_COOP_SCHEMES}, href)
-    assert stac.storage_parent(folder) is None
+    assert stac.collection_href(folder) is None
     assert folder.storage == SOURCE_COOP_SCHEMES
 
 

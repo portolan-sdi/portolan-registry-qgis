@@ -12,6 +12,7 @@ import pytest
 from portolan_registry_qgis.core import mirror, parquet_query
 from portolan_registry_qgis.core.dates import DASH, DateRange
 from portolan_registry_qgis.core.geoparquet import plan_read
+from portolan_registry_qgis.core.provenance import SourceFile
 from portolan_registry_qgis.core.scope import Area, Everything, MapView, Wanted
 from portolan_registry_qgis.core.stac import Asset, read_document
 from tests.loopback import base_url, serve
@@ -96,7 +97,7 @@ def test_mirror_query_reads_a_list_bbox():
     sql, params = mirror.mirror_query(plan, WEST_VIEW)
     assert "bbox[1]" in sql
     assert "links" not in sql
-    assert "NULL, NULL FROM" in sql
+    assert "NULL, NULL, NULL FROM" in sql
     assert params == [11.5, 10.9, 10.9, 11.5, 43.9, 44.7]
 
 
@@ -163,27 +164,29 @@ def test_self_href_that_cannot_resolve(monkeypatch):
 def test_row_file():
     url = f"{BASE}/items.parquet"
     assets = json.dumps({"image": {"href": "./a.tif", "type": COG, "roles": ["data"]}})
-    row = (11.0, 44.0, 11.64, 44.64, 0.0, 86400.0, assets, "[]", "a")
+    row = (11.0, 44.0, 11.64, 44.64, 0.0, 86400.0, assets, "[]", "a", None)
     items = {"a": f"{BASE}/a/a.json"}
-    found = mirror.row_file(row, url, Everything(), mirror.IndexContext(items))
+    found = mirror.row_file(row, url, Wanted(Everything()), mirror.IndexContext(items))
     assert found == mirror.ItemFile(
         f"{BASE}/a/a.tif",
         (11.0, 44.0, 11.64, 44.64),
         datetime(1970, 1, 1, tzinfo=UTC),
         datetime(1970, 1, 2, tzinfo=UTC),
     )
-    against_file = mirror.row_file(row, url, Everything())
+    against_file = mirror.row_file(row, url, Wanted(Everything()))
     assert against_file is not None
     assert against_file.href == f"{BASE}/a.tif"
     # A row out of the scope gives nothing. The query keeps rows across 180°.
-    assert mirror.row_file(row, url, EAST_AREA, mirror.IndexContext(items)) is None
+    assert mirror.row_file(row, url, Wanted(EAST_AREA), mirror.IndexContext(items)) is None
     # A row with no bbox numbers, no dates, and no ID stays, against the file.
-    blank = (None, None, None, None, None, None, assets, "not json", None)
-    assert mirror.row_file(blank, url, EAST_AREA, mirror.IndexContext(items)) == mirror.ItemFile(
-        f"{BASE}/a.tif", None, None, None
-    )
+    blank = (None, None, None, None, None, None, assets, "not json", None, None)
+    assert mirror.row_file(
+        blank, url, Wanted(EAST_AREA), mirror.IndexContext(items)
+    ) == mirror.ItemFile(f"{BASE}/a.tif", None, None, None)
     assert (
-        mirror.row_file((*row[:6], "[]", None, "a"), url, Everything(), mirror.IndexContext(items))
+        mirror.row_file(
+            (*row[:6], "[]", None, "a", None), url, Wanted(Everything()), mirror.IndexContext(items)
+        )
         is None
     )
 
@@ -244,7 +247,7 @@ def test_mirror_query_keeps_the_rows_that_an_area_cannot_test(con, tmp_path):
     plan = parquet_query.read_plan(con, path)
     assert plan.has_geometry
     sql, params = mirror.mirror_query(plan, TRIANGLE)
-    found = {row[-1] for row in con.execute(sql, [path, *params]).fetchall()}
+    found = {row[8] for row in con.execute(sql, [path, *params]).fetchall()}
     assert found == {"in", "none", "shifted"}
 
 
@@ -312,7 +315,7 @@ def test_row_file_takes_the_storage_schemes_of_the_index():
             }
         }
     )
-    row = (11.0, 44.0, 11.64, 44.64, None, None, assets, "[]", "a")
+    row = (11.0, 44.0, 11.64, 44.64, None, None, assets, "[]", "a", None)
     schemes = {
         "source-coop": {
             "type": "custom-s3",
@@ -321,10 +324,10 @@ def test_row_file_takes_the_storage_schemes_of_the_index():
         }
     }
     url = f"{BASE}/items.parquet"
-    found = mirror.row_file(row, url, Everything(), mirror.IndexContext(schemes=schemes))
+    found = mirror.row_file(row, url, Wanted(Everything()), mirror.IndexContext(schemes=schemes))
     assert found is not None
     assert found.href == "https://data.source.coop/tge-labs/s2/a.tif"
-    plain = mirror.row_file(row, url, Everything())
+    plain = mirror.row_file(row, url, Wanted(Everything()))
     assert plain is not None
     assert plain.href == "https://tge-labs.s3.amazonaws.com/s2/a.tif"
     collection = read_document(
@@ -335,12 +338,34 @@ def test_row_file_takes_the_storage_schemes_of_the_index():
 
 def test_row_file_of_a_nested_item_with_an_absolute_href():
     assets = json.dumps({"image": {"href": "https://y.test/a.tif", "type": COG, "roles": ["data"]}})
-    row = (11.0, 44.0, 11.64, 44.64, None, None, assets, "[]", "a")
+    row = (11.0, 44.0, 11.64, 44.64, None, None, assets, "[]", "a", None)
     found = mirror.row_file(
-        row, f"{BASE}/items.parquet", Everything(), mirror.IndexContext(nested=True)
+        row, f"{BASE}/items.parquet", Wanted(Everything()), mirror.IndexContext(nested=True)
     )
     assert found is not None
     assert found.href == "https://y.test/a.tif"
+
+
+@pytest.mark.parametrize(
+    ("column", "expected"),
+    [
+        ("TIMESTAMPTZ '2025-03-04T05:06:07Z' AS updated", "2025-03-04T05:06:07Z"),
+        ("TIMESTAMP '2025-03-04 05:06:07' AS updated", "2025-03-04T05:06:07Z"),
+        ("'2025-03-04T05:06:07Z' AS updated", "2025-03-04T05:06:07Z"),
+        ("NULL::TIMESTAMPTZ AS updated", None),
+        ("'' AS updated", None),
+        ("1 AS other", None),
+    ],
+)
+def test_the_files_of_a_mirror_keep_the_update_time_of_their_item(con, tmp_path, column, expected):
+    assets = json.dumps({"image": {"href": "https://y.test/a.tif", "type": COG, "roles": ["data"]}})
+    path = tmp_path / "items.parquet"
+    con.execute(
+        f"COPY (SELECT 'a' AS id, [11.0, 44.0, 11.64, 44.64] AS bbox, '{assets}'::JSON AS assets, "
+        f"{column}) TO '{path}' (FORMAT parquet)"
+    )
+    (found,) = mirror.mirror_files(con, str(path), Wanted(Everything()))
+    assert found.sources == (SourceFile("https://y.test/a.tif", "a", updated=expected),)
 
 
 def test_nested_items():
@@ -377,14 +402,8 @@ def test_item_href_takes_a_cog_then_a_single_geoparquet_file():
     assert mirror.item_href([parquet, _asset("a")]) == f"{BASE}/a.tif"
     assert mirror.item_href([glob, parquet]) == f"{BASE}/p.parquet"
     assert mirror.item_href([glob]) is None
-
-
-def test_split_files():
-    hrefs = [f"{BASE}/a.tif", f"{BASE}/b.parquet", f"{BASE}/c.tif?x=1"]
-    assert mirror.split_files(hrefs) == (
-        [f"{BASE}/a.tif", f"{BASE}/c.tif?x=1"],
-        [f"{BASE}/b.parquet"],
-    )
+    assert mirror.item_href([parquet, _asset("a")], tables=True) == f"{BASE}/p.parquet"
+    assert mirror.item_href([_asset("a")], tables=True) is None
 
 
 @pytest.mark.parametrize(("keep", "clause"), [(True, "TRUE"), (False, "FALSE")])
@@ -441,14 +460,14 @@ def test_mirror_query_keeps_the_items_in_the_dates(tmp_path, dates, keys):
     con, path = _dated_items(tmp_path)
     plan = parquet_query.read_plan(con, path)
     sql, params = mirror.mirror_query(plan, Everything(), dates)
-    found = [row[-1] for row in con.execute(sql, [path, *params]).fetchall()]
+    found = [row[8] for row in con.execute(sql, [path, *params]).fetchall()]
     assert found == keys
 
 
 def test_mirror_query_selects_the_start_and_end_of_each_item(tmp_path):
     con, path = _dated_items(tmp_path)
     sql, params = mirror.mirror_query(parquet_query.read_plan(con, path), Everything())
-    dates = {row[-1]: (row[4], row[5]) for row in con.execute(sql, [path, *params]).fetchall()}
+    dates = {row[8]: (row[4], row[5]) for row in con.execute(sql, [path, *params]).fetchall()}
     june_2010 = datetime(2010, 6, 1, tzinfo=UTC).timestamp()
     assert dates["old"] == (june_2010, june_2010)
     assert dates["span"] == (
@@ -665,11 +684,6 @@ def test_item_href_stacks_the_red_green_and_blue_bands():
     assert mirror.item_href([_band("B04", "red"), _band("B03", "green")]) == f"{BASE}/B04.tif"
 
 
-def test_split_files_keeps_a_band_stack_with_the_cogs():
-    stack = f"{BASE}/r.tif\t{BASE}/g.tif\t{BASE}/b.tif"
-    assert mirror.split_files([stack, f"{BASE}/t.parquet"]) == ([stack], [f"{BASE}/t.parquet"])
-
-
 def test_row_file_reads_assets_stored_as_json_text():
     # The Sentinel-2 mosaics store each row's assets as a JSON string, which
     # to_json() returns as a quoted string.
@@ -679,10 +693,10 @@ def test_row_file_reads_assets_stored_as_json_text():
         "B04": {"href": "https://y.test/B04.tif", "type": COG, "roles": ["data"]},
     }
     text = json.dumps(json.dumps(assets))
-    row = (11.0, 44.0, 11.64, 44.64, None, None, text, json.dumps("[]"), "a")
+    row = (11.0, 44.0, 11.64, 44.64, None, None, text, json.dumps("[]"), "a", None)
     names = {"B02": ("blue",), "B03": ("green",), "B04": ("red",)}
     found = mirror.row_file(
-        row, f"{BASE}/items.parquet", Everything(), mirror.IndexContext(names=names)
+        row, f"{BASE}/items.parquet", Wanted(Everything()), mirror.IndexContext(names=names)
     )
     assert found is not None
     assert mirror.band_files(found.href) == [
@@ -707,8 +721,14 @@ def test_mirror_files_follow_an_index_with_text_assets(con, tmp_path):
 
 def test_listed_files_read_many_indexes_in_one_query(con, tmp_path):
     # Each file resolves its relative hrefs against itself. The second file
-    # has an extra column, which the union by name fills with NULL.
-    for name, extra in (("one", ""), ("two", ", 'x' AS note")):
+    # has an extra column, which the union by name fills with NULL, and it
+    # stores the update time as text.
+    when = "2024-05-01T00:00:00Z"
+    columns = (
+        ("one", f", TIMESTAMPTZ '{when}' AS updated"),
+        ("two", f", '{when}' AS updated, 'x' AS note"),
+    )
+    for name, extra in columns:
         folder = tmp_path / name
         folder.mkdir()
         assets = json.dumps({"image": {"href": "./a.tif", "type": COG, "roles": ["data"]}})
@@ -722,6 +742,7 @@ def test_listed_files_read_many_indexes_in_one_query(con, tmp_path):
         urls = [f"{served}/{name}/index.parquet" for name in ("one", "two")]
         files = mirror.listed_files(con, urls, Wanted(Everything()))
     assert sorted(file.href for file in files) == [f"{served}/one/a.tif", f"{served}/two/a.tif"]
+    assert {file.sources[0].updated for file in files} == {when}
 
 
 def test_mirror_files_holds_no_more_than_a_batch_of_rows(con, tmp_path):

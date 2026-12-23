@@ -10,6 +10,7 @@ from urllib.parse import urljoin, urlsplit
 
 from portolan_registry_qgis.core import parquet_query
 from portolan_registry_qgis.core import scope as scopes
+from portolan_registry_qgis.core.credits import terms_of
 from portolan_registry_qgis.core.dates import DASH, from_epoch, years_label
 from portolan_registry_qgis.core.geoparquet import (
     column_path,
@@ -20,13 +21,22 @@ from portolan_registry_qgis.core.geoparquet import (
 )
 from portolan_registry_qgis.core.hrefs import asset_href
 from portolan_registry_qgis.core.i18n import _
-from portolan_registry_qgis.core.stac import MIRROR_ROLE, asset_format, assets_of, only_data
+from portolan_registry_qgis.core.provenance import source_files
+from portolan_registry_qgis.core.stac import (
+    MIRROR_ROLE,
+    asset_format,
+    assets_of,
+    only_data,
+    read_document,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
 
+    from portolan_registry_qgis.core.credits import Terms
     from portolan_registry_qgis.core.dates import DateRange
     from portolan_registry_qgis.core.geoparquet import Covering, ReadPlan
+    from portolan_registry_qgis.core.provenance import SourceFile
     from portolan_registry_qgis.core.scope import Scope, Wanted
     from portolan_registry_qgis.core.stac import Asset, Bbox, Document
 
@@ -90,6 +100,12 @@ class ItemFile:
     bbox: Bbox | None
     start: datetime | None
     end: datetime | None
+    # A record of the file, or of each band file of a stack.
+    sources: tuple[SourceFile, ...] = field(default=(), compare=False)
+    # A GeoParquet file, as its media type or its URL says. Other files are COGs.
+    table: bool = field(default=False, compare=False)
+    # The makers and the license that the item states, or None.
+    terms: Terms | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -172,15 +188,19 @@ def rgb_source(cogs: Iterable[Asset], names: Mapping[str, tuple[str, ...]]) -> s
 
 
 def item_href(
-    assets: Iterable[Asset], names: Mapping[str, tuple[str, ...]] | None = None
+    assets: Iterable[Asset],
+    names: Mapping[str, tuple[str, ...]] | None = None,
+    *,
+    tables: bool = False,
 ) -> str | None:
     """Return the source "Add as one layer" reads from an item.
 
     A ``visual`` COG comes first, then a red, green, and blue stack, then the
     first COG, then a single GeoParquet file. ``names`` maps asset keys to band names.
+    ``tables`` leaves out the COGs.
     """
     data = only_data(assets)
-    cogs = [asset for asset in data if asset.format == "cog"]
+    cogs = [asset for asset in data if asset.format == "cog" and not tables]
     visual = next((asset.href for asset in cogs if "visual" in asset.roles), None)
     found = visual or rgb_source(cogs, names or {}) or cog_href(cogs)
     if found is not None:
@@ -190,10 +210,9 @@ def item_href(
     )
 
 
-def split_files(hrefs: list[str]) -> tuple[list[str], list[str]]:
-    """Split item sources into COGs, with band stacks, and GeoParquet files."""
-    tables = [href for href in hrefs if asset_format(band_files(href)[0], None) == "parquet"]
-    return [href for href in hrefs if href not in set(tables)], tables
+def is_table(href: str, assets: Iterable[Asset]) -> bool:
+    """Return whether the source ``href`` of an item is a GeoParquet file of its ``assets``."""
+    return any(asset.href == href and asset.format == "parquet" for asset in assets)
 
 
 def _covering(plan: ReadPlan) -> Covering | None:
@@ -239,6 +258,26 @@ def _date_columns(plan: ReadPlan) -> tuple[str, str] | None:
     if ends[0] is None or ends[1] is None:
         return None
     return f"epoch({ends[0]})", f"epoch({ends[1]})"
+
+
+def _updated_column(plan: ReadPlan) -> str:
+    """Return the SQL for the update time of each item: seconds since 1970, or the stored text."""
+    kind = next((c.duckdb_type.upper() for c in plan.columns if c.name == "updated"), None)
+    if kind is None:
+        return "NULL"
+    column = quote("updated")
+    # The files of one listing can store the column in different types.
+    if kind.startswith("TIMESTAMP") and "[" not in kind:
+        return f"epoch(TRY_CAST({column} AS {kind}))"
+    return f"TRY_CAST({column} AS VARCHAR)"
+
+
+def updated_text(value: object) -> str | None:
+    """Return an update time from the ``updated`` column as ISO 8601 text, or None."""
+    if isinstance(value, str):
+        return value or None
+    moment = from_epoch(value)
+    return moment.isoformat().replace("+00:00", "Z") if moment is not None else None
 
 
 def date_filter(plan: ReadPlan, dates: DateRange | None) -> tuple[str, list[Any]] | None:
@@ -324,6 +363,37 @@ def _scope_filter(plan: ReadPlan, scope: Scope) -> tuple[list[str], list[Any]]:
     return where, params
 
 
+def _credit_columns(names: set[str]) -> tuple[str, str, str]:
+    """Return SQL for the license, the providers, and the attribution, or NULL for a missing column."""
+    return (
+        f"TRY_CAST({quote('license')} AS VARCHAR)" if "license" in names else "NULL",
+        f"to_json({quote('providers')})" if "providers" in names else "NULL",
+        f"TRY_CAST({quote('attribution')} AS VARCHAR)" if "attribution" in names else "NULL",
+    )
+
+
+def row_credit(links: object, credit: tuple[Any, ...]) -> dict[str, Any]:
+    """Return the credit of a row as raw STAC JSON, or an empty dict when the row gives none.
+
+    ``credit`` holds the license, the providers, and the attribution of the row.
+    """
+    license_id, providers, attribution = credit or (None, None, None)
+    parsed = row_json(links)
+    terms = [
+        link
+        for link in (parsed if isinstance(parsed, list) else [])
+        if isinstance(link, dict) and link.get("rel") == "license"
+    ]
+    if not terms and license_id is None and providers is None and attribution is None:
+        return {}
+    properties = {
+        "license": license_id,
+        "providers": row_json(providers),
+        "attribution": attribution,
+    }
+    return {"properties": properties, "links": terms}
+
+
 def mirror_query(
     plan: ReadPlan,
     scope: Scope,
@@ -335,8 +405,8 @@ def mirror_query(
     """Build the DuckDB query for the items of a stac-geoparquet file in ``scope`` and ``dates``.
 
     The file URL is the first ``?``. A row holds the bbox, the start and end in
-    seconds since 1970, the assets, the links, the ID, and the ``extra`` SQL
-    columns. With ``listed``, the first ``?`` is a list of URLs, and each row ends with its file URL.
+    seconds since 1970, the assets, the links, the ID, the update time, the license, the
+    providers, the attribution, and the ``extra`` SQL columns. With ``listed``, the first ``?`` is a list of URLs, and each row ends with its file URL.
     """
     xmin, ymin, xmax, ymax = _bbox_columns(plan)
     names = {column.name for column in plan.columns}
@@ -351,7 +421,7 @@ def mirror_query(
     )
     sql = (
         f"SELECT {xmin}, {ymin}, {xmax}, {ymax}, {start}, {end}, "  # nosec B608 - the SQL holds column names only
-        f"to_json(assets), {links}, {ids}{''.join(', ' + column for column in extra)}{source}"
+        f"to_json(assets), {links}, {ids}, {_updated_column(plan)}{''.join(', ' + column for column in (*_credit_columns(names), *extra))}{source}"
     )
     where, params = _scope_filter(plan, scope)
     in_dates = date_filter(plan, dates)
@@ -417,13 +487,13 @@ def listed_files(
         result = cursor.execute(sql, [urls, *params])
         while rows := result.fetchmany(_BATCH_ROWS):
             for *row, source in rows:
-                file = row_file(tuple(row), source, wanted.scope, context or IndexContext())
+                file = row_file(tuple(row), source, wanted, context)
                 if file is not None:
                     found.setdefault(file.href, file)
     return list(found.values())
 
 
-def _json(value: object) -> object:
+def row_json(value: object) -> object:
     """Parse JSON text, twice when a column stores the JSON as a string value."""
     parsed = parse_json(value)
     return parse_json(parsed) if isinstance(parsed, str) else parsed
@@ -438,7 +508,7 @@ def row_bbox(corners: list[Any]) -> Bbox | None:
 
 
 def row_file(
-    row: tuple[Any, ...], url: str, scope: Scope, context: IndexContext | None = None
+    row: tuple[Any, ...], url: str, wanted: Wanted, context: IndexContext | None = None
 ) -> ItemFile | None:
     """Return the file of one row of ``mirror_query``, or None to skip the row.
 
@@ -446,19 +516,43 @@ def row_file(
         UnresolvedHrefError: The context is nested, and a relative href has no item URL.
     """
     context = context or IndexContext()
-    *corners, start, end, assets, links, item_id = row
+    *corners, start, end, assets, links, item_id, updated = row[:10]
     box = row_bbox(corners)
-    if not scopes.intersects(box, scope):
+    if not scopes.intersects(box, wanted.scope):
         return None
     base, raw = row_item(assets, links, item_id, url, context)
-    href = item_href(assets_of(raw, base or url), context.names)
+    found = assets_of(raw, base or url)
+    href = item_href(found, context.names, tables=wanted.tables)
     if href is None:
         return None
     # A nested item can sit in any folder, so the mirror file is no safe base.
-    moved = item_href(assets_of(raw, urljoin(url, "nested/")), context.names)
+    moved = item_href(assets_of(raw, urljoin(url, "nested/")), context.names, tables=wanted.tables)
     if base is None and context.nested and moved != href:
         raise UnresolvedHrefError(_("The mirror gives no item URL for its relative file hrefs"))
-    return ItemFile(href, box, from_epoch(start), from_epoch(end))
+    sources = source_files(
+        band_files(href),
+        found,
+        str(item_id) if item_id is not None else None,
+        updated_text(updated),
+    )
+    return ItemFile(
+        href,
+        box,
+        from_epoch(start),
+        from_epoch(end),
+        sources,
+        is_table(href, found),
+        _row_terms(links, row[10:], base or url),
+    )
+
+
+def _row_terms(links: object, credit: tuple[Any, ...], url: str) -> Terms | None:
+    """Return the makers and the license of a row, or None when it gives none."""
+    stated = row_credit(links, credit)
+    if not stated:
+        return None
+    item = {"type": "Feature", **stated}  # i18n: skip - a GeoJSON type
+    return terms_of(read_document(item, url))
 
 
 def row_item(
@@ -468,11 +562,11 @@ def row_item(
 
     The URL comes from the row's ``self`` link, else from the item link of its ID.
     """
-    base = self_href(_json(links), url)
+    base = self_href(row_json(links), url)
     if base is None and item_id is not None:
         base = context.items.get(str(item_id))
     raw = {
-        "assets": _json(assets),
+        "assets": row_json(assets),
         "storage:schemes": dict(context.schemes),
     }  # i18n: skip - STAC keys
     return base, raw

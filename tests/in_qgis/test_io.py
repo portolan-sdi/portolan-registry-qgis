@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import gc
+import math
 import os
+import random
 import shutil
 import sys
 import threading
@@ -17,6 +20,7 @@ from qgis.core import (
     QgsApplication,
     QgsCoordinateReferenceSystem,
     QgsCoordinateTransform,
+    QgsCsException,
     QgsGeometry,
     QgsMapRendererParallelJob,
     QgsMapSettings,
@@ -45,11 +49,12 @@ from portolan_registry_qgis.core.geoparquet import LAYER
 from portolan_registry_qgis.core.loadable import has_item_files, only_items
 from portolan_registry_qgis.core.mirror import latest_period, mirror_href
 from portolan_registry_qgis.core.multihash import file_matches
+from portolan_registry_qgis.core.query import Query
 from portolan_registry_qgis.core.scope import Everything, Wanted
 from portolan_registry_qgis.core.stac import Asset, read_document, with_schemes
 from portolan_registry_qgis.core.style import DEFAULT_STYLE_NAME, archive_urls
 from portolan_registry_qgis.core.tile_service import ServedTiles
-from portolan_registry_qgis.qgis_io import downloader, layers, mosaic, network, parquet_layer
+from portolan_registry_qgis.qgis_io import crs, downloader, layers, mosaic, network, parquet_layer
 from portolan_registry_qgis.qgis_io import items as items_module
 from portolan_registry_qgis.qgis_io import tileserver as tileserver_module
 from portolan_registry_qgis.qgis_io.canvas import too_coarse, view_pixel
@@ -121,6 +126,31 @@ def test_run_task_reports_on_main_thread(catalog):
     wait_for(lambda: failures)
     assert failures[0][0] is None
     assert isinstance(failures[0][1], NetworkError)
+
+
+def test_run_task_keeps_an_empty_result():
+    results: list[object] = []
+    run_task("empty", lambda _task: [], lambda result, _error: results.append(result))
+    wait_for(lambda: results)
+    assert results == [[]]
+
+
+def test_a_cancelled_task_with_a_false_result_is_cancelled():
+    """A checksum test returns False on a cancel, which must not look like a mismatch."""
+    ends: list[tuple[object, str]] = []
+    started = threading.Event()
+
+    def compare(task):
+        started.set()
+        while not task.isCanceled():
+            time.sleep(0.01)
+        return False
+
+    task = run_task("compare", compare, lambda result, error: ends.append((result, str(error))))
+    wait_for(started.is_set)
+    task.cancel()
+    wait_for(lambda: ends)
+    assert ends == [(None, "Cancelled")]
 
 
 def test_run_task_logs_an_error_in_its_callback(catalog, monkeypatch):
@@ -598,6 +628,309 @@ def test_parquet_dates_load(catalog):
     assert feature["seen"].toString("yyyy-MM-dd HH:mm") == "2026-01-01 03:00"
 
 
+@pytest.mark.parametrize("file_crs", ["EPSG:4326", "EPSG:4674", "EPSG:25832", "EPSG:31983"])
+@pytest.mark.parametrize("size", [(9e7, 7e7), (2.4e7, 1.2e7), (2.05e7, 1.15e7)])
+def test_a_map_of_the_world_keeps_every_longitude(file_crs, size):
+    """An empty project shows more than the world, which has no box in most CRSs."""
+    context = QgsProject.instance().transformContext()
+    mercator = QgsCoordinateReferenceSystem("EPSG:3857")
+    crs = QgsCoordinateReferenceSystem(file_crs)
+    world = QgsRectangle(-size[0], -size[1], *size)
+    box = parquet_layer.file_bbox(world, mercator, crs, context)
+    if crs.isGeographic():
+        assert box is not None
+        assert (box[0], box[2]) == (-180, 180)
+        assert box[3] > 70
+    else:
+        assert box is None
+    # A normal view keeps its box.
+    small = QgsRectangle(-5_000_000, -2_600_000, -4_900_000, -2_500_000)
+    box = parquet_layer.file_bbox(small, mercator, crs, context)
+    assert box is not None
+    assert box[0] < box[2]
+
+
+def _file_bbox(rect, map_crs, file_crs):
+    return parquet_layer.file_bbox(
+        QgsRectangle(*rect),
+        QgsCoordinateReferenceSystem(map_crs),
+        QgsCoordinateReferenceSystem(file_crs),
+        QgsProject.instance().transformContext(),
+    )
+
+
+def test_a_map_of_a_pole_keeps_its_box():
+    view = (-3e6, -3e6, 3e6, 3e6)
+    assert _file_bbox(view, "EPSG:3031", "EPSG:3031") == view
+    box = _file_bbox(view, "EPSG:3031", "EPSG:4326")
+    assert box is not None
+    assert box[:3] == (-180, -90, 180)
+    assert -70 < box[3] < -40
+
+
+MAPS = {
+    "EPSG:3857": (2.0e7, 1.9e7),
+    "EPSG:4326": (180, 90),
+    "ESRI:54030": (1.7e7, 8.6e6),
+    "EPSG:3832": (1.9e7, 1.5e7),
+    "EPSG:3576": (4e6, 4e6),
+    "EPSG:3031": (4e6, 4e6),
+    "EPSG:3338": (2e6, 2e6),
+    "EPSG:3035": (6e6, 5e6),
+}
+FILES = ("EPSG:4326", "EPSG:3857", "EPSG:6933", "EPSG:3832", "ESRI:54009", "EPSG:3031", "EPSG:3995")
+
+
+def _strays(rect, map_crs, file_crs, rng):
+    """Return the points on the map ``rect`` that lie outside its box in ``file_crs``."""
+    box = _file_bbox(rect, map_crs, file_crs)
+    if box is None:
+        return []
+    project = QgsProject.instance()
+    shown, stored = (QgsCoordinateReferenceSystem(name) for name in (map_crs, file_crs))
+    globe = QgsCoordinateReferenceSystem("EPSG:4326")
+    to_globe = QgsCoordinateTransform(shown, globe, project)
+    to_file = QgsCoordinateTransform(globe, stored, project)
+    # The box follows a grid of points, so a curved edge can pass it by a little.
+    slack = 0.005 * max(box[2] - box[0], box[3] - box[1])
+    room = QgsRectangle(*box).buffered(slack)
+    strays = []
+    for _point in range(150):
+        point = QgsPointXY(rng.uniform(rect[0], rect[2]), rng.uniform(rect[1], rect[3]))
+        try:
+            place = to_globe.transform(point)
+            back = to_globe.transform(place, QgsCoordinateTransform.ReverseTransform)
+            at = to_file.transform(place)
+        except QgsCsException:
+            continue
+        # A map repeats the world, or shows empty space around it. Features lie in neither.
+        on_globe = back.distance(point) < 1e-6 * (rect[2] - rect[0])
+        on_globe = on_globe and not (map_crs == "EPSG:4326" and abs(point.x()) > 180)
+        if on_globe and math.isfinite(at.x()) and math.isfinite(at.y()) and not room.contains(at):
+            strays.append((place.toString(3), at.toString(3), box))
+    return strays
+
+
+@pytest.mark.parametrize("file_crs", FILES)
+@pytest.mark.parametrize("map_crs", MAPS)
+def test_every_point_on_the_map_lies_in_its_box(map_crs, file_crs):
+    rng = random.Random(f"{map_crs} {file_crs}")
+    wide, high = MAPS[map_crs]
+    for _round in range(12):
+        width = wide * 10 ** rng.uniform(-2, 0.3)
+        x, y = rng.uniform(-wide, wide), rng.uniform(-high, high)
+        rect = (x - width / 2, y - width / 4, x + width / 2, y + width / 4)
+        assert not _strays(rect, map_crs, file_crs, rng), rect
+
+
+@pytest.mark.parametrize("file_crs", FILES)
+def test_every_point_of_an_area_in_degrees_lies_in_its_box(file_crs):
+    rng = random.Random(file_crs)
+    for west, east in ((-180, 180), (0, 40), (-180, 0), (170, 180)):
+        for south, north in ((-90, 90), (0, 60), (60, 90), (-90, -60), (-89, 89)):
+            rect = (west, south, east, north)
+            assert not _strays(rect, "EPSG:4326", file_crs, rng), rect
+
+
+def test_an_area_around_the_world_keeps_its_latitudes():
+    box = _file_bbox((-180, 0, 180, 60), "EPSG:4326", "EPSG:3857")
+    assert box == pytest.approx((-20_037_508, 0, 20_037_508, 8_399_738), abs=10)
+
+
+def test_an_area_in_degrees_up_to_a_pole_keeps_its_longitudes():
+    for west, south in ((0, 60), (10, 60), (0, 0), (0, -60)):
+        for file_crs in ("EPSG:3857", "EPSG:3395"):
+            box = _file_bbox((west, south, 40, 90), "EPSG:4326", file_crs)
+            assert box is None or (box[0], box[2]) == pytest.approx(
+                (west * 111_319.49, 4_452_779.6), abs=10
+            )
+
+
+@pytest.mark.parametrize("file_crs", ["EPSG:25832", "EPSG:32633", "EPSG:3067"])
+def test_a_map_in_degrees_up_to_a_pole_clips_a_national_file(file_crs):
+    to_pole = _file_bbox((-20, 45, 60, 90), "EPSG:4326", file_crs)
+    below = _file_bbox((-20, 45, 60, 89), "EPSG:4326", file_crs)
+    assert to_pole is not None
+    assert below is not None
+    assert to_pole[0] <= below[0] < below[2] <= to_pole[2]
+
+
+def test_a_map_of_the_world_keeps_the_units_of_a_file_in_grads():
+    """50 degrees are 55.6 grads in EPSG:4807."""
+    box = _file_bbox((-180, 0, 180, 50), "EPSG:4326", "EPSG:4807")
+    assert box is None or box[3] > 55
+
+
+def test_a_map_in_degrees_with_space_past_a_pole_keeps_its_box():
+    for map_crs in ("EPSG:4326", "EPSG:4269", "OGC:CRS84"):
+        for file_crs in ("EPSG:3978", "EPSG:3857"):
+            box = _file_bbox((-140, 45, -50, 95), map_crs, file_crs)
+            assert box is not None
+            assert box == _file_bbox((-140, 45, -50, 90), map_crs, file_crs)
+    mercator = _file_bbox((-140, 45, -50, 95), "EPSG:4326", "EPSG:3857")
+    assert mercator is not None
+    assert (mercator[0], mercator[2]) == pytest.approx((-15_584_728.7, -5_565_974.5), abs=10)
+
+
+class _LostCrs:
+    """A transform to OGC:CRS84 that is not valid until something clears the cache of QGIS."""
+
+    cleared = 0
+    recovers = True
+
+    def __new__(cls, *args):
+        fails = cls.cleared == 0 or not cls.recovers
+        broken = fails and args[1].authid() == "OGC:CRS84"
+        none = QgsCoordinateReferenceSystem()
+        return (
+            QgsCoordinateTransform(none, none, args[2]) if broken else QgsCoordinateTransform(*args)
+        )
+
+    @classmethod
+    def invalidateCache(cls):
+        cls.cleared += 1
+
+
+@pytest.mark.parametrize("recovers", [True, False])
+def test_a_transform_that_is_not_valid_never_passes_for_a_result(monkeypatch, recovers):
+    monkeypatch.setattr(crs, "QgsCoordinateTransform", _LostCrs)
+    monkeypatch.setattr(_LostCrs, "cleared", 0)
+    monkeypatch.setattr(_LostCrs, "recovers", recovers)
+    mercator = (1_235_089.75, 5_465_442.18, 1_258_466.84, 5_621_521.49)
+    if recovers:
+        assert _file_bbox(mercator, "EPSG:3857", "OGC:CRS84") == pytest.approx(
+            (11.095, 44.0, 11.305, 45.0), abs=1e-3
+        )
+        return
+    with pytest.raises(ValueError, match="Cannot transform the area"):
+        parquet_layer.file_bbox(
+            QgsRectangle(*mercator),
+            QgsCoordinateReferenceSystem("EPSG:3857"),
+            QgsCoordinateReferenceSystem("OGC:CRS84"),
+            QgsProject.instance().transformContext(),
+        )
+    with pytest.raises(ValueError, match="Cannot transform the area"):
+        parquet_layer.file_area(
+            "POLYGON((0 0, 1 0, 1 1, 0 0))",
+            QgsCoordinateReferenceSystem("OGC:CRS84"),
+            QgsProject.instance().transformContext(),
+        )
+
+
+def test_no_notice_when_an_sql_query_takes_no_area():
+    limits = parquet_layer.Limits(
+        QgsRectangle(0, 0, 1, 1), QgsCoordinateReferenceSystem("EPSG:4326")
+    )
+    written = parquet_query.Written(3, "Point", 0)
+    whole = parquet_layer.Prepared("p", Path("p"), written)
+    assert "ignores it" in str(parquet_layer.whole_file_notice(limits, whole, "p"))
+    queried = replace(whole, query=Query(sql="SELECT 1"))
+    assert parquet_layer.whole_file_notice(limits, queried, "p") is None
+
+
+def test_a_map_of_a_pole_keeps_its_box_in_another_polar_file():
+    near = (-250_000, -250_000, 250_000, 250_000)
+    box = _file_bbox(near, "EPSG:3413", "EPSG:3995")
+    assert box == pytest.approx((-354_600, -354_600, 354_600, 354_600), rel=0.01)
+    # The pole is a line in a cylindrical projection, so no box there holds the map.
+    assert _file_bbox(near, "EPSG:3413", "EPSG:6933") is None
+
+
+def test_a_map_of_a_city_never_reads_the_whole_world():
+    for file_crs in FILES[:5]:
+        box = _file_bbox((1.24e6, 5.53e6, 1.28e6, 5.56e6), "EPSG:3857", file_crs)
+        assert box is not None
+        limit = 1 if file_crs == "EPSG:4326" else 100_000
+        assert box[2] - box[0] < limit
+
+
+def test_a_map_without_a_crs_uses_the_units_of_the_file():
+    view = (500_000, 4_900_000, 510_000, 4_910_000)
+    assert _file_bbox(view, "", "EPSG:32632") == view
+
+
+def test_a_small_map_across_180_degrees_keeps_its_box():
+    fiji = _file_bbox((19_900_000, -2_000_000, 20_200_000, -1_800_000), "EPSG:3857", "EPSG:3460")
+    assert fiji is not None
+    assert fiji[2] - fiji[0] < 1_000_000
+
+
+def test_a_map_in_degrees_that_passes_180_keeps_its_box():
+    # QGIS draws nothing past 180 degrees in a project in EPSG:4326.
+    fiji = _file_bbox((176, -20, 182, -15), "EPSG:4326", "EPSG:3460")
+    assert fiji == pytest.approx(_file_bbox((176, -20, 180, -15), "EPSG:4326", "EPSG:3460"))
+    assert fiji[2] - fiji[0] < 1_000_000
+
+
+def test_a_map_across_180_degrees_keeps_every_longitude_of_a_geographic_file():
+    pacific = _file_bbox((1.1e7, -3e6, 2.9e7, 3e6), "EPSG:3857", "EPSG:4326")
+    assert pacific is not None
+    assert (pacific[0], pacific[2]) == (-180, 180)
+    assert -30 < pacific[1] < -20
+
+
+def test_a_map_across_180_degrees_keeps_every_longitude_of_a_world_projection():
+    pacific = _file_bbox((1.1e7, -3e6, 2.9e7, 3e6), "EPSG:3857", "EPSG:6933")
+    assert pacific is not None
+    # The EPSG:6933 x of 180 degrees.
+    assert (pacific[0], pacific[2]) == pytest.approx((-17_367_530, 17_367_530), abs=10)
+    assert pacific[3] - pacific[1] < 7e6
+
+
+def test_a_map_across_another_seam_reads_the_whole_file():
+    # EPSG:3832 ends at 30 degrees west.
+    atlantic = (-6e6, -3e6, 4e6, 6e6)
+    assert _file_bbox(atlantic, "EPSG:3857", "EPSG:3832") is None
+    pacific = _file_bbox((1.5e7, -3e6, 1.8e7, 3e6), "EPSG:3857", "EPSG:3832")
+    assert pacific is not None
+    assert pacific[2] - pacific[0] == pytest.approx(3e6, rel=0.01)
+
+
+@pytest.mark.parametrize(
+    ("map_crs", "x", "y"), [("ESRI:54030", 2.4e7, 1.3e7), ("ESRI:54009", 2.1e7, 1.05e7)]
+)
+def test_a_padded_map_of_the_world_reaches_both_poles(map_crs, x, y):
+    assert _file_bbox((-x, -y, x, y), map_crs, "EPSG:4326") == (-180, -90, 180, 90)
+
+
+def test_a_corner_across_180_degrees_keeps_every_longitude():
+    alaska = _file_bbox((-1.2e6, 4e5, 1.5e6, 2.2e6), "EPSG:3338", "EPSG:4326")
+    assert alaska is not None
+    assert (alaska[0], alaska[2]) == (-180, 180)
+    assert alaska[1] > 45
+
+
+def test_a_map_that_reaches_latitude_90_keeps_its_longitudes():
+    box = _file_bbox((0, 50, 40, 90), "EPSG:4326", "OGC:CRS84")
+    assert box == pytest.approx((0, 50, 40, 90))
+
+
+def test_a_map_that_repeats_the_world_reads_up_to_180_degrees():
+    repeated = (-9e7, -1e7, 9e7, 1e7)
+    box = _file_bbox(repeated, "EPSG:3857", "EPSG:3395")
+    assert box is not None
+    assert (box[0], box[2]) == pytest.approx((-20_037_508, 20_037_508), abs=10)
+    # EPSG:3832 ends at 30 degrees west, so no box in it covers the world.
+    assert _file_bbox(repeated, "EPSG:3857", "EPSG:3832") is None
+
+
+def test_a_map_of_the_world_keeps_its_latitudes():
+    box = _file_bbox((-2.2e7, -3e6, 2.2e7, 1.6e7), "EPSG:3857", "EPSG:6933")
+    assert box == pytest.approx((-17_367_530, -3_207_839, 17_367_530, 7_244_757), abs=10)
+
+
+def test_a_wide_map_outside_the_crs_of_the_file_reads_the_whole_file(monkeypatch):
+    def refuse(*_args):
+        msg = "no position"
+        raise QgsCsException(msg)
+
+    monkeypatch.setattr(parquet_layer, "_transformed", refuse)
+    wide = (-1.336e7, -3e6, 1.336e7, 3e6)
+    assert _file_bbox(wide, "EPSG:3857", "EPSG:25832") is None
+    with pytest.raises(ValueError, match="Cannot transform the area"):
+        _file_bbox((0, 0, 1e6, 1e6), "EPSG:3857", "EPSG:25832")
+
+
 def test_parquet_layer_extent(catalog):
     mercator = QgsCoordinateReferenceSystem("EPSG:3857")
     to_mercator = QgsCoordinateTransform(
@@ -660,6 +993,30 @@ def test_sweep_keeps_files_that_layers_read(catalog):
     assert not kept.path.exists()
 
 
+@pytest.mark.parametrize("kind", ["copy", "mosaic"])
+def test_a_layer_outside_the_project_keeps_its_file(catalog, kind):
+    """A script holds the result of a Processing tool, which no project holds."""
+    if kind == "copy":
+        _, prepared = _load(_parquet_url(catalog))
+        layer, _ = parquet_layer.build(prepared, "loose")
+        path = prepared.path
+    else:
+        layer = mosaic.build_mosaic([_tile(catalog, "a")], "loose")
+        path = Path(layer.source())
+    project = QgsProject.instance()
+    parquet_layer.sweep(project)
+    assert path.exists()
+    # The project takes the layer and gives it back.
+    project.addMapLayer(layer)
+    taken = project.takeMapLayer(layer)
+    parquet_layer.sweep(project)
+    assert path.exists()
+    del layer, taken
+    gc.collect()
+    parquet_layer.sweep(project)
+    assert not path.exists()
+
+
 def test_sweep_covers_earlier_plugin_loads(catalog, monkeypatch):
     """A plugin reload forgets its session folder. The sweep still finds the files."""
     project = QgsProject.instance()
@@ -699,6 +1056,17 @@ def test_remove_stale(tmp_path, monkeypatch):
     # This QGIS's folder stays, however old its files are.
     assert own.exists()
     assert other.exists()
+
+
+def test_discard_session_deletes_the_files_of_this_process(tmp_path, monkeypatch):
+    session = tmp_path / "session-1-a"
+    session.mkdir()
+    (session / "copy.gpkg").touch()
+    monkeypatch.setattr(parquet_layer, "_session", session)
+    parquet_layer.discard_session()
+    assert not session.exists()
+    monkeypatch.setattr(parquet_layer, "_session", None)
+    parquet_layer.discard_session()
 
 
 def test_remove_stale_creates_nothing(tmp_path, monkeypatch):
@@ -1276,6 +1644,18 @@ def test_item_files_fall_back_to_the_walk(catalog, tiles):
     (mirror,) = tiles.assets
     broken = replace(tiles, assets=(replace(mirror, href=f"{catalog['base']}/tiles/gone.parquet"),))
     assert _hrefs(broken, Wanted(WEST_VIEW), fetch_json) == [_tile(catalog, "a")]
+
+
+def test_items_that_only_a_mirror_lists_need_that_mirror(catalog, tiles, monkeypatch):
+    (mirror,) = tiles.assets
+    unlinked = replace(tiles, children=())
+    assert len(_hrefs(unlinked, Wanted(WEST_VIEW), fetch_json)) == 1
+    gone = replace(mirror, href=f"{catalog['base']}/tiles/gone.parquet")
+    with pytest.raises(layers.LayerError, match=r"Could not read .*gone\.parquet"):
+        _hrefs(replace(unlinked, assets=(gone,)), Wanted(WEST_VIEW), fetch_json)
+    monkeypatch.setattr(parquet_query, "duckdb_status", lambda: (False, None))
+    with pytest.raises(layers.LayerError, match="needs DuckDB"):
+        _hrefs(unlinked, Wanted(WEST_VIEW), fetch_json)
 
 
 @pytest.fixture

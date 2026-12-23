@@ -27,7 +27,7 @@ from qgis.PyQt.QtWidgets import QCheckBox, QComboBox, QHBoxLayout, QToolButton, 
 from portolan_registry_qgis.core import scope as scopes
 from portolan_registry_qgis.core.i18n import N_, _
 from portolan_registry_qgis.core.scope import Area, Everything, MapView, Scope
-from portolan_registry_qgis.qgis_io.crs import WGS84, wgs84
+from portolan_registry_qgis.qgis_io.crs import WGS84, view_bbox, wgs84
 from portolan_registry_qgis.qgis_io.log import LOG_TAG
 
 EVERYTHING = "everything"
@@ -42,7 +42,6 @@ CHOICES = (
     (DRAW, N_("Draw an area…")),
     (FROM_LAYER, N_("From a layer…")),
 )
-_WORLD = (-180.0, -90.0, 180.0, 90.0)
 _STROKE = QColor(65, 99, 204)
 _FILL = QColor(65, 99, 204, 50)
 # Digits after the decimal point in the WKT. Eight digits in degrees is
@@ -69,29 +68,6 @@ def _remove_band(canvas: Any, band: QgsRubberBand | None) -> None:
     scene = canvas.scene()
     if scene is not None:
         scene.removeItem(band)
-
-
-def view_bbox(
-    extent: QgsRectangle, crs: QgsCoordinateReferenceSystem
-) -> tuple[float, float, float, float]:
-    """Transform a map extent into a box in EPSG:4326, limited to the world.
-
-    An extent that cannot be transformed gives the whole world.
-    """
-    transform = QgsCoordinateTransform(crs, wgs84(), QgsProject.instance())
-    transform.setBallparkTransformsAreAppropriate(True)
-    try:
-        rect = transform.transformBoundingBox(extent)
-    except QgsCsException:
-        return _WORLD
-    if rect.isNull() or not rect.isFinite():
-        return _WORLD
-    return (
-        max(rect.xMinimum(), -180.0),
-        max(rect.yMinimum(), -90.0),
-        min(rect.xMaximum(), 180.0),
-        min(rect.yMaximum(), 90.0),
-    )
 
 
 # The vertices added to each edge of a projected polygon before the transform.

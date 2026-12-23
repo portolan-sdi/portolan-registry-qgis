@@ -17,7 +17,9 @@ from portolan_registry_qgis.core.mirror import (
     mirror_query,
     period_label,
     row_bbox,
+    row_credit,
     row_item,
+    updated_text,
 )
 from portolan_registry_qgis.core.stac import read_document
 
@@ -47,6 +49,8 @@ class ListedItem:
     start: datetime | None
     end: datetime | None
     gsd: float | None = None
+    # The item, for its license and its makers.
+    document: Document | None = None
 
 
 @dataclass(frozen=True)
@@ -94,25 +98,35 @@ def count_query(plan: ReadPlan, wanted: Wanted) -> tuple[str, list[Any]]:
     return f"SELECT count(*) FROM ({sql})", params  # noqa: S608  # nosec B608 - the SQL holds column names only
 
 
+def _row_document(
+    row: tuple[Any, ...], url: str, context: IndexContext
+) -> tuple[str | None, dict[str, Any]]:
+    """Return the URL of the item of one row of ``list_query``, or None, and the item as raw JSON."""
+    assets, links, item_id, updated, *credit, title, gsd = row
+    base, raw = row_item(assets, links, item_id, url, context)
+    stated = row_credit(links, tuple(credit))
+    properties = {"title": title, "gsd": gsd, "updated": updated_text(updated)}
+    return base, {
+        "type": "Feature",  # i18n: skip - a GeoJSON type
+        "id": str(item_id) if item_id is not None else "",
+        "geometry": None,
+        "properties": {**stated.get("properties", {}), **properties},
+        "assets": raw["assets"],
+        "links": stated.get("links", []),
+        "storage:schemes": raw["storage:schemes"],  # i18n: skip - a STAC key
+    }
+
+
 def listed_item(row: tuple[Any, ...], url: str, context: IndexContext) -> ListedItem | None:
     """Return the item of one row of ``list_query`` from the file at ``url``, or None without a file.
 
     Raises:
         UnresolvedHrefError: The context is nested, and a relative href has no item URL.
     """
-    *corners, start, end, assets, links, item_id, title, gsd = row
-    base, raw = row_item(assets, links, item_id, url, context)
-    ident = str(item_id) if item_id is not None else ""
-    item = {
-        "type": "Feature",  # i18n: skip - a GeoJSON type
-        "id": ident,
-        "geometry": None,
-        "properties": {"title": title, "gsd": gsd},
-        "assets": raw["assets"],
-        "links": [],
-        "storage:schemes": raw["storage:schemes"],  # i18n: skip - a STAC key
-    }
-    found = item_file(read_document(item, base or url))
+    *corners, start, end = row[:6]
+    base, item = _row_document(row[6:], url, context)
+    document = read_document(item, base or url)
+    found = item_file(document)
     if found is None:
         return None
     if base is None and context.nested:
@@ -120,9 +134,14 @@ def listed_item(row: tuple[Any, ...], url: str, context: IndexContext) -> Listed
         moved = item_file(read_document(item, urljoin(url, "nested/")))
         if moved is None or moved.href != found.href:
             raise UnresolvedHrefError(_("The mirror gives no item URL for its relative file hrefs"))
-    gsd_value = gsd if isinstance(gsd, float) and gsd > 0 else None
     return ListedItem(
-        found.title, found, row_bbox(corners), from_epoch(start), from_epoch(end), gsd_value
+        found.title,
+        found,
+        row_bbox(corners),
+        from_epoch(start),
+        from_epoch(end),
+        document.gsd,
+        document,
     )
 
 
@@ -135,7 +154,7 @@ def item_entry(document: Document, globs: Iterable[str] = ()) -> ListedItem | No
     found = item_file(item)
     if found is None:
         return None
-    return ListedItem(item.title, found, item.bbox, item.start, item.end, item.gsd)
+    return ListedItem(item.title, found, item.bbox, item.start, item.end, item.gsd, item)
 
 
 def is_wanted(entry: ListedItem, wanted: Wanted) -> bool:

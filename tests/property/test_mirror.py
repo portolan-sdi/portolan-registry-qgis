@@ -46,7 +46,7 @@ def test_the_mirror_query_keeps_every_item_in_the_view(
         )
         con.execute(f"COPY m TO '{path}' (FORMAT parquet)")
         sql, params = mirror.mirror_query(parquet_query.read_plan(con, path), chosen)
-        found = {row[-1] for row in con.execute(sql, [path, *params]).fetchall()}
+        found = {row[8] for row in con.execute(sql, [path, *params]).fetchall()}
     # The query keeps the rows that intersects keeps, also across the antimeridian.
     assert found == {str(i) for i, box in enumerate(items) if scope.intersects(box, chosen)}
 
@@ -54,16 +54,6 @@ def test_the_mirror_query_keeps_every_item_in_the_view(
 @given(st.text())
 def test_skipped_path_reads_back_the_path_of_a_gdal_message(path: str) -> None:
     assert mirror.skipped_path(f"Can't open {path}. Skipping it") == path
-
-
-@given(st.lists(st.one_of(strategies.files, strategies.folders.map("{}a.tif".format)), max_size=6))
-def test_split_files_divides_the_files_in_order(files: list[str]) -> None:
-    hrefs = [f"https://x.test/{name}" if "://" not in name else name for name in files]
-    cogs, tables = mirror.split_files(hrefs)
-    assert sorted(cogs + tables) == sorted(hrefs)
-    assert all(href.endswith(".parquet") for href in tables)
-    assert cogs == [href for href in hrefs if href in cogs]
-    assert tables == [href for href in hrefs if href in tables]
 
 
 # A few footprints and a few years, so stacks are common.

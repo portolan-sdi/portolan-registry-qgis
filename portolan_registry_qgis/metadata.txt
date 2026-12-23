@@ -21,5 +21,5 @@ icon=icon.svg
 tags=stac,portolan,catalog,pmtiles,geoparquet,cog,cloud-native,download
 experimental=False
 deprecated=False
-hasProcessingProvider=no
+hasProcessingProvider=yes
 external_deps=duckdb

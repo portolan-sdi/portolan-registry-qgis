@@ -7,18 +7,27 @@ from typing import TYPE_CHECKING, Any
 
 from qgis.core import Qgis
 from qgis.PyQt.QtCore import Qt
-from qgis.PyQt.QtGui import QImage
 from qgis.PyQt.QtWidgets import QMessageBox
 
 from portolan_registry_qgis.core import mirror, parquet_query
 from portolan_registry_qgis.core.i18n import _, count, ngettext, number
 from portolan_registry_qgis.core.loadable import detail_name, parquet_name, preview_name
+from portolan_registry_qgis.core.provenance import asset_files
 from portolan_registry_qgis.core.scope import Everything, Wanted, clip_wkt
 from portolan_registry_qgis.core.style import archive_urls
 from portolan_registry_qgis.gui.tasks import Busy
 from portolan_registry_qgis.qgis_io import layers as layer_io
 from portolan_registry_qgis.qgis_io import mosaic, parquet_layer
 from portolan_registry_qgis.qgis_io.canvas import add_layers, mark_preview, too_coarse
+from portolan_registry_qgis.qgis_io.loading import (
+    ParquetSource,
+    copy_layer,
+    file_layer,
+    items_table,
+    mosaic_layer,
+    split_items,
+    tile_layers,
+)
 from portolan_registry_qgis.qgis_io.log import log
 from portolan_registry_qgis.qgis_io.network import fetch_bytes, fetch_document, run_task
 
@@ -29,6 +38,7 @@ if TYPE_CHECKING:
 
     from qgis.PyQt.QtWidgets import QWidget
 
+    from portolan_registry_qgis.core.credits import Credit, Dataset
     from portolan_registry_qgis.core.dates import DateRange
     from portolan_registry_qgis.core.scope import Scope
     from portolan_registry_qgis.core.stac import Asset, Document
@@ -161,14 +171,47 @@ class Loader:
         self._tasks = tasks
         # The years that a mosaic or a table of items keeps. The window sets it.
         self.dates: DateRange | None = None
+        self._running: set[Any] = set()
+        self._released = False
+
+    def release(self) -> None:
+        """Stop the tasks that run, and drop their results. Call before the plugin unloads."""
+        self._released = True
+        for task in list(self._running):
+            task.cancel()
+
+    def run(
+        self,
+        description: str,
+        work: Callable[[Any], object],
+        done: Callable[[object, BaseException | None], None],
+        *,
+        hidden: bool = False,
+    ) -> Any:
+        """Run ``work`` as ``run_task`` does, and call ``done`` unless ``release`` ran."""
+
+        def ended(result: object, error: BaseException | None) -> None:
+            self._running.discard(task)
+            if not self._released:
+                done(result, error)
+            elif isinstance(result, parquet_layer.Prepared):
+                parquet_layer.discard_path(result.path)
+
+        task = run_task(description, work, ended, hidden=hidden)
+        self._running.add(task)
+        return task
 
     def _add_layers(self, layers: list[Any]) -> bool:
         return add_layers(self._iface.mapCanvas(), layers)
 
     # ---------- tiles and single files ----------
 
-    def add_tiles(self, document: Document, urls: list[str]) -> None:
-        """Add the PMTiles archives ``urls`` of ``document``, with its styles."""
+    def add_tiles(self, dataset: Dataset, urls: list[str], item: Document | None = None) -> None:
+        """Add the PMTiles archives ``urls`` of ``dataset``, with its styles.
+
+        ``item`` is the item that holds them, or None for the document of ``dataset``.
+        """
+        document = dataset.document
         picked = list(dict.fromkeys(urls))
 
         def prepare(_task: object) -> layer_io.PreparedTiles:
@@ -179,7 +222,7 @@ class Loader:
                 self._messages.warn(_("Could not add vector tiles: {error}").format(error=error))
                 return
             try:
-                layers, warnings = layer_io.build_pmtiles(self._server, result, QImage.fromData)
+                layers, warnings = tile_layers(self._server, result, dataset, item)
             except layer_io.LayerError as failure:
                 self._messages.warn(str(failure))
                 return
@@ -195,24 +238,24 @@ class Loader:
                 zoomed(added.format(n=number(len(layers)), title=document.title), moved=moved)
             )
 
-        run_task(_("Open vector tiles of {title}").format(title=document.title), prepare, done)
+        self.run(_("Open vector tiles of {title}").format(title=document.title), prepare, done)
 
-    def add_asset(self, asset: Asset, name: str | None = None) -> None:
-        """Add ``asset`` whole, read in place, as a layer named ``name`` or the asset's label.
+    def add_asset(self, dataset: Dataset, asset: Asset, name: str | None = None) -> None:
+        """Add ``asset`` of ``dataset`` whole, read in place, named ``name`` or the asset's label.
 
         A task reads the header of a CSV first.
         """
         if asset.format != "csv":
-            self._add_read_asset(asset, layer_io.csv_header, name)
+            self._add_read_asset(dataset, asset, layer_io.csv_header, name)
             return
 
         def done(header: object, error: BaseException | None) -> None:
             if not isinstance(header, bytes):
                 self._messages.warn(str(error))
                 return
-            self._add_read_asset(asset, lambda _url: header, name)
+            self._add_read_asset(dataset, asset, lambda _url: header, name)
 
-        run_task(
+        self.run(
             _("Read {url}").format(url=asset.href),
             lambda _task: layer_io.csv_header(asset.href),
             done,
@@ -220,23 +263,28 @@ class Loader:
         )
 
     def _add_read_asset(
-        self, asset: Asset, header: Callable[[str], bytes], name: str | None = None
+        self,
+        dataset: Dataset,
+        asset: Asset,
+        header: Callable[[str], bytes],
+        name: str | None = None,
     ) -> None:
         try:
-            layer = layer_io.asset_layer(asset, name, header=header)
+            layer = file_layer(dataset, asset, name, header)
         except layer_io.LayerError as failure:
             self._messages.warn(str(failure))
             return
         self.add_layer(layer)
 
-    def add_preview(self, document: Document, asset: Asset, *, check: bool) -> bool:
-        """Add ``asset``, the preview of ``document``, as a layer marked as its preview.
+    def add_preview(self, dataset: Dataset, asset: Asset, *, check: bool) -> bool:
+        """Add ``asset``, the preview of ``dataset``, as a layer marked as its preview.
 
         With ``check``, the method first reads the pixel size of the file. It
         adds nothing and returns False when the pixels are too coarse for the map.
         """
+        document = dataset.document
         try:
-            layer = layer_io.asset_layer(asset, preview_name(document.title))
+            layer = file_layer(dataset, asset, preview_name(document.title))
         except layer_io.LayerError as failure:
             self._messages.warn(str(failure))
             return True
@@ -256,41 +304,42 @@ class Loader:
 
     def add_parquet(
         self,
+        dataset: Dataset,
         asset: Asset,
-        document: Document | None,
         scope: Scope,
         limits: parquet_layer.Limits,
-        *,
-        has_tiles: bool,
     ) -> None:
-        """Copy the features of ``asset``, a file of ``document``, within ``limits`` to a layer.
+        """Copy the features of ``asset``, a file of ``dataset``, within ``limits`` to a layer.
 
         A glob that HTTPS serves reads the GeoParquet files of the items instead.
-        ``has_tiles`` adds the advice to view the vector tiles to the question
-        about a large load. Call ``duckdb_ready`` first.
+        Call ``duckdb_ready`` first.
         """
         source = asset.read_url
         name = parquet_name(asset)
-        if source is None and document is not None and document.children:
-            self._add_items(document, name, Wanted(scope, self.dates), limits, ITEM_TABLES)
+        if source is None and dataset.document.children:
+            self._add_items(
+                dataset, name, Wanted(scope, self.dates, tables=True), limits, ITEM_TABLES
+            )
             return
         if source is None:
             self._messages.warn(
                 _("QGIS cannot list the files of {glob} over HTTPS.").format(glob=asset.glob)
             )
             return
-        self.add_parquet_source(source, name, scope, limits, has_tiles=has_tiles)
+        read_from = ParquetSource(source, name, asset_files(asset))
+        self._add_parquet_source(dataset, read_from, scope, limits)
 
-    def add_parquet_source(
+    def _add_parquet_source(
         self,
-        source: parquet_query.Source,
-        name: str,
+        dataset: Dataset,
+        read_from: ParquetSource,
         scope: Scope,
         limits: parquet_layer.Limits,
-        *,
-        has_tiles: bool,
     ) -> None:
-        """Copy the features of ``source`` within ``limits`` to one layer named ``name``."""
+        """Copy the features of ``read_from`` within ``limits`` to one layer."""
+        source, name = read_from.source, read_from.name
+        # The question about a large load then advises to view the vector tiles.
+        has_tiles = bool(archive_urls(dataset.document))
         extension_dir = parquet_layer.extension_directory()
         read = parquet_layer.planner(source, limits, extension_dir)
         in_scope = not isinstance(scope, Everything)
@@ -310,16 +359,20 @@ class Loader:
                 return
             # A table has no geometry, so the scope does not limit it.
             limited = in_scope and result.plan.has_geometry
+            notice = parquet_layer.whole_file_notice(limits, result, name)
+            if limited and notice is not None:
+                self._messages.warn(notice)
+                limited = False
             estimate = result.estimate or 0
             if estimate > CONFIRM_FEATURES and not self._confirm_features(
                 name, estimate, in_scope=limited, has_tiles=has_tiles
             ):
                 self._messages.info(_("Did not load {name}.").format(name=name))
                 return
-            self._copy_parquet(result, name, extension_dir, in_scope=limited)
+            self._copy_parquet(dataset.credit, read_from, result, in_scope=limited)
 
         self._messages.info(_("Reading {name} with DuckDB…").format(name=name))
-        task = run_task(_("Read {url} with DuckDB").format(url=source), read, planned)
+        task = self.run(_("Read {url} with DuckDB").format(url=source), read, planned)
         self._tasks.follow(task, _("Counting the features of {name}…").format(name=name))
 
     def _confirm_features(
@@ -349,8 +402,16 @@ class Loader:
         return answer == QMessageBox.StandardButton.Yes
 
     def _copy_parquet(
-        self, planned: parquet_layer.Planned, name: str, extension_dir: str, *, in_scope: bool
+        self,
+        credit: Credit,
+        read_from: ParquetSource,
+        planned: parquet_layer.Planned,
+        *,
+        in_scope: bool,
     ) -> None:
+        extension_dir = parquet_layer.extension_directory()
+        name = read_from.name
+
         def copy(task: Any) -> parquet_layer.Prepared:
             return parquet_layer.prepare(planned, extension_dir, parquet_layer.task_watch(task))
 
@@ -367,21 +428,23 @@ class Loader:
                         )
                     )
                 return
-            self._show_copy(planned, result, name, in_scope=in_scope)
+            self._show_copy(credit, read_from, planned, result, in_scope=in_scope)
 
         self._messages.info(_copying(planned, name))
-        task = run_task(_("Copy {url} with DuckDB").format(url=planned.url), copy, done)
+        task = self.run(_("Copy {url} with DuckDB").format(url=planned.url), copy, done)
         self._tasks.follow(task, _("Copying the features of {name}…").format(name=name))
 
     def _show_copy(
         self,
+        credit: Credit,
+        read_from: ParquetSource,
         planned: parquet_layer.Planned,
         prepared: parquet_layer.Prepared,
-        name: str,
         *,
         in_scope: bool,
     ) -> None:
         """Add the layer of a finished copy, and say how many features it holds."""
+        name = read_from.name
         features = prepared.written.features
         if not features:
             parquet_layer.discard_path(prepared.path)
@@ -392,7 +455,7 @@ class Loader:
             )
             return
         try:
-            layer, refused = parquet_layer.build(prepared, name)
+            layer, refused = copy_layer(credit, read_from, prepared)
         except OSError as failure:
             self._messages.warn(str(failure))
             return
@@ -410,39 +473,41 @@ class Loader:
 
     def add_mosaic(
         self,
-        document: Document,
+        dataset: Dataset,
         scope: Scope,
         limits: parquet_layer.Limits,
         *,
         detail: bool = False,
     ) -> None:
-        """Add the files of the items of ``document`` in ``scope`` as one layer.
+        """Add the files of the items of ``dataset`` in ``scope`` as one layer.
 
         COGs become a VRT. GeoParquet files become one GeoPackage, clipped to
         ``limits``. ``detail`` names the layer as the full detail of a preview.
         """
         kind = ITEM_DETAIL if detail else ITEM_LAYER
-        self._add_items(document, document.title, Wanted(scope, self.dates), limits, kind)
+        title = dataset.document.title
+        self._add_items(dataset, title, Wanted(scope, self.dates), limits, kind)
 
     def add_detail(
         self,
-        document: Document,
+        dataset: Dataset,
         scope: Scope,
         limits: parquet_layer.Limits,
         dates: DateRange | None,
     ) -> None:
-        """Add the full-detail files of the items of ``document`` from ``dates`` in ``scope``."""
-        self._add_items(document, document.title, Wanted(scope, dates), limits, ITEM_DETAIL)
+        """Add the full-detail files of the items of ``dataset`` from ``dates`` in ``scope``."""
+        title = dataset.document.title
+        self._add_items(dataset, title, Wanted(scope, dates), limits, ITEM_DETAIL)
 
     def _add_items(
         self,
-        document: Document,
+        dataset: Dataset,
         title: str,
         wanted: Wanted,
         limits: parquet_layer.Limits,
         kind: str,
     ) -> None:
-        """Add the ``wanted`` files of the items of ``document`` as one layer named ``title``.
+        """Add the ``wanted`` files of the items of ``dataset`` as one layer named ``title``.
 
         ``ITEM_TABLES`` reads only the GeoParquet files, which DuckDB copies as
         one table. ``ITEM_DETAIL`` adds the kept dates and "(full detail)" to the name.
@@ -451,6 +516,9 @@ class Loader:
         tables_only = kind == ITEM_TABLES
 
         def found(result: object, error: BaseException | None, *, cancelled: bool) -> None:
+            if tables_only and self._found_no_table(result, title, cancelled=cancelled):
+                self._tasks.finish(Busy.MOSAIC)
+                return
             picked = self._mosaic_files(
                 result,
                 error,
@@ -458,26 +526,17 @@ class Loader:
                 cancelled=cancelled,
                 stack=None if tables_only else STACK_LAYER,
             )
-            hrefs, label = (None, "") if picked is None else picked
+            files, label = (None, "") if picked is None else picked
             name = detail_name(title, label) if kind == ITEM_DETAIL else title
-            cogs, tables = mirror.split_files(hrefs or [])
-            if tables_only:
-                cogs = []
-            if hrefs is None or not cogs:
+            cogs, tables = split_items(files or [])
+            if not cogs:
                 self._tasks.finish(Busy.MOSAIC)
-            if hrefs and tables_only and not tables:
-                self._messages.info(
-                    _("No item of {title} in the chosen area has a GeoParquet file.").format(
-                        title=title
-                    )
-                )
             if tables and not cogs and duckdb_ready(self._parent):
-                has_tiles = bool(archive_urls(document))
-                self.add_parquet_source(tables, name, scope, limits, has_tiles=has_tiles)
+                self._add_parquet_source(*items_table(dataset, tables, name), scope, limits)
             if cogs:
-                self._build_mosaic(cogs, name, clip_wkt(scope))
+                self._build_mosaic(dataset.credit, cogs, name, clip_wkt(scope))
 
-        self._walk_items(document, title, wanted, found)
+        self._walk_items(dataset.document, title, wanted, found)
 
     def _walk_items(self, document: Document, title: str, wanted: Wanted, found: Walked) -> None:
         """Find the ``wanted`` files of the items of ``document``, then call ``found``."""
@@ -499,23 +558,40 @@ class Loader:
         self,
         document: Document,
         scope: Scope,
-        on_files: Callable[[list[str]], None],
+        on_files: Callable[[list[str] | None], None],
         *,
         stack: str | None = None,
+        tables: bool = False,
     ) -> None:
         """List the files of the items of ``document`` in ``scope``, then give them to ``on_files``.
 
         With ``stack``, a stack of dates keeps its latest date, as in ``_mosaic_files``.
+        ``tables`` lists the GeoParquet files instead of the COGs. A search that fails or
+        stops gives None.
         """
         title = document.title
 
         def found(result: object, error: BaseException | None, *, cancelled: bool) -> None:
             self._tasks.finish(Busy.MOSAIC)
+            if tables and self._found_no_table(result, title, cancelled=cancelled):
+                on_files([])
+                return
             picked = self._mosaic_files(result, error, title, cancelled=cancelled, stack=stack)
-            if picked is not None:
-                on_files(picked[0])
+            if picked is None:
+                on_files(None)
+                return
+            on_files([file.href for file in split_items(picked[0])[1 if tables else 0]])
 
-        self._walk_items(document, title, Wanted(scope, self.dates), found)
+        self._walk_items(document, title, Wanted(scope, self.dates, tables=tables), found)
+
+    def _found_no_table(self, result: object, title: str, *, cancelled: bool) -> bool:
+        """Return whether a complete search for GeoParquet files found none, and say so."""
+        if cancelled or result != []:
+            return False
+        self._messages.info(
+            _("No item of {title} in the chosen area has a GeoParquet file.").format(title=title)
+        )
+        return True
 
     def _mosaic_files(
         self,
@@ -525,7 +601,7 @@ class Loader:
         *,
         cancelled: bool,
         stack: str | None = None,
-    ) -> tuple[list[str], str] | None:
+    ) -> tuple[list[mirror.ItemFile], str] | None:
         """Return the files of a mosaic search and the label of a kept date, or None.
 
         None stops the mosaic, and the method says why. With ``stack``, a stack
@@ -560,7 +636,7 @@ class Loader:
         if confirm and len(files) > CONFIRM_FILES and not self._confirm_mosaic(title, len(files)):
             self._messages.info(_("Did not add {title}.").format(title=title))
             return None
-        return [file.href for file in files], label
+        return files, label
 
     def _confirm_mosaic(self, title: str, files: int) -> bool:
         lie = ngettext(
@@ -578,8 +654,16 @@ class Loader:
         answer = QMessageBox.question(self._parent, _("Add as one layer"), "\n\n".join(paragraphs))
         return answer == QMessageBox.StandardButton.Yes
 
-    def _build_mosaic(self, hrefs: list[str], name: str, clip: str | None = None) -> None:
+    def _build_mosaic(
+        self, credit: Credit, files: list[mirror.ItemFile], name: str, clip: str | None = None
+    ) -> None:
+        hrefs = [file.href for file in files]
+
         def done(result: Path | None, error: BaseException | None) -> None:
+            if self._released:
+                if result is not None:
+                    parquet_layer.discard_path(result)
+                return
             self._tasks.hide_progress()
             self._tasks.finish(Busy.MOSAIC)
             if result is None:
@@ -593,7 +677,7 @@ class Loader:
                     )
                 return
             try:
-                layer = mosaic.open_mosaic(result, hrefs, name, clip)
+                layer = mosaic_layer(credit, files, result, name, clip)
             except layer_io.LayerError as failure:
                 self._messages.warn(str(failure))
                 return

@@ -28,8 +28,8 @@ from portolan_registry_qgis.gui.scope import (
     ScopePicker,
     area_of,
     layer_area,
-    view_bbox,
 )
+from portolan_registry_qgis.qgis_io.crs import view_bbox
 
 
 # A CRS made at import time, before the qgis_app fixture starts QGIS, breaks

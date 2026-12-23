@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
 
 from qgis.core import Qgis, QgsMessageLog
 from qgis.PyQt.QtWidgets import QPushButton
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
 # The tab in the QGIS message log, and the title of the plugin's messages.
 LOG_TAG = "Portolan Registry"
@@ -16,9 +18,25 @@ LOG_TAG = "Portolan Registry"
 OFFER_SECONDS = 20
 
 
+_listener: ContextVar[Callable[[str], None] | None] = ContextVar("_listener", default=None)
+
+
 def log(message: str, level: Qgis.MessageLevel = Qgis.MessageLevel.Warning) -> None:
     """Write ``message`` to the plugin's tab of the QGIS message log."""
     QgsMessageLog.logMessage(message, LOG_TAG, level)
+    listener = _listener.get()
+    if listener is not None and level != Qgis.MessageLevel.Info:
+        listener(message)
+
+
+@contextmanager
+def heard_by(listener: Callable[[str], None]) -> Iterator[None]:
+    """Give ``listener`` each warning that this thread logs in the block."""
+    token = _listener.set(listener)
+    try:
+        yield
+    finally:
+        _listener.reset(token)
 
 
 class Messages:

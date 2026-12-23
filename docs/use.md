@@ -162,6 +162,21 @@ The tiles of one collection can use different CRSs, such as two UTM zones. GDAL 
 
 The VRT goes into the same scratch folder as the GeoPackages, and the plugin deletes it with the last layer that reads it. A saved project keeps the COG URLs and the clip, and the plugin builds the VRT again when the project opens.
 
+## Credit the data
+
+Each layer that the plugin adds carries its credit in **Layer Properties > Metadata**: the title, the description, the license, the publisher, and links to the collection and the license. The publisher is the organization that made the data, because most registered catalogs are mirrors that another organization hosts. The plugin uses the credit text in the collection's `attribution` when there is one. Else it uses the `providers` with the role `licensor`, then `producer`. When the license has no standard name, the credit gives the link to its terms.
+
+The **Copyright Label** decoration under **View > Decorations** and print layouts read this credit. In a layout label, `[% array_to_string(map_credits('Map 1')) %]` shows the credit of each layer in **Map 1**. In the decoration, `[% array_to_string(array_distinct(array_filter(array_foreach(@map_layers, to_string(layer_property(@element, 'attribution'))), @element <> ''))) %]` shows the credit of each layer from the plugin.
+
+**Copy citation** at the end of **Details** copies the publisher, year, title, and URL of the dataset as text. When the collection gives its own citation in `sci:citation`, the button copies that text. When the collection does not give its publication date in `published`, the citation has no year.
+
+Each layer also records the files it reads, in two custom properties. A script can use them to find which release of a dataset a map shows.
+
+| Custom property | Value |
+|---|---|
+| `portolan/collection_url` | The URL of the collection |
+| `portolan/source_files` | A JSON list with one object for each file: `href`, the `item` ID, `checksum`, `size`, and `updated`. An object leaves out what the catalog does not give. For image tiles, the list also holds a file that QGIS could not open, and the log gives its name |
+
 ## Download
 
 **Download** under **Add to map** saves the chosen node and everything below it in the area of interest, after it shows the file count and the known size. It leaves out each item whose extent lies outside the area, and each item outside the **Item dates** of a collection of items. It says how many it left out. With a map extent or an area, it saves each GeoParquet file as a GeoPackage that contains only the features in the area. The GeoPackage takes the file's name with a `.gpkg` extension.
@@ -173,6 +188,38 @@ A partitioned GeoParquet asset downloads as each file its glob matches, which Du
 The bar counts the bytes downloaded when the catalog gives the size of every file, and the files otherwise. It shows the time left.
 
 The plugin saves each file in the folder you pick, at the same relative path as in the catalog, so the copy opens as a local STAC catalog. After each download, the plugin checks the file against its `file:checksum` when the catalog gives one. A second run skips files that are already complete, so it resumes an interrupted download.
+
+## Use the Browser panel
+
+The QGIS **Browser** panel has a **Portolan** entry. It lists the publishers of the registry. Open a publisher to see its catalog as a tree. When every child of a collection is an item, one entry such as **240 files** stands for all of them. Double-click it to add the files on screen as one layer. The tooltip of an entry gives its URL, which the Processing tools take.
+
+Double-click a dataset, or drag it onto the map, to add it as **View on map** does. A dataset with neither PMTiles nor a COG adds its full data for the area on screen, or its item files. When the map shows none of the dataset, the whole dataset loads. The map moves to a dataset that it does not show, or that is only a speck on it. A load of more than 1,000,000 features asks first. The QGIS status bar shows the progress. The dates, the area of interest, and the SQL of the Portolan Registry window do not apply here.
+
+## Use the Processing tools
+
+The **Portolan** group of the Processing toolbox has two tools. Both work in models, in batch runs, in Python scripts, and in `qgis_process`, and the Portolan Registry window does not have to be open. **Collection URL** is the address of the `collection.json` file.
+
+**Load collection** (`portolan:loadcollection`) returns a collection as one layer. **Area of interest** limits GeoParquet and the files of image tiles. QGIS reads the other formats whole. When a collection has several dates of the same tiles, the layer keeps the latest. When a collection has several files of one format, such as one for each state, the tool loads the first, and the log gives its name. In a model, turn off **Add the layer to the project** to keep the layer for the next step only. `qgis_process` drops its layers when it ends, so use this tool there inside a model that saves a file.
+
+| Format | Number | Result |
+|---|---|---|
+| Automatic | 0 | The full data, else the vector tiles or the raster |
+| Vector tiles (PMTiles) | 1 | A vector tile layer with the publisher's styles |
+| Raster (COG) | 2 | A raster layer. The images of many items join as one mosaic |
+| GeoParquet | 3 | A vector layer that DuckDB copies |
+| FlatGeobuf, GeoJSON, CSV | 4, 5, 6 | A vector layer, read over HTTP |
+
+```python
+layer = processing.run(
+    "portolan:loadcollection",
+    {
+        "COLLECTION": "https://example.org/roads/collection.json",
+        "EXTENT": "11.2,11.4,44.4,44.6 [EPSG:4326]",
+    },
+)["OUTPUT"]
+```
+
+**Download collection** (`portolan:downloadcollection`) saves a collection and everything below it to **Folder**, as **Download** in the window does. Its outputs count the files that it downloaded, skipped, and could not download. The log gives the reason for each file that failed.
 
 ## Report a problem
 

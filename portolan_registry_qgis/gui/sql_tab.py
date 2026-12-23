@@ -27,7 +27,7 @@ from qgis.PyQt.QtWidgets import (
     QWidget,
 )
 
-from portolan_registry_qgis.core import mirror, parquet_query
+from portolan_registry_qgis.core import parquet_query
 from portolan_registry_qgis.core.i18n import N_, _, count, ngettext, number
 from portolan_registry_qgis.core.loadable import parquet_name
 from portolan_registry_qgis.core.query import DEFAULT_QUERY, Query, QueryError, selection
@@ -286,17 +286,30 @@ class SqlTab(QWidget):
     def _source(self, asset: Asset) -> parquet_query.Source | None:
         if asset.read_url is not None:
             return asset.read_url
-        tables = mirror.split_files(self._listed.get(asset.href, []))[1]
-        return tables or None
+        return self._listed.get(asset.href) or None
 
-    def set_item_files(self, asset: Asset, hrefs: list[str]) -> None:
-        """Read the columns of the GeoParquet files that the window listed for ``asset``."""
-        self._listed[asset.href] = hrefs
-        if not mirror.split_files(hrefs)[1]:
+    def set_item_files(self, asset: Asset, hrefs: list[str] | None) -> None:
+        """Read the columns of the GeoParquet files that the window listed for ``asset``.
+
+        None says that the search failed or stopped.
+        """
+        if hrefs is not None:
+            self._listed[asset.href] = hrefs
+        chosen = self.asset()
+        if chosen is None or chosen.href != asset.href:
+            # The window lists the files of one choice at a time.
+            if self.isVisible():
+                self.opened()
+            return
+        if hrefs is None:
+            self._show_status(
+                _("The search for the files stopped. Open this tab again to repeat it.")
+            )
+            return
+        if not hrefs:
             self._show_status(_("No item in the area has a GeoParquet file."))
             return
-        if asset is self.asset():
-            self.opened()
+        self.opened()
 
     def scope_changed(self) -> None:
         """Show the SQL for the new area. The files listed for the old area are dropped."""

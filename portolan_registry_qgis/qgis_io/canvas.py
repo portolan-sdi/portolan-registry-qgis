@@ -25,6 +25,8 @@ if TYPE_CHECKING:
 # window can offer full detail when the map zooms past the preview.
 PREVIEW_OF = "portolan/preview_of"
 PREVIEW_TITLE = "portolan/preview_title"
+# The share of the map's width and height below which a dataset is hard to see, about 10 pixels.
+SPECK = 0.01
 
 
 class CanvasError(Exception):
@@ -116,10 +118,17 @@ def zoom_to(canvas: Any, bbox: Bbox) -> None:
     canvas.refresh()
 
 
+def _is_speck(extent: QgsRectangle, view: QgsRectangle) -> bool:
+    """Return whether ``extent`` is too small to notice in ``view``. One point has a marker."""
+    return not extent.isEmpty() and (
+        extent.width() < view.width() * SPECK and extent.height() < view.height() * SPECK
+    )
+
+
 def _union(layers: list[Any], view: QgsRectangle, target: Any) -> QgsRectangle | None:
     """Return the extent of ``layers`` in the CRS ``target``.
 
-    Returns None when the map ``view`` already shows one of the layers.
+    Returns None when a person can already see one of the layers in the map ``view``.
     """
     project = QgsProject.instance()
     union = QgsRectangle()
@@ -138,7 +147,7 @@ def _union(layers: list[Any], view: QgsRectangle, target: Any) -> QgsRectangle |
                 Qgis.MessageLevel.Info,
             )
             continue
-        if extent.intersects(view):
+        if extent.intersects(view) and not _is_speck(extent, view):
             return None
         union.combineExtentWith(extent)
     return union
@@ -147,7 +156,7 @@ def _union(layers: list[Any], view: QgsRectangle, target: Any) -> QgsRectangle |
 def add_layers(canvas: Any, layers: list[Any]) -> bool:
     """Add ``layers`` to the project, and move the map when it shows none of them.
 
-    A table has no extent and does not move the map. Return whether the map moved.
+    A dataset that is a speck on the map counts as not shown. A table has no extent and does not move the map. Return whether the map moved.
     """
     target = canvas.mapSettings().destinationCrs()
     view = canvas.extent()

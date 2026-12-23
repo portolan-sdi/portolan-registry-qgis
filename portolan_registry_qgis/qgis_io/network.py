@@ -11,7 +11,7 @@ import json
 import time
 import traceback
 from collections import deque
-from concurrent.futures import Executor, Future
+from concurrent.futures import Executor, Future, wait
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ParamSpec, TypeVar
 
@@ -22,7 +22,7 @@ from qgis.core import (
     QgsNetworkReplyContent,
     QgsTask,
 )
-from qgis.PyQt.QtCore import QEventLoop, QRunnable, QThreadPool, QTimer, QUrl
+from qgis.PyQt.QtCore import QEventLoop, QRunnable, QThread, QThreadPool, QTimer, QUrl
 from qgis.PyQt.QtNetwork import QNetworkReply, QNetworkRequest
 
 from portolan_registry_qgis.core.hrefs import is_http_url
@@ -241,9 +241,14 @@ def run_task(
     ``hidden`` keeps small reads, such as icons, out of the task manager.
     """
 
-    def finished(exception: BaseException | None, result: object = None) -> None:
+    def boxed(running: QgsTask) -> tuple[object]:
+        # QGIS replaces a result that is false, such as an empty list, with None.
+        return (function(running),)
+
+    def finished(exception: BaseException | None, box: tuple[object] = (None,)) -> None:
         _RUNNING.discard(task)
-        if exception is None and result is None and task.isCanceled():
+        (result,) = box
+        if exception is None and not result and task.isCanceled():
             # Translators: Why a task stopped. The user cancelled it.
             exception = NetworkError(_("Cancelled"))
         try:
@@ -261,7 +266,7 @@ def run_task(
     flags = QgsTask.Flag.CanCancel
     if hidden:
         flags = flags | QgsTask.Flag.Hidden | QgsTask.Flag.Silent
-    task = QgsTask.fromFunction(description, function, on_finished=finished, flags=flags)
+    task = QgsTask.fromFunction(description, boxed, on_finished=finished, flags=flags)
     _RUNNING.add(task)
     _QUEUE.add(task, finished)
     return task
@@ -364,3 +369,27 @@ class QtExecutor(Executor):
                 future.cancel()
         if wait:
             self._pool.waitForDone()
+
+
+def wait_for_some(pending: set[Future[_T]], seconds: float) -> set[Future[_T]]:
+    """Wait up to ``seconds`` for the ``pending`` futures, and return those still running.
+
+    On the main thread, handle its events too. A request in a worker thread
+    waits for the main thread when a server asks for a password.
+    """
+    left = wait(pending, timeout=seconds).not_done
+    if QThread.currentThread() == QgsApplication.instance().thread():
+        QgsApplication.processEvents(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
+    return left
+
+
+def call_in_worker(function: Callable[[], _T]) -> _T:
+    """Return ``function()``, run in a worker thread while this thread waits with ``wait_for_some``."""
+    executor = QtExecutor(1)
+    future = executor.submit(function)
+    try:
+        while wait_for_some({future}, 0.05):
+            pass
+        return future.result()
+    finally:
+        executor.shutdown()

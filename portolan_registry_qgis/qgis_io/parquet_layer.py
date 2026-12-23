@@ -16,6 +16,7 @@ import tempfile
 import threading
 import time
 import uuid
+from collections import Counter
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -24,9 +25,10 @@ from qgis.core import (
     Qgis,
     QgsApplication,
     QgsCoordinateReferenceSystem,
-    QgsCoordinateTransform,
+    QgsCsException,
     QgsFields,
     QgsGeometry,
+    QgsPointXY,
     QgsProject,
     QgsProviderRegistry,
     QgsRasterLayer,
@@ -34,18 +36,30 @@ from qgis.core import (
     QgsVectorFileWriter,
     QgsVectorLayer,
 )
+from qgis.PyQt.QtCore import Qt
 
 from portolan_registry_qgis.core import parquet_query
 from portolan_registry_qgis.core.geoparquet import LAYER, WHOLE_FILE, Clip
 from portolan_registry_qgis.core.i18n import _
 from portolan_registry_qgis.core.query import DEFAULT_QUERY, Query, Rows
-from portolan_registry_qgis.qgis_io.crs import wgs84
+from portolan_registry_qgis.qgis_io.crs import (
+    in_degrees,
+    place_of,
+    pole_point,
+    reach_of,
+    shows_seam,
+    splits_at_180,
+    transform_of,
+    view_bbox,
+    visible_poles,
+    wgs84,
+)
 from portolan_registry_qgis.qgis_io.filter_expression import parse_filter
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from qgis.core import QgsCoordinateTransformContext, QgsTask
+    from qgis.core import QgsCoordinateTransformContext, QgsMapLayer, QgsTask
 
     from portolan_registry_qgis.core.geoparquet import ReadPlan
     from portolan_registry_qgis.core.stac import Bbox
@@ -86,9 +100,16 @@ _SCRATCH_FILE = re.compile(
 # SQLite keeps the first four next to a GeoPackage while a connection is
 # open. GDAL writes raster statistics to the last.
 _SIDECARS = ("", "-wal", "-shm", "-journal", ".aux.xml")  # i18n: skip - file suffixes
-_lock = threading.Lock()
+# Reentrant, because a layer that the garbage collector deletes calls _let_go.
+_lock = threading.RLock()
 _session: Path | None = None
+# A map that crosses this many degrees of longitude shows the world.
+_WORLD_SPAN = 300.0
+# A map this wide can lie outside the area that the CRS of a file covers.
+_WIDE_SPAN = 90.0
 _pending: set[Path] = set()
+# How many open layers read each file. A layer outside the project counts too.
+_held: Counter[Path] = Counter()
 
 
 @dataclass(frozen=True)
@@ -169,17 +190,124 @@ def scratch_folder(*, create: bool = True) -> Path:
     return _profile_folder("layers", create=create)
 
 
+def _transformed(
+    extent: QgsRectangle,
+    extent_crs: QgsCoordinateReferenceSystem,
+    file_crs: QgsCoordinateReferenceSystem,
+    context: QgsCoordinateTransformContext,
+) -> Bbox:
+    """Transform ``extent``. Raise QgsCsException when it has no finite box in ``file_crs``."""
+    transform = transform_of(extent_crs, file_crs, context)
+    rect = transform.transformBoundingBox(extent)
+    # A transform that is not valid gives the extent back as it was.
+    if not transform.isValid() or not rect.isFinite():
+        raise QgsCsException(_("Cannot transform the area into the file CRS"))
+    # QGIS cuts a box in EPSG:3857 short of the pole, but places each of its corners.
+    for x in (extent.xMinimum(), extent.xMaximum()):
+        for y in (extent.yMinimum(), extent.yMaximum()):
+            corner = place_of(transform, QgsPointXY(x, y))
+            if corner is not None:
+                rect.combineExtentWith(corner)
+    return _corners(rect)
+
+
+def _corners(rect: QgsRectangle) -> Bbox:
+    return (rect.xMinimum(), rect.yMinimum(), rect.xMaximum(), rect.yMaximum())
+
+
+def _padded(box: Bbox, x: float, y: float) -> Bbox:
+    """Return ``box`` in EPSG:4326 with ``x`` and ``y`` degrees more on each side, on the globe."""
+    west, south, east, north = box
+    return max(west - x, -180), max(south - y, -90), min(east + x, 180), min(north + y, 90)
+
+
+def _pole_box(
+    extent: QgsRectangle,
+    extent_crs: QgsCoordinateReferenceSystem,
+    file_crs: QgsCoordinateReferenceSystem,
+    context: QgsCoordinateTransformContext,
+    shown: tuple[bool, bool] | None,
+) -> Bbox | None:
+    """Return the box of a map that shows a pole. ``shown`` tells whether it shows the south and the north.
+
+    Return None without ``shown``, when a pole is no single point in ``file_crs``, or at a seam.
+    """
+    if shown is None:
+        return None
+    latitudes = [latitude for latitude, seen in zip((-90, 90), shown, strict=True) if seen]
+    poles = [pole_point(file_crs, latitude, context) for latitude in latitudes]
+    if None in poles or shows_seam(extent, extent_crs, file_crs, context):
+        return None
+    try:
+        rect = QgsRectangle(*_transformed(extent, extent_crs, file_crs, context))
+    except QgsCsException:
+        return None
+    for pole in poles:
+        rect.combineExtentWith(pole)
+    return _corners(rect)
+
+
 def file_bbox(
     extent: QgsRectangle | None,
     extent_crs: QgsCoordinateReferenceSystem | None,
     file_crs: QgsCoordinateReferenceSystem,
     context: QgsCoordinateTransformContext,
 ) -> Bbox | None:
-    """Transform the map extent into the file's CRS."""
+    """Transform the map extent into the file's CRS.
+
+    The box of a map of the world wraps at 180 degrees, or does not exist in the
+    file's CRS. Return None, for the whole file, when no other box replaces it.
+    """
     if extent is None or extent_crs is None:
         return None
-    rect = QgsCoordinateTransform(extent_crs, file_crs, context).transformBoundingBox(extent)
-    return (rect.xMinimum(), rect.yMinimum(), rect.xMaximum(), rect.yMaximum())
+    if not extent_crs.isValid() or extent_crs == file_crs:
+        # A project without a CRS shows the file in its own units.
+        return _corners(extent)
+    if in_degrees(extent_crs):
+        # Past 180 degrees or a pole, such a map shows nothing.
+        shown = extent.intersect(QgsRectangle(-180, -90, 180, 90))
+        extent = extent if shown.isEmpty() else shown
+    reach = reach_of(extent, extent_crs, context)
+    south, north, pole = visible_poles(extent, extent_crs, context)
+    # A map in degrees ends at a pole, so its box holds.
+    edge = reach.edge or ((south or north) and not extent_crs.isGeographic())
+    world = reach.span > _WORLD_SPAN
+    if not file_crs.isGeographic() and edge:
+        # The end of a projection can lie anywhere in the CRS of the file.
+        shown = None if reach.edge else (south, north)
+        return _pole_box(extent, extent_crs, file_crs, context, shown)
+    box = view_bbox(extent, extent_crs, context)
+    box = _padded(box, *reach.hidden)
+    # Every longitude, for the latitudes on the map.
+    band = QgsRectangle(-180, -90 if south else box[1], 180, 90 if north else box[3])
+    if in_degrees(file_crs) and (world or reach.crosses or pole):
+        return _corners(band)
+    boxes = [(extent, extent_crs), (QgsRectangle(*box), wgs84())]
+    if edge:
+        boxes = boxes[1:]
+    if world or shows_seam(extent, extent_crs, file_crs, context):
+        # Only a seam at 180 degrees lies at the ends of the band.
+        at_180 = splits_at_180(file_crs, (box[1] + box[3]) / 2, context)
+        boxes = [(band, wgs84())] if at_180 else []
+    for rect, crs in boxes:
+        with contextlib.suppress(QgsCsException):
+            return _transformed(rect, crs, file_crs, context)
+    if reach.span > _WIDE_SPAN or len(boxes) < 2 or south or north:
+        return None
+    raise ValueError(_("Cannot transform the area into the file CRS"))
+
+
+def whole_file_notice(limits: Limits, read: Planned | Prepared, name: str) -> str | None:
+    """Return the notice that the extent of ``limits`` did not clip ``read``, or None.
+
+    An SQL query takes no area, so it needs no notice.
+    """
+    if limits.extent is None or limits.area is not None or read.clip.bbox is not None:
+        return None
+    if read.query.sql is not None:
+        return None
+    text = _("The area of interest does not fit the CRS of {name}, so the load ignores it.")
+    return text.format(name=name)
 
 
 def file_area(
@@ -195,8 +323,9 @@ def file_area(
     geometry = QgsGeometry.fromWkt(area)
     if geometry.isNull() or geometry.type() != Qgis.GeometryType.Polygon:
         raise ValueError(_("Not a Polygon or MultiPolygon: {wkt}").format(wkt=area[:80]))
-    transform = QgsCoordinateTransform(wgs84(), file_crs, context)
-    if geometry.transform(transform) != Qgis.GeometryOperationResult.Success:
+    transform = transform_of(wgs84(), file_crs, context)
+    success = Qgis.GeometryOperationResult.Success
+    if not transform.isValid() or geometry.transform(transform) != success:
         crs = file_crs.authid()
         if crs:
             raise ValueError(_("Cannot transform the area into {crs}").format(crs=crs))
@@ -219,14 +348,24 @@ def plan(
     ``duckdb.InterruptException`` and receives the estimate's progress. Raise
     DuckDBMissingError, GeoParquetError, or ValueError for a bad file or area.
     """
-    limits = limits or Limits()
     watch = watch or parquet_query.Watch()
+    planned = plan_uncounted(url, context, limits or Limits(), extension_dir, watch)
     con = parquet_query.connection(extension_dir)
-    described = describe(url, extension_dir, watch)
-    clip = clip_for(limits, described.crs, context)
-    planned = replace(described, clip=clip, query=limits.query)
     count = parquet_query.estimate(con, url, planned.plan, planned.rows, watch)
     return replace(planned, estimate=count)
+
+
+def plan_uncounted(
+    url: parquet_query.Source,
+    context: QgsCoordinateTransformContext,
+    limits: Limits,
+    extension_dir: str | None,
+    watch: parquet_query.Watch,
+) -> Planned:
+    """Return the ``plan`` of a load that asks no one, without the query that counts features."""
+    described = describe(url, extension_dir, watch)
+    clip = clip_for(limits, described.crs, context)
+    return replace(described, clip=clip, query=limits.query)
 
 
 def describe(
@@ -349,7 +488,7 @@ def build(prepared: Prepared, name: str) -> tuple[QgsVectorLayer, int]:
                 path=prepared.path, error=layer.error().summary()
             )
         )
-    release_path(prepared.path)
+    hold_path(prepared.path, layer)
     layer.setCustomProperty(SOURCE_PROPERTY, parquet_query.source_text(prepared.url))
     bbox, area = prepared.clip.to_text()
     layer.setCustomProperty(BBOX_PROPERTY, bbox)
@@ -526,7 +665,7 @@ def reopen(layer: QgsVectorLayer, prepared: Prepared) -> None:
     if not layer.isValid():
         discard_path(prepared.path)
         raise OSError(_("QGIS could not open {path}").format(path=prepared.path))
-    release_path(prepared.path)
+    hold_path(prepared.path, layer)
     layer.triggerRepaint()
 
 
@@ -544,7 +683,8 @@ def _own_sessions() -> list[Path]:
 def new_path(suffix: str) -> Path:
     """Return a new ``.gpkg`` or ``.vrt`` path in this session's scratch folder.
 
-    The sweep keeps the file until ``release_path`` or ``discard_path`` runs.
+    The sweep keeps the file until ``discard_path`` runs, or until the layer of
+    ``hold_path`` is deleted.
     """
     global _session  # noqa: PLW0603 - one scratch folder per QGIS session
     if suffix not in _SUFFIXES:
@@ -559,10 +699,24 @@ def new_path(suffix: str) -> Path:
         return path
 
 
-def release_path(path: Path) -> None:
-    """Let the sweep delete ``path`` once no layer reads it. Call after a layer opens it."""
+def hold_path(path: Path, layer: QgsMapLayer) -> None:
+    """Let the sweep delete ``path`` once ``layer`` is deleted. Call after ``layer`` opens it.
+
+    The layer keeps the file in a project and outside one, such as the
+    result of a Processing tool in a script.
+    """
     with _lock:
         _pending.discard(path)
+        _held[path] += 1
+    # A direct connection runs in the thread that deletes the layer, before the next sweep.
+    layer.willBeDeleted.connect(lambda: _let_go(path), Qt.ConnectionType.DirectConnection)
+
+
+def _let_go(path: Path) -> None:
+    with _lock:
+        _held[path] -= 1
+        if _held[path] <= 0:
+            del _held[path]
 
 
 def _remove(path: Path) -> None:
@@ -599,14 +753,14 @@ def _in_use(project: QgsProject) -> set[Path]:
 
 
 def sweep(project: QgsProject | None = None) -> None:
-    """Delete this QGIS's GeoPackages and mosaics that no layer in ``project`` reads.
+    """Delete this QGIS's GeoPackages and mosaics that no layer reads.
 
-    A layer the user duplicated reads the same file, so the file stays until
-    the last layer that reads it is gone. The sweep also covers the folders
+    A copy that the user made of a layer in ``project`` reads the same file, so
+    the file stays until the last layer that reads it is gone. The sweep also covers the folders
     of earlier plugin loads in this QGIS.
     """
     with _lock:
-        keep = set(_pending)
+        keep = _pending | set(_held)
     keep |= _in_use(project or QgsProject.instance())
     for session in _own_sessions():
         for suffix in _SUFFIXES:
@@ -625,6 +779,15 @@ def close_session(project: QgsProject | None = None) -> None:
     for session in _own_sessions():
         with contextlib.suppress(OSError):
             session.rmdir()
+
+
+def discard_session() -> None:
+    """Delete this session's folder with its files. Call when a process without a window quits.
+
+    QGIS has deleted the project by then, so the function uses no QGIS object.
+    """
+    if _session is not None:
+        shutil.rmtree(_session, ignore_errors=True)
 
 
 def _newest(folder: Path) -> float:

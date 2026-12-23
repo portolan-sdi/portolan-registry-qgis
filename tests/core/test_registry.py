@@ -46,7 +46,10 @@ BOLOGNA = {
         "href": "https://storage.googleapis.com/carto-open-catalogs/bologna-open-data/main/_assets/bologna-open-data.png",
         "type": "image/png",
     },
-    "portolan_registry:licenses": {"CC-BY-4.0": 10, "ODbL-1.0": 2},
+    "portolan_registry:licenses": [
+        {"id": "ODbL-1.0", "count": 2},
+        {"id": "CC-BY-4.0", "count": 10},
+    ],
     "portolan_registry:collection_count": 12,
     "portolan_registry:failure_reason": "HTTP 503",
 }
@@ -104,6 +107,12 @@ def test_registry_fields_are_kept():
     assert bologna.licenses == ("CC-BY-4.0", "ODbL-1.0")
     assert bologna.failure_reason == "HTTP 503"
     assert bologna.total_size_bytes is None
+
+
+@pytest.mark.parametrize("value", ["CC0-1.0", [None, "CC0-1.0", {"count": 1}, {"id": ""}], 3])
+def test_malformed_licenses_are_dropped(value):
+    (entry,) = parse_registry(registry({**ANNCSU, "portolan_registry:licenses": value}))
+    assert entry.licenses == ()
 
 
 def test_missing_fields_fall_back():

@@ -1,5 +1,5 @@
 ---
-source_sha256: 94b5670dbb61d8318491d41c7d4afb6f5066aa603ddabed7dc7ff5b46c0f87ba
+source_sha256: 115cc8642c594cc54cf32ec4d1353963aaf1cb30f814f394d24c36abc416e054
 ---
 
 <!-- vale off -->
@@ -168,6 +168,21 @@ Les tuiles d'une collection peuvent utiliser des SCR différents, comme deux zon
 
 Le VRT va dans le même dossier temporaire que les GeoPackages, et l'extension le supprime avec la dernière couche qui le lit. Un projet enregistré conserve les URL des COG et le découpage, et l'extension reconstruit le VRT à l'ouverture du projet.
 
+## Créditer les données
+
+Chaque couche ajoutée par l'extension porte son crédit dans **Propriétés de la couche > Métadonnées** : le titre, la description, la licence, l'éditeur et les liens vers la collection et la licence. L'éditeur est l'organisation qui a produit les données, car la plupart des catalogues enregistrés sont des miroirs hébergés par une autre organisation. L'extension utilise le texte de crédit du champ `attribution` de la collection lorsqu'il existe. Sinon, elle utilise les `providers` ayant le rôle `licensor`, puis `producer`. Lorsque la licence n'a pas de nom standard, le crédit donne le lien vers ses conditions.
+
+La décoration **Étiquette de copyright**, sous **Vue > Décorations**, et les mises en page lisent ce crédit. Dans une étiquette de mise en page, `[% array_to_string(map_credits('Map 1')) %]` affiche le crédit de chaque couche de **Map 1**. Dans la décoration, `[% array_to_string(array_distinct(array_filter(array_foreach(@map_layers, to_string(layer_property(@element, 'attribution'))), @element <> ''))) %]` montre le crédit de chaque couche de l'extension.
+
+**Copier la citation**, à la fin de **Détails**, copie l'éditeur, l'année, le titre et l'URL du jeu de données sous forme de texte. Lorsque la collection donne sa propre citation dans `sci:citation`, le bouton copie ce texte. Lorsque la collection ne donne pas sa date de publication dans `published`, la citation n'a pas d'année.
+
+Chaque couche enregistre aussi les fichiers qu'elle lit, dans deux propriétés personnalisées. Un script peut s'en servir pour savoir quelle version d'un jeu de données une carte affiche.
+
+| Propriété personnalisée | Valeur |
+|---|---|
+| `portolan/collection_url` | L'URL de la collection |
+| `portolan/source_files` | Une liste JSON avec un objet par fichier : `href`, l'identifiant de l'item dans `item`, `checksum`, `size` et `updated`. Un objet omet ce que le catalogue ne donne pas. Avec des tuiles d'image, la liste contient aussi un fichier que QGIS n'a pas pu ouvrir, et le journal donne son nom |
+
 ## Télécharger
 
 **Télécharger** sous **Ajouter à la carte** enregistre le nœud choisi et tout ce qui se trouve en dessous dans la zone d'intérêt, après avoir affiché le nombre de fichiers et la taille connue. Il laisse de côté chaque item dont l'emprise se trouve hors de la zone, et chaque item hors des **Dates des items** d'une collection d'items. Il indique combien il en a laissé de côté. Avec une emprise de la carte ou une zone, il enregistre chaque fichier GeoParquet en GeoPackage qui ne contient que les entités de la zone. Le GeoPackage prend le nom du fichier avec une extension `.gpkg`.
@@ -179,6 +194,38 @@ Une ressource GeoParquet partitionnée se télécharge sous la forme de chaque f
 La barre compte les octets téléchargés quand le catalogue donne la taille de chaque fichier, et sinon les fichiers. Elle montre le temps restant.
 
 L'extension enregistre chaque fichier dans le dossier que vous choisissez, au même chemin relatif que dans le catalogue, donc la copie s'ouvre comme un catalogue STAC local. Après chaque téléchargement, l'extension vérifie le fichier avec sa `file:checksum` quand le catalogue en donne une. Une seconde exécution ignore les fichiers déjà complets, donc elle reprend un téléchargement interrompu.
+
+## Utiliser le panneau Explorateur
+
+Le panneau **Explorateur** de QGIS a une entrée **Portolan**. Elle liste les éditeurs du registre. Ouvrez un éditeur pour voir son catalogue sous forme d'arborescence. Lorsque tous les enfants d'une collection sont des items, une seule entrée, telle que **240 fichiers**, les représente tous. Double-cliquez dessus pour ajouter les fichiers visibles à l'écran en une seule couche. L'infobulle d'une entrée donne son URL, que demandent les outils de traitement.
+
+Double-cliquez sur un jeu de données, ou faites-le glisser sur la carte, pour l'ajouter comme le fait **Voir sur la carte**. Un jeu de données sans PMTiles ni COG ajoute ses données complètes pour la zone visible à l'écran, ou les fichiers de ses items. Lorsque la carte ne montre aucune partie du jeu de données, il se charge en entier. La carte se déplace vers un jeu de données qu'elle ne montre pas, ou qui n'y est qu'un point. Un chargement de plus de 1 000 000 d'entités demande d'abord confirmation. La barre d'état de QGIS montre la progression. Les dates, la zone d'intérêt et le SQL de la fenêtre Portolan Registry ne s'appliquent pas ici.
+
+## Utiliser les outils de traitement
+
+Le groupe **Portolan** de la boîte à outils de traitements contient deux outils. Les deux fonctionnent dans les modèles, dans les traitements par lot, dans les scripts Python et dans `qgis_process`, et il n'est pas nécessaire d'ouvrir la fenêtre Portolan Registry. **URL de la collection** est l'adresse du fichier `collection.json`.
+
+**Charger une collection** (`portolan:loadcollection`) renvoie une collection en une seule couche. **Zone d'intérêt** limite le GeoParquet et les fichiers de tuiles d'image. QGIS lit les autres formats en entier. Lorsqu'une collection a plusieurs dates des mêmes tuiles, la couche garde la plus récente. Lorsqu'une collection a plusieurs fichiers d'un même format, par exemple un par État, l'outil charge le premier, et le journal donne son nom. Dans un modèle, désactivez **Ajouter la couche au projet** pour garder la couche pour l'étape suivante seulement. `qgis_process` supprime ses couches à la fin, donc utilisez-y cet outil dans un modèle qui enregistre un fichier.
+
+| Format | Numéro | Résultat |
+|---|---|---|
+| Automatique | 0 | Les données complètes, sinon les tuiles vectorielles ou le raster |
+| Tuiles vectorielles (PMTiles) | 1 | Une couche de tuiles vectorielles avec les styles de l'éditeur |
+| Raster (COG) | 2 | Une couche raster. Les images de plusieurs items forment une mosaïque |
+| GeoParquet | 3 | Une couche vectorielle copiée par DuckDB |
+| FlatGeobuf, GeoJSON, CSV | 4, 5, 6 | Une couche vectorielle, lue par HTTP |
+
+```python
+layer = processing.run(
+    "portolan:loadcollection",
+    {
+        "COLLECTION": "https://example.org/roads/collection.json",
+        "EXTENT": "11.2,11.4,44.4,44.6 [EPSG:4326]",
+    },
+)["OUTPUT"]
+```
+
+**Télécharger une collection** (`portolan:downloadcollection`) enregistre dans **Dossier** une collection et tout ce qu'elle contient, comme **Télécharger** dans la fenêtre. Ses sorties comptent les fichiers téléchargés, ignorés et en échec. Le journal donne la raison de chaque échec.
 
 ## Signaler un problème
 

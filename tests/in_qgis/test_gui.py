@@ -31,7 +31,9 @@ from portolan_registry_qgis import plugin as plugin_module
 from portolan_registry_qgis.core import facts as facts_module
 from portolan_registry_qgis.core import loadable, parquet_query
 from portolan_registry_qgis.core import stac as stac_module
+from portolan_registry_qgis.core.credits import Dataset, credit_of
 from portolan_registry_qgis.core.format import human_size
+from portolan_registry_qgis.core.scope import Everything
 from portolan_registry_qgis.core.stac import Asset, read_document
 from portolan_registry_qgis.gui import details as details_module
 from portolan_registry_qgis.gui import downloads as downloads_module
@@ -45,22 +47,23 @@ from portolan_registry_qgis.gui.details import SETTINGS_GROUP
 from portolan_registry_qgis.gui.scope import EVERYTHING, FROM_LAYER, MAP_VIEW
 from portolan_registry_qgis.gui.widgets import BADGE_ROLE, ON_MAP_ROLE, ROLE
 from portolan_registry_qgis.gui.window import RegistryWindow
-from portolan_registry_qgis.plugin import (
-    BROWSER_URL_SETTING,
-    REGISTRY_URL_SETTING,
-    TILE_SERVICE_SETTING,
-)
 from portolan_registry_qgis.qgis_io import layers as layer_io
 from portolan_registry_qgis.qgis_io import mosaic, network, parquet_layer
-from portolan_registry_qgis.qgis_io.canvas import PREVIEW_OF, PREVIEW_TITLE
+from portolan_registry_qgis.qgis_io.canvas import PREVIEW_OF, PREVIEW_TITLE, add_layers
 from portolan_registry_qgis.qgis_io.documents import DocumentCache
 from portolan_registry_qgis.qgis_io.downloader import DownloadJob
 from portolan_registry_qgis.qgis_io.items import find_items
 from portolan_registry_qgis.qgis_io.layers import PMTILES_PROPERTY
 from portolan_registry_qgis.qgis_io.log import Messages
+from portolan_registry_qgis.qgis_io.settings import (
+    BROWSER_URL_SETTING,
+    REGISTRY_URL_SETTING,
+    TILE_SERVICE_SETTING,
+)
 from portolan_registry_qgis.qgis_io.tileserver import TileServer, open_archive
+from tests.stac_builders import make_collection
 
-from .conftest import wait_for, write_tile_service
+from .conftest import slow_down, wait_for, write_tile_service
 
 _SECTIONS_GROUP = f"QgsCollapsibleGroupBox/{SETTINGS_GROUP}"
 
@@ -390,7 +393,9 @@ def test_add_csv_reads_its_header_off_the_main_thread(iface, server, catalog, mo
     tasks = tasks_module.TaskController(messages)
     loader = loading_module.Loader(None, iface, server, messages, tasks)
     href = f"{catalog['base']}/table/points.csv"
-    loader.add_asset(Asset("points", href, None, "text/csv", ("data",), None, None, "csv"))
+    document = read_document(make_collection("table"), f"{catalog['base']}/table/collection.json")
+    asset = Asset("points", href, None, "text/csv", ("data",), None, None, "csv")
+    loader.add_asset(Dataset(document, credit_of(document)), asset)
     wait_for(lambda: said, timeout=60)
     assert said[0].startswith("Added points.")
     assert on_main == [False]
@@ -480,6 +485,17 @@ def test_view_on_map_adds_the_tiles_and_load_full_data_the_parquet(iface, server
     window.disconnect_canvas()
 
 
+def test_a_copy_that_ends_after_the_window_leaves_no_file(iface, server, catalog, monkeypatch):
+    window = open_window(iface, server, catalog)
+    open_collection(window)
+    made = slow_down(monkeypatch, parquet_layer, "prepare")
+    window.details.load_button.click()
+    wait_for(lambda: made, timeout=60)
+    window.disconnect_canvas()
+    wait_for(lambda: not made[0].path.exists())
+    assert not QgsProject.instance().mapLayers()
+
+
 def add_whole(window, name):
     """Add the file in row ``name`` with Add selected."""
     window.details.assets.clearSelection()
@@ -508,6 +524,36 @@ def test_a_layer_outside_the_map_moves_the_map(iface, server, catalog):
     add_whole(window, "geojson")
     assert iface.canvas.extent() == before
     window.disconnect_canvas()
+
+
+def _memory_layer(wkt):
+    layer = QgsVectorLayer(f"{wkt.split('(')[0]}?crs=EPSG:4326", "added", "memory")
+    feature = QgsFeature()
+    feature.setGeometry(QgsGeometry.fromWkt(wkt))
+    layer.dataProvider().addFeatures([feature])
+    layer.updateExtents()
+    return layer
+
+
+@pytest.mark.parametrize(
+    ("wkt", "moves"),
+    [
+        # The town of Summerland on a map of the world was one dark pixel.
+        ("LineString(10 10, 10.2 10.2)", True),
+        ("LineString(10 10, 40 40)", False),
+        # A long, thin dataset is easy to see.
+        ("LineString(10 10, 60 10.2)", False),
+        # A marker shows a single point at each scale.
+        ("Point(10 10)", False),
+    ],
+)
+def test_the_map_moves_to_a_dataset_that_is_a_speck(iface, wkt, moves):
+    iface.canvas.setDestinationCrs(QgsCoordinateReferenceSystem("EPSG:4326"))
+    iface.canvas.setExtent(QgsRectangle(-180, -90, 180, 90))
+    layer = _memory_layer(wkt)
+    assert add_layers(iface.canvas, [layer]) is moves
+    assert (iface.canvas.extent().width() < 10) is moves
+    assert iface.canvas.extent().contains(layer.extent())
 
 
 def _points_without_tiles(catalog, **roles):
@@ -1882,6 +1928,9 @@ def test_saved_project_rebuilds_the_mosaic(iface, catalog, tmp_path, monkeypatch
     plugin.initGui()
     hrefs = [f"{catalog['base']}/tiles/{key}/{key}.tif" for key in ("a", "b")]
     layer = mosaic.build_mosaic(hrefs, "tiles")
+    metadata = layer.metadata()
+    metadata.setRights(["Tile Survey"])
+    layer.setMetadata(metadata)
     project = QgsProject.instance()
     project.addMapLayer(layer)
     first = Path(layer.source())
@@ -1894,6 +1943,7 @@ def test_saved_project_rebuilds_the_mosaic(iface, catalog, tmp_path, monkeypatch
     (restored,) = project.mapLayers().values()
     wait_for(lambda: not mosaic.needs_rebuild(restored) and restored.isValid(), timeout=60)
     assert mosaic.sources(restored) == hrefs
+    assert restored.metadata().rights() == ["Tile Survey"]
     assert Path(restored.source()).is_file()
     assert restored.width() == 164
     plugin.unload()
@@ -2018,13 +2068,41 @@ def test_the_thumbnail_shows_when_the_kinds_change(iface, server, catalog, monke
     window.disconnect_canvas()
 
 
+def test_a_search_for_tables_says_when_the_items_hold_cogs_only(iface, server, catalog):
+    window = open_item_files(iface, server, catalog)
+    loader = loading_module.Loader(window, iface, server, window.messages, window.tasks)
+    dataset = window.dataset(window.document)
+    listed: list[list[str] | None] = []
+    loader.list_item_files(window.document, Everything(), listed.append, tables=True)
+    wait_for(lambda: listed)
+    assert listed == [[]]
+    assert "has a GeoParquet file" in iface.bar.currentItem().text()
+    loader.list_item_files(window.document, Everything(), listed.append, tables=True)
+    window.tasks.stop()
+    wait_for(lambda: len(listed) == 2)
+    assert listed[1] is None
+    iface.bar.clearWidgets()
+    media = "application/vnd.apache.parquet"
+    glob = {"href": "./*/part.parquet", "type": media, "roles": ["data"]}
+    raw = network.fetch_json(window.document.href)
+    assert isinstance(raw, dict)
+    raw["assets"] = {"glob": glob}
+    document = read_document(raw, window.document.href)
+    (asset,) = document.assets
+    dataset = dataclasses.replace(dataset, document=document)
+    loader.add_parquet(dataset, asset, Everything(), parquet_layer.Limits())
+    wait_for(lambda: iface.bar.currentItem() and not window.tasks.is_busy())
+    assert "has a GeoParquet file" in iface.bar.currentItem().text()
+    window.disconnect_canvas()
+
+
 def test_the_sql_files_arrive_when_the_kinds_change(iface, server, catalog, monkeypatch):
     window = open_item_files(iface, server, catalog)
     pending = []
     monkeypatch.setattr(
         loading_module.Loader,
         "list_item_files",
-        lambda _self, _document, _scope, on_files, **_kwargs: pending.append(on_files),
+        lambda _self, _document, _scope, on_files, *, tables: pending.append((on_files, tables)),
     )
     given = []
     monkeypatch.setattr(
@@ -2035,8 +2113,38 @@ def test_the_sql_files_arrive_when_the_kinds_change(iface, server, catalog, monk
     assert len(pending) == 1
     # The window marks the GeoParquet kinds in a copy while the walk runs.
     monkeypatch.setattr(window, "_document", dataclasses.replace(window.document))
-    pending[0](["https://example.com/a.parquet"])
+    on_files, tables = pending[0]
+    # An item with a COG gives its GeoParquet file too.
+    assert tables
+    on_files(["https://example.com/a.parquet"])
     assert given == [["https://example.com/a.parquet"]]
+    window.disconnect_canvas()
+
+
+def test_a_search_for_files_that_ends_after_the_area_changed_runs_again(
+    iface, server, catalog, monkeypatch
+):
+    window = open_item_files(iface, server, catalog)
+    tab = window.details.sql_tab
+    window.details.scope_picker.choose(EVERYTHING)
+    pending, given, asked = [], [], []
+    monkeypatch.setattr(
+        loading_module.Loader,
+        "list_item_files",
+        lambda _self, _document, _scope, on_files, *, tables: pending.append(on_files),
+    )
+    monkeypatch.setattr(tab, "set_item_files", lambda asset, hrefs: given.append(hrefs))
+    asset = next(asset for asset in window.document.assets if asset.format == "parquet")
+    tab.files_needed.emit(asset)
+    window.details.scope_picker.choose(MAP_VIEW)
+    monkeypatch.setattr(tab, "scope_changed", lambda: asked.append(True))
+    pending[0](["https://example.com/a.parquet"])
+    assert given == []
+    assert asked == [True]
+    # Cancel gives no list. The search then stays stopped.
+    pending[0](None)
+    assert given == [None]
+    assert asked == [True]
     window.disconnect_canvas()
 
 
@@ -2221,4 +2329,28 @@ def test_an_index_that_the_kinds_reveal_lists_the_items(
     details.apply_kinds(marked, probing=False)
     assert not details.dates_row.isHidden()
     wait_for(lambda: rows(details.assets)[-2:] == [ROW_A, ROW_B])
+    window.disconnect_canvas()
+
+
+def test_the_window_says_when_the_map_does_not_fit_the_file(
+    iface, server, catalog, monkeypatch, asked
+):
+    monkeypatch.setattr(parquet_layer, "file_bbox", lambda *_args: None)
+    window = open_window(iface, server, catalog)
+    open_collection(window)
+    iface.canvas.setExtent(QgsRectangle(11, 44, 12, 45))
+    window.details.scope_picker.choose(MAP_VIEW)
+
+    def notices():
+        texts = [item.text() for item in iface.bar.items()]
+        return len([text for text in texts if "does not fit the CRS" in text])
+
+    window.details.load_button.click()
+    wait_for(lambda: QgsProject.instance().mapLayers(), timeout=60)
+    assert notices() == 1
+    iface.bar.clearWidgets()
+    window.details.download_all.trigger()
+    wait_for(lambda: any("Wrote 200" in item.text() for item in iface.bar.items()), timeout=60)
+    assert notices() == 1
+    assert asked
     window.disconnect_canvas()

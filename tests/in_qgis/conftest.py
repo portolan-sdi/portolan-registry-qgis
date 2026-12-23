@@ -18,6 +18,7 @@ import time
 import uuid
 from http.server import SimpleHTTPRequestHandler
 from pathlib import Path
+from types import FrameType
 from typing import Any
 
 import pytest
@@ -29,6 +30,8 @@ from qgis.core import QgsApplication, QgsCoordinateReferenceSystem, QgsProject, 
 from qgis.gui import QgsMapCanvas, QgsMessageBar
 from qgis.PyQt.QtWidgets import QMainWindow
 
+from portolan_registry_qgis.core.provenance import SourceFile
+from portolan_registry_qgis.qgis_io.credit import FILES_PROPERTY
 from tests.index_file import Entry, write_index
 from tests.loopback import base_url, serve
 from tests.points import write_points
@@ -109,7 +112,7 @@ def no_bookmarks():
 @pytest.fixture(autouse=True)
 def no_tile_service():
     """Turn the tile service off, so no test reads the live service unless it sets one."""
-    from portolan_registry_qgis.plugin import TILE_SERVICE_SETTING
+    from portolan_registry_qgis.qgis_io.settings import TILE_SERVICE_SETTING
 
     QgsSettings().setValue(TILE_SERVICE_SETTING, "")
     yield
@@ -150,9 +153,59 @@ def qgis_app():
     # Widgets that outlive the application crash the final garbage
     # collection, so collect them while Qt still exists.
     QgsProject.instance().clear()
+    # QGIS 3.34 leaks the error of a failed Processing tool, with the frame of its test.
+    # A raster layer in that frame would outlive GDAL and crash the interpreter.
+    for item in gc.get_objects():
+        if isinstance(item, FrameType) and item.f_code.co_name.startswith("test_"):
+            item.clear()
     gc.collect()
     app.processEvents()
     app.exitQgis()
+
+
+PARQUET = "application/vnd.apache.parquet"
+PMTILES = "application/vnd.pmtiles"
+COG = "image/tiff; application=geotiff; profile=cloud-optimized"
+CSV = "text/csv"
+BOX = (11.0, 44.0, 13.0, 45.0)
+
+
+def data(href, media=PARQUET, role="data", **fields):
+    """Return a STAC asset."""
+    return {"href": href, "type": media, "roles": [role], **fields}
+
+
+def publish(catalog, name, items=(), gone=(), **fields):
+    """Write a collection and its ``items`` into a folder ``name``, and return its URL.
+
+    ``gone`` holds the hrefs of linked items that do not exist.
+    """
+    folder = catalog["root"] / name
+    folder.mkdir(exist_ok=True)
+    for item in items:
+        (folder / f"{item['id']}.json").write_text(json.dumps(item))
+    links = [*(f"./{item['id']}.json" for item in items), *gone]
+    (folder / "collection.json").write_text(json.dumps(make_collection(name, links, **fields)))
+    return f"{catalog['base']}/{name}/collection.json"
+
+
+def files_of(layer):
+    """Return the source files that the plugin recorded on ``layer``."""
+    return [SourceFile(**row) for row in json.loads(layer.customProperty(FILES_PROPERTY))]
+
+
+def slow_down(monkeypatch, module, name):
+    """Make the function ``name`` return half a second after its work, and return its results."""
+    results = []
+    work = getattr(module, name)
+
+    def slow(*args, **kwargs):
+        results.append(work(*args, **kwargs))
+        time.sleep(0.5)
+        return results[-1]
+
+    monkeypatch.setattr(module, name, slow)
+    return results
 
 
 def wait_for(predicate, timeout=30.0):
@@ -182,6 +235,7 @@ class FakeIface:
         self.bar = QgsMessageBar()
         self.menu = []
         self.toolbar = []
+        self.drop_handlers = []
 
     def mainWindow(self):
         return self.window
@@ -191,6 +245,12 @@ class FakeIface:
 
     def messageBar(self):
         return self.bar
+
+    def registerCustomDropHandler(self, handler):
+        self.drop_handlers.append(handler)
+
+    def unregisterCustomDropHandler(self, handler):
+        self.drop_handlers.remove(handler)
 
     def addPluginToWebMenu(self, _menu, action):
         self.menu.append(action)
@@ -319,6 +379,7 @@ def _tiles(root: Path) -> None:
         title="Test tiles",
         description="Two COG items.",
         license="CC-BY-4.0",
+        providers=[{"name": "Tile Survey", "roles": ["licensor"]}],
         extent={
             "spatial": {"bbox": [[11.0, 44.0, 12.64, 44.64]]},
             "temporal": {"interval": [[None, None]]},
@@ -686,6 +747,10 @@ def _build(root: Path) -> dict:
         title="Test points",
         description="Points along a line near Bologna.",
         license="CC-BY-4.0",
+        providers=[
+            {"name": "Mirror Inc", "roles": ["host"]},
+            {"name": "City of Bologna", "roles": ["producer"]},
+        ],
         extent={
             "spatial": {"bbox": [[11.0, 44.0, 13.0, 45.0]]},
             "temporal": {"interval": [[None, None]]},

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import dataclasses
 import html
 
 import pytest
@@ -101,6 +102,29 @@ def test_add_to_map_has_a_load_tab_and_an_sql_tab(iface, server, catalog):
     assert details.sql_tab.columns.checkedItems() == POINT_COLUMNS
     QApplication.processEvents()
     assert details.sql_tab.columns.lineEdit().text() == "5 of 5 columns"
+    window.disconnect_canvas()
+
+
+def test_a_listing_of_another_file_leaves_the_status(iface, server, catalog, monkeypatch):
+    window, tab = open_sql(iface, server, catalog)
+    asset = tab.asset()
+    before = tab.status.text()
+    tab.set_item_files(dataclasses.replace(asset, href="https://x.test/*.parquet"), [])
+    assert tab.status.text() == before
+    # The chosen file waits for its own listing.
+    needed: list[str] = []
+    tab.files_needed.connect(lambda wanted: needed.append(wanted.href))
+    url = "https://x.test/*/a.parquet"
+    glob = dataclasses.replace(asset, href=url, glob=url)
+    monkeypatch.setattr(tab, "asset", lambda: glob)
+    monkeypatch.setattr(tab, "isVisible", lambda: True)
+    tab.set_item_files(asset, [])
+    assert needed == [glob.href]
+    monkeypatch.undo()
+    tab.set_item_files(asset, None)
+    assert "The search for the files stopped" in tab.status.text()
+    tab.set_item_files(asset, [])
+    assert "No item in the area" in tab.status.text()
     window.disconnect_canvas()
 
 

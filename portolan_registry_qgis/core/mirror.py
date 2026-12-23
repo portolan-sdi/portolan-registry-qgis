@@ -69,13 +69,15 @@ class UnresolvedHrefError(ValueError):
 
 @dataclass(frozen=True)
 class IndexContext:
-    """What resolves the rows of an index: item URLs by ID, the nesting, and band names."""
+    """What resolves the rows of an index: item URLs by ID, the nesting, band names, and schemes."""
 
     items: Mapping[str, str] = field(default_factory=dict)
     # True when the index document links sub-catalogs, so a row needs an item URL.
     nested: bool = False
     # The band names of each asset key.
     names: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    # The ``storage:schemes`` that resolve the ``s3://`` hrefs of the rows.
+    schemes: Mapping[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -329,7 +331,7 @@ def index_context(
     if document is None:
         return IndexContext(names=names or {})
     bands = names if names is not None else band_names(document)
-    return IndexContext(item_documents(document), nested_items(document), bands)
+    return IndexContext(item_documents(document), nested_items(document), bands, document.storage)
 
 
 def mirror_files(
@@ -403,7 +405,10 @@ def row_file(
     base = self_href(_json(links), url)
     if base is None and item_id is not None:
         base = context.items.get(str(item_id))
-    raw = {"assets": _json(assets)}
+    raw = {
+        "assets": _json(assets),
+        "storage:schemes": dict(context.schemes),
+    }  # i18n: skip - a STAC key
     href = item_href(assets_of(raw, base or url), context.names)
     if href is None:
         return None

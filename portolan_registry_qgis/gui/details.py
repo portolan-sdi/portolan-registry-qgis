@@ -54,7 +54,14 @@ from portolan_registry_qgis.core.loadable import (
 )
 from portolan_registry_qgis.core.query import Query, load_text
 from portolan_registry_qgis.core.scope import Everything, Scope
-from portolan_registry_qgis.core.stac import Asset, Column, Document, Loadable, Node
+from portolan_registry_qgis.core.stac import (
+    Asset,
+    Column,
+    Document,
+    Loadable,
+    Node,
+    with_schemes,
+)
 from portolan_registry_qgis.core.style import archive_urls
 from portolan_registry_qgis.gui import widgets
 from portolan_registry_qgis.gui.dates import DatesButton
@@ -799,7 +806,11 @@ class DetailsPanel(QScrollArea):
         def opened(item: object, _error: BaseException | None) -> None:
             if not self._shows(document) or shown != self._shown:
                 return
-            read = with_index_globs(item, globs) if isinstance(item, Document) else None
+            read = (
+                with_schemes(with_index_globs(item, globs), document.storage)
+                if isinstance(item, Document)
+                else None
+            )
             found = item_file(read) if read is not None else None
             outside = read is not None and not in_range(read.start, read.end, self._dates)
             if found is None or found.asset is None or outside:

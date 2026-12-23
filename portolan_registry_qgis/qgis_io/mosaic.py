@@ -11,7 +11,7 @@ import uuid
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from osgeo import gdal, ogr
 from qgis.core import QgsProviderRegistry, QgsRasterLayer
@@ -23,7 +23,7 @@ from portolan_registry_qgis.core.dates import in_range
 from portolan_registry_qgis.core.download import Walk, walk
 from portolan_registry_qgis.core.i18n import _, ngettext, number
 from portolan_registry_qgis.core.loadable import index_globs, with_index_globs
-from portolan_registry_qgis.core.stac import read_fetched
+from portolan_registry_qgis.core.stac import read_fetched, with_schemes
 from portolan_registry_qgis.qgis_io import parquet_layer
 from portolan_registry_qgis.qgis_io.layers import (
     LayerError,
@@ -37,7 +37,7 @@ from portolan_registry_qgis.qgis_io.log import log
 from portolan_registry_qgis.qgis_io.network import run_task
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
     from concurrent.futures import Executor
 
     from qgis.core import QgsTask
@@ -74,8 +74,9 @@ def item_files_in(
     The stac-geoparquet files of items answer through DuckDB when they can.
     Else the function walks the items at any depth. Safe off the main thread.
     """
-    names, globs = _start_context(collection, fetch_json)
-    indexes = mirrors.mirror_hrefs(with_index_globs(collection, globs))
+    context = _start_context(collection, fetch_json)
+    start = with_schemes(collection, context.schemes)
+    indexes = mirrors.mirror_hrefs(with_index_globs(start, context.globs))
     if indexes and parquet_query.duckdb_status()[0]:
         import duckdb
 
@@ -83,9 +84,9 @@ def item_files_in(
         try:
             con = parquet_query.connection(parquet_layer.extension_directory())
             found: list[mirrors.ItemFile] = []
-            context = mirrors.index_context(collection, names)
+            rows = mirrors.index_context(start, context.names)
             for url in indexes:
-                found += mirrors.listed_files(con, [url], wanted, cancelled, context)
+                found += mirrors.listed_files(con, [url], wanted, cancelled, rows)
             return _once(found)
         except (duckdb.Error, OSError, ValueError) as error:
             if cancelled is not None and cancelled():
@@ -96,7 +97,7 @@ def item_files_in(
                 )
             )
     how = Walk(MAX_DOCUMENTS, cancelled, executor)
-    return walked_files(collection.href, wanted, fetch_json, how, (names, globs))
+    return walked_files(collection.href, wanted, fetch_json, how, context)
 
 
 def _once(files: list[mirrors.ItemFile]) -> list[mirrors.ItemFile]:
@@ -107,22 +108,40 @@ def _once(files: list[mirrors.ItemFile]) -> list[mirrors.ItemFile]:
     return list(first.values())
 
 
-def _start_context(
-    document: Document, fetch_json: FetchJson
-) -> tuple[dict[str, tuple[str, ...]], tuple[str, ...]]:
-    """Return the band names and the index globs of ``document``, or of an item's collection."""
+class StartContext(NamedTuple):
+    """The band names, the index globs, and the storage schemes that the start of a walk takes."""
+
+    names: dict[str, tuple[str, ...]]
+    globs: tuple[str, ...]
+    schemes: Mapping[str, Any]
+
+
+def _start_context(document: Document, fetch_json: FetchJson) -> StartContext:
+    """Return the context of ``document``, or of an item's collection."""
     names = mirrors.band_names(document)
     if document.kind != "item":
-        return names, index_globs(document)
+        return StartContext(names, index_globs(document), {})
     link = next((link for link in document.links if link.rel == "collection"), None)
     if link is None:
-        return names, ()
+        return StartContext(names, (), {})
     try:
         collection = read_fetched(fetch_json(link.href), link.href)
     except (OSError, ValueError) as error:
         log(_("Could not read {url}: {error}").format(url=link.href, error=error))
-        return names, ()
-    return names or mirrors.band_names(collection), index_globs(collection)
+        return StartContext(names, (), {})
+    return StartContext(
+        names or mirrors.band_names(collection), index_globs(collection), collection.storage
+    )
+
+
+def _parent_schemes(
+    document: Document, schemes: Mapping[str, Mapping[str, Any]]
+) -> Mapping[str, Any] | None:
+    """Return the storage schemes of the walked parent of ``document``, or None."""
+    for link in document.links:
+        if link.rel in ("collection", "parent") and link.href in schemes:
+            return schemes[link.href]
+    return None
 
 
 @dataclass
@@ -135,6 +154,18 @@ class _Walked:
     unknown: dict[str, list[str]] = field(default_factory=dict)
     bands: dict[str, tuple[str, ...]] = field(default_factory=dict)
     globs: dict[str, None] = field(default_factory=dict)
+    # The storage schemes of each walked catalog and collection, with those of its parents.
+    schemes: dict[str, Mapping[str, Any]] = field(default_factory=dict)
+    # The storage schemes that the start takes from its collection.
+    root: Mapping[str, Any] = field(default_factory=dict)
+
+    def inherit(self, document: Document) -> Document:
+        """Return ``document`` with the storage schemes of its walked parent, else of the start."""
+        inherited = _parent_schemes(document, self.schemes)
+        found = with_schemes(document, self.root if inherited is None else inherited)
+        if found.kind != "item":
+            self.schemes[found.href] = found.storage
+        return found
 
     def add(self, document: Document, wanted: Wanted) -> None:
         """Keep the file of ``document`` when it is a ``wanted`` item."""
@@ -166,27 +197,28 @@ def walked_files(
     wanted: Wanted,
     fetch_json: FetchJson,
     how: Walk | None = None,
-    start_context: tuple[dict[str, tuple[str, ...]], tuple[str, ...]] | None = None,
+    start_context: StartContext | None = None,
 ) -> list[mirrors.ItemFile]:
     """Read every item below ``start`` and return the files of the ``wanted`` ones, once each.
 
     An item whose file is a stac-geoparquet index of items gives the files of its rows.
-    ``start_context`` gives the band names and the index globs of ``start``, when known.
+    ``start_context`` is the context of ``start``, when known.
     """
     how = how or Walk(MAX_DOCUMENTS)
     cancelled = how.cancelled
     failures: list[tuple[str, str]] = []
     walked = _Walked()
     documents = walk(fetch_json, start, failures, how)
-    for count, document in enumerate(documents):
+    for count, read in enumerate(documents):
         if count == 0:
-            # An item at ``start`` takes the band names and the index globs of its collection.
-            names, globs = start_context or _start_context(document, fetch_json)
-            walked.globs.update(dict.fromkeys(globs))
+            # An item at ``start`` takes the context of its collection.
+            context = start_context or _start_context(read, fetch_json)
+            walked.globs.update(dict.fromkeys(context.globs))
+            walked.root = context.schemes
+            walked.bands.update(context.names)
         else:
-            names = dict(document.item_bands)
-        walked.bands.update(names)
-        walked.add(document, wanted)
+            walked.bands.update(dict(read.item_bands))
+        walked.add(walked.inherit(read), wanted)
     if failures:
         log(
             ngettext(
@@ -210,8 +242,9 @@ def walked_files(
     urls = list(dict.fromkeys([*walked.indexes, *among]))
     kept = [file for file in files if file.href not in set(urls)]
     if urls and not (cancelled is not None and cancelled()):
-        context = mirrors.IndexContext(names=walked.bands)
-        kept += _index_rows(con, urls, wanted, cancelled, context)
+        schemes = walked.schemes.get(start, walked.root)
+        rows = mirrors.IndexContext(names=walked.bands, schemes=schemes)
+        kept += _index_rows(con, urls, wanted, cancelled, rows)
     return _once(kept)
 
 

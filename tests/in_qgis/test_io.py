@@ -1333,6 +1333,17 @@ def test_walked_indexes_keep_the_files_when_duckdb_fails(catalog, monkeypatch):
     assert mosaic.walked_files(href, Wanted(Everything()), fetch_json) == []
 
 
+def test_walked_items_take_the_storage_schemes_of_their_collection(catalog):
+    href = f"{catalog['base']}/stored/collection.json"
+    stored = read_document(fetch_json(href), href)
+    files = mosaic.item_files_in(stored, Wanted(Everything()), fetch_json)
+    assert sorted(file.href for file in files) == [_tile(catalog, "a"), _tile(catalog, "b")]
+    # An item at the start takes the schemes of its collection too.
+    item_href = f"{catalog['base']}/stored/a/a.json"
+    walked = mosaic.walked_files(item_href, Wanted(Everything()), fetch_json)
+    assert [file.href for file in walked] == [_tile(catalog, "a")]
+
+
 def test_an_item_at_the_start_reads_its_collection_once(catalog, monkeypatch):
     monkeypatch.setattr(parquet_query, "duckdb_status", lambda: (False, None))
     reads = []

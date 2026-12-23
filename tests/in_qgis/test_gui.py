@@ -2050,3 +2050,18 @@ def test_the_item_rows_fill_when_the_kinds_change(iface, server, catalog, monkey
     wait_for(lambda: hasattr(asset_row(window, "a").data(0, ROLE), "asset"))
     assert hasattr(asset_row(window, "b").data(0, ROLE), "asset")
     window.disconnect_canvas()
+
+
+def test_an_item_takes_the_storage_schemes_of_its_collection(iface, server, catalog):
+    window = open_window(iface, server, catalog)
+    base = catalog["base"]
+    # The tree has no current row, so the window shows the chosen document.
+    window.catalog_tree.node_chosen.emit(f"{base}/stored/a/a.json", "a", None)
+    wait_for(lambda: window.document is not None and window.document.id == "a")
+    (image,) = window.document.assets
+    assert image.href == f"{base}/tiles/a/a.tif"
+    window.catalog_tree.node_chosen.emit(f"{base}/stored/collection.json", "Stored tiles", None)
+    wait_for(lambda: window.document is not None and window.document.id == "stored")
+    wait_for(lambda: hasattr(asset_row(window, "b").data(0, ROLE), "asset"))
+    assert asset_row(window, "b").data(0, ROLE).href == f"{base}/tiles/b/b.tif"
+    window.disconnect_canvas()

@@ -48,7 +48,7 @@ from portolan_registry_qgis.core.scope import (
     clip_wkt,
     intersects,
 )
-from portolan_registry_qgis.core.stac import Asset, Document
+from portolan_registry_qgis.core.stac import Asset, Document, storage_parent, with_schemes
 from portolan_registry_qgis.core.style import archive_urls
 from portolan_registry_qgis.gui.catalog_tree import CatalogTree
 from portolan_registry_qgis.gui.details import SETTINGS_GROUP, DetailsPanel
@@ -424,7 +424,18 @@ class RegistryWindow(QDialog):
             if not isinstance(document, Document):
                 self.details.show_failure(title, href, error)
                 return
-            self.show_document(document)
+            parent = storage_parent(document)
+            if parent is None:
+                self.show_document(document)
+                return
+
+            def with_parent(read: object, _error: BaseException | None) -> None:
+                # The item's s3:// hrefs can use the storage schemes of its collection.
+                if tree.currentItem() is item:
+                    schemes = read.storage if isinstance(read, Document) else {}
+                    self.show_document(with_schemes(document, schemes))
+
+            self._documents.open(parent, with_parent, quiet=True)
 
         self._documents.open(href, opened)
 

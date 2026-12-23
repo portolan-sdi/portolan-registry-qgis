@@ -19,11 +19,12 @@ from portolan_registry_qgis.core.hrefs import (
     folder_name,
     is_glob,
     is_http_url,
+    scheme_https,
 )
 from portolan_registry_qgis.core.i18n import _
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Mapping
     from datetime import datetime
 
 Bbox = tuple[float, float, float, float]
@@ -133,6 +134,11 @@ class Asset:
     described: bool = False
     # The ``eo:common_name`` of each band, such as ``("red",)``.
     bands: tuple[str, ...] = ()
+    # The absolute ``s3://`` href and glob, before a storage scheme gave their HTTPS form.
+    source: str | None = None
+    source_glob: str | None = None
+    # The ``storage:refs`` of the asset.
+    refs: tuple[str, ...] = ()
 
     @property
     def read_url(self) -> str | None:
@@ -211,6 +217,8 @@ class Document:
     columns: tuple[Column, ...] = ()
     # The band names of the collection's ``item_assets``, by asset key.
     item_bands: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    # The ``storage:schemes`` that resolve the ``s3://`` hrefs of the assets.
+    storage: Mapping[str, Any] = field(default_factory=dict, compare=False)
 
     @property
     def styles(self) -> tuple[Asset, ...]:
@@ -595,6 +603,17 @@ def _asset(
     )
 
 
+def _s3_source(href: object, base: str) -> str | None:
+    """Return ``href`` as an absolute ``s3://`` URL, or None for any other href."""
+    if not isinstance(href, str) or not href:
+        return None
+    try:
+        resolved = absolute_href(href, base)
+    except ValueError:
+        return None
+    return resolved if resolved.startswith("s3://") else None
+
+
 def storage_schemes(document: dict[str, Any]) -> dict[str, Any]:
     """Return the ``storage:schemes`` of a document, or of an item's properties."""
     schemes = document.get("storage:schemes")  # i18n: skip - a STAC key
@@ -632,8 +651,11 @@ def with_partitions(
     glob = _glob_of(document, base, storage_schemes(document))
     if glob is None:
         return assets
+    source_glob = _s3_source(document.get("partition:glob"), base)  # i18n: skip - a STAC key
     fixed = tuple(
-        replace(asset, glob=glob) if asset.glob and asset.read_url is None else asset
+        replace(asset, glob=glob, source_glob=source_glob)
+        if asset.glob and asset.read_url is None
+        else asset
         for asset in assets
     )
     if any(asset.format == "parquet" for asset in only_data(fixed)):
@@ -652,6 +674,8 @@ def with_partitions(
         glob=glob,
         index=is_item_index(shared),
         described=isinstance(shared, list) and bool(shared),
+        source_glob=source_glob,
+        refs=_refs(document),
     )
     return (*fixed, partitions)
 
@@ -680,8 +704,71 @@ def assets_of(document: dict[str, Any], base: str) -> tuple[Asset, ...]:
             href = asset_href(raw["href"], base, _account(raw, item_account), schemes, _refs(raw))
         except ValueError:
             continue
-        assets.append(_asset(key, raw, href, shared_columns, _glob_of(raw, base, schemes)))
+        asset = _asset(key, raw, href, shared_columns, _glob_of(raw, base, schemes))
+        source = _s3_source(raw["href"], base)
+        assets.append(
+            replace(
+                asset,
+                source=source,
+                source_glob=_s3_source(raw.get("partition:glob"), base),  # i18n: skip - a STAC key
+                refs=_refs(raw),
+            )
+            if source is not None or asset.glob is not None
+            else asset
+        )
     return tuple(assets)
+
+
+def _scheme_url(
+    source: str | None, schemes: Mapping[str, Any], refs: tuple[str, ...]
+) -> str | None:
+    """Return the HTTPS URL of an ``s3://`` ``source`` at its scheme's endpoint, or None."""
+    return scheme_https(source, schemes, refs) if source is not None else None
+
+
+def _with_scheme(asset: Asset, schemes: Mapping[str, Any]) -> Asset:
+    """Return ``asset`` with its ``s3://`` href and glob at the endpoints of ``schemes``."""
+    href = _scheme_url(asset.source, schemes, asset.refs) or asset.href
+    glob = asset.glob
+    if asset.source_glob is not None:
+        glob = _scheme_url(asset.source_glob, schemes, asset.refs) or glob
+        if asset.source is None and asset.href == asset.glob and glob is not None:
+            # The asset that reads a collection's glob has the glob as its href.
+            href = glob
+    elif asset.glob is not None and asset.glob == asset.href:
+        glob = href
+    if (href, glob) == (asset.href, asset.glob):
+        return asset
+    return replace(asset, href=href, glob=glob)
+
+
+def storage_parent(document: Document) -> str | None:
+    """Return the collection, else the parent, whose storage schemes an item's ``s3://`` hrefs need.
+
+    None for a catalog, a collection, or an item without an ``s3://`` asset.
+    """
+    if document.kind != "item" or not any(a.source or a.source_glob for a in document.assets):
+        return None
+    for rel in ("collection", "parent"):
+        link = next((link for link in document.links if link.rel == rel), None)
+        if link is not None:
+            return link.href
+    return None
+
+
+def with_schemes(document: Document, inherited: Mapping[str, Any]) -> Document:
+    """Return ``document`` with the ``storage:schemes`` of its parent, ``inherited``, added.
+
+    The document's own schemes come first. The ``s3://`` hrefs resolve again.
+    """
+    if not inherited:
+        return document
+    schemes = {
+        **document.storage,
+        **{k: v for k, v in inherited.items() if k not in document.storage},
+    }
+    assets = tuple(_with_scheme(asset, schemes) for asset in document.assets)
+    return replace(document, assets=assets, storage=schemes)
 
 
 def pmtiles_links(links: tuple[Link, ...]) -> tuple[PmtilesLink, ...]:
@@ -790,4 +877,5 @@ def read_document(document: object, href: str, base: str | None = None) -> Docum
         end=end,
         columns=columns_of(document),
         item_bands=item_bands(document),
+        storage=storage_schemes(document),
     )

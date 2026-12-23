@@ -14,6 +14,7 @@ from portolan_registry_qgis.core.geoparquet import plan_read
 from portolan_registry_qgis.core.scope import Everything, MapView, Wanted
 from portolan_registry_qgis.core.stac import Asset, read_document
 from tests.loopback import base_url, serve
+from tests.stac_builders import make_collection
 from tests.tiles import EAST_AREA, TRIANGLE, WEST_VIEW
 
 BASE = "https://x.test/tiles"
@@ -272,6 +273,38 @@ def test_a_nested_mirror_needs_an_item_url_for_a_relative_href(con, served):
     linked = _linking(served, YEAR_CATALOG, ITEM_A)
     files = mirror.mirror_files(con, url, Wanted(Everything()), document=linked)
     assert [file.href for file in files] == [f"{served}/a/a.tif", f"{served}/b/b.tif"]
+
+
+def test_row_file_takes_the_storage_schemes_of_the_index():
+    assets = json.dumps(
+        {
+            "image": {
+                "href": "s3://tge-labs/s2/a.tif",
+                "type": COG,
+                "roles": ["data"],
+                "storage:refs": ["source-coop"],
+            }
+        }
+    )
+    row = (11.0, 44.0, 11.64, 44.64, None, None, assets, "[]", "a")
+    schemes = {
+        "source-coop": {
+            "type": "custom-s3",
+            "platform": "https://data.source.coop",
+            "bucket": "tge-labs",
+        }
+    }
+    url = f"{BASE}/items.parquet"
+    found = mirror.row_file(row, url, Everything(), mirror.IndexContext(schemes=schemes))
+    assert found is not None
+    assert found.href == "https://data.source.coop/tge-labs/s2/a.tif"
+    plain = mirror.row_file(row, url, Everything())
+    assert plain is not None
+    assert plain.href == "https://tge-labs.s3.amazonaws.com/s2/a.tif"
+    collection = read_document(
+        {**make_collection("c"), "storage:schemes": schemes}, f"{BASE}/collection.json"
+    )
+    assert mirror.index_context(collection).schemes == schemes
 
 
 def test_row_file_of_a_nested_item_with_an_absolute_href():

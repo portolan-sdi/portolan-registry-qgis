@@ -247,6 +247,20 @@ TILES = {"a": (11.0, 44.64), "b": (12.0, 44.64)}
 TILE_DATES = {"a": "2026-01-01T00:00:00Z", "b": "2020-01-01T00:00:00Z"}
 
 
+def _tile_item(key: str, assets: dict[str, Any]) -> dict[str, Any]:
+    """Return the item of the tile ``key``, in its collection's folder."""
+    west, north = TILES[key]
+    bbox = [west, north - 0.64, west + 0.64, north]
+    return make_item(
+        key,
+        bbox,
+        [{"rel": "collection", "href": "../collection.json"}],
+        geometry=box_polygon(bbox),
+        properties={"datetime": TILE_DATES[key]},
+        assets=assets,
+    )
+
+
 def _tiles(root: Path) -> None:
     """Write a collection of two COG items and its stac-geoparquet mirror.
 
@@ -261,13 +275,9 @@ def _tiles(root: Path) -> None:
         (folder / key).mkdir(parents=True)
         _raster(folder / key / f"{key}.tif", west, north, 50 + index * 100)
         bbox = [west, north - 0.64, west + 0.64, north]
-        item = make_item(
+        item = _tile_item(
             key,
-            bbox,
-            [{"rel": "collection", "href": "../collection.json"}],
-            geometry=box_polygon(bbox),
-            properties={"datetime": TILE_DATES[key]},
-            assets={
+            {
                 "thumbnail": {
                     "href": "../../logo.png",
                     "type": "image/png",
@@ -698,6 +708,43 @@ def _build(root: Path) -> dict:
     return {}
 
 
+def _stored(root: Path, base: str) -> None:
+    """Write a collection whose items name the tile COGs as ``s3://tiles/`` hrefs.
+
+    Only the collection gives the ``storage:schemes`` entry, whose endpoint is
+    the loopback server. Without it, the hrefs fall back to the AWS host.
+    """
+    folder = root / "stored"
+    for key in TILES:
+        (folder / key).mkdir(parents=True)
+        item = _tile_item(
+            key,
+            {
+                "image": {
+                    "href": f"s3://tiles/{key}/{key}.tif",
+                    "type": "image/tiff; application=geotiff; profile=cloud-optimized",
+                    "roles": ["data"],
+                    "storage:refs": ["loopback"],
+                }
+            },
+        )
+        (folder / key / f"{key}.json").write_text(json.dumps(item))
+    schemes: dict[str, Any] = {"loopback": {"type": "custom-s3", "platform": base}}
+    collection = make_collection(
+        "stored",
+        [f"./{key}/{key}.json" for key in TILES],
+        title="Stored tiles",
+        description="Tiles at an S3 endpoint that the collection names.",
+        license="CC0-1.0",
+        extent={
+            "spatial": {"bbox": [[11.0, 44.0, 12.64, 44.64]]},
+            "temporal": {"interval": [[None, None]]},
+        },
+    )
+    collection["storage:schemes"] = schemes
+    (folder / "collection.json").write_text(json.dumps(collection))
+
+
 def _search_catalog(root: Path, base: str) -> None:
     """Write a catalog with a collection two levels down, its index, and three registries.
 
@@ -844,6 +891,7 @@ def catalog(tmp_path_factory):
         base = base_url(server)
         _registries(root, base)
         _search_catalog(root, base)
+        _stored(root, base)
         yield {
             "url": f"{base}/catalog.json",
             "base": base,

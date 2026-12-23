@@ -719,10 +719,10 @@ def test_a_storage_scheme_resolves_the_collection_glob():
     assert asset.index
 
 
-def test_a_storage_scheme_resolves_an_asset_href_and_glob():
-    item = make_item(
+def _storage_item(**properties):
+    return make_item(
         "a",
-        properties={"datetime": None, "storage:schemes": SOURCE_COOP_SCHEMES},
+        properties={"datetime": None, **properties},
         assets={
             "image": {
                 "href": "s3://tge-labs/s2/a.tif",
@@ -738,11 +738,90 @@ def test_a_storage_scheme_resolves_an_asset_href_and_glob():
             },
         },
     )
+
+
+def test_a_storage_scheme_resolves_an_asset_href_and_glob():
+    item = _storage_item(**{"storage:schemes": SOURCE_COOP_SCHEMES})
     document = read_document(item, "https://data.source.coop/tge-labs/s2/a.json")
     image, table = document.assets
     assert image.href == "https://data.source.coop/tge-labs/s2/a.tif"
     assert image.format == "cog"
     assert table.glob == "https://data.source.coop/tge-labs/s2/t/*.parquet"
+
+
+def test_an_item_takes_the_storage_schemes_of_its_collection():
+    # The schemes sit on the collection, and the item's assets refer to them.
+    href = "https://data.source.coop/tge-labs/s2/a.json"
+    bare = read_document(_storage_item(), href)
+    assert bare.assets[0].href == "https://tge-labs.s3.amazonaws.com/s2/a.tif"
+    inherited = stac.with_schemes(bare, SOURCE_COOP_SCHEMES)
+    own = read_document(_storage_item(**{"storage:schemes": SOURCE_COOP_SCHEMES}), href)
+    assert inherited.assets == own.assets
+    assert inherited.assets[0].href == "https://data.source.coop/tge-labs/s2/a.tif"
+    assert inherited.storage == SOURCE_COOP_SCHEMES
+    assert stac.with_schemes(bare, {}) is bare
+
+
+def test_storage_parent_names_the_collection_of_an_s3_item():
+    href = "https://data.source.coop/tge-labs/s2/a.json"
+    collection = {"rel": "collection", "href": "./collection.json"}
+    parent = {"rel": "parent", "href": "../catalog.json"}
+    item = read_document({**_storage_item(), "links": [parent, collection]}, href)
+    assert stac.storage_parent(item) == "https://data.source.coop/tge-labs/s2/collection.json"
+    orphan = read_document({**_storage_item(), "links": [parent]}, href)
+    assert stac.storage_parent(orphan) == "https://data.source.coop/tge-labs/catalog.json"
+    assert stac.storage_parent(read_document({**_storage_item(), "links": []}, href)) is None
+    plain = make_item("p", assets={"a": {"href": "./a.tif", "roles": ["data"]}})
+    assert stac.storage_parent(read_document({**plain, "links": [collection]}, href)) is None
+    folder = read_document({**make_collection("c"), "storage:schemes": SOURCE_COOP_SCHEMES}, href)
+    assert stac.storage_parent(folder) is None
+    assert folder.storage == SOURCE_COOP_SCHEMES
+
+
+def test_the_own_storage_schemes_of_an_item_come_first():
+    own = {"source-coop": {**SOURCE_COOP_SCHEMES["source-coop"], "platform": "https://own.test"}}
+    href = "https://data.source.coop/tge-labs/s2/a.json"
+    item = read_document(_storage_item(**{"storage:schemes": own}), href)
+    kept = stac.with_schemes(item, SOURCE_COOP_SCHEMES)
+    assert kept.assets[0].href == "https://own.test/tge-labs/s2/a.tif"
+
+
+def test_inherited_storage_schemes_resolve_an_s3_glob_href():
+    item = make_item(
+        "g",
+        properties={"datetime": None},
+        assets={
+            "table": {
+                "href": "s3://tge-labs/s2/t/*.parquet",
+                "type": PARQUET,
+                "roles": ["data"],
+                "storage:refs": ["source-coop"],
+            },
+            "broken": {
+                "href": "./b/*.parquet",
+                "type": PARQUET,
+                "roles": ["data"],
+                "partition:glob": "s3://[bad/*.parquet",
+            },
+        },
+    )
+    href = "https://data.source.coop/tge-labs/s2/g.json"
+    table, broken = stac.with_schemes(read_document(item, href), SOURCE_COOP_SCHEMES).assets
+    expected = "https://data.source.coop/tge-labs/s2/t/*.parquet"
+    assert (table.href, table.glob) == (expected, expected)
+    assert broken.source_glob is None
+
+
+def test_a_collection_glob_takes_inherited_storage_schemes():
+    fields: dict[str, Any] = {
+        "partition:glob": "s3://tge-labs/s2/mosaics/quarter=*/items.parquet",
+        "table:columns": [{"name": "assets"}, {"name": "links"}],
+    }
+    href = "https://data.source.coop/tge-labs/s2/mosaics/collection.json"
+    bare = read_document(make_collection("mosaics", **fields), href)
+    (asset,) = stac.with_schemes(bare, SOURCE_COOP_SCHEMES).assets
+    expected = "https://data.source.coop/tge-labs/s2/mosaics/quarter=*/items.parquet"
+    assert (asset.href, asset.glob) == (expected, expected)
 
 
 def test_hrefs_resolve_against_the_url_after_a_redirect():

@@ -15,6 +15,7 @@ import re
 import shutil
 import sys
 import time
+import uuid
 from http.server import SimpleHTTPRequestHandler
 from pathlib import Path
 from typing import Any
@@ -103,6 +104,42 @@ def no_bookmarks():
     yield
     for key in (index.FAVORITES_SETTING, index.RECENT_SETTING):
         QgsSettings().remove(key)
+
+
+@pytest.fixture(autouse=True)
+def no_tile_service():
+    """Turn the tile service off, so no test reads the live service unless it sets one."""
+    from portolan_registry_qgis.plugin import TILE_SERVICE_SETTING
+
+    QgsSettings().setValue(TILE_SERVICE_SETTING, "")
+    yield
+    QgsSettings().remove(TILE_SERVICE_SETTING)
+
+
+def write_tile_service(root: Path, base: str, archive: str, tiles: str, **tilejson: Any) -> str:
+    """Write a tile service under ``root`` that serves ``archive`` at the XYZ URL ``tiles``.
+
+    Return the service URL. ``tilejson`` replaces keys of the TileJSON.
+    """
+    from portolan_registry_qgis.core.tile_service import shard_prefix
+
+    name = f"service-{uuid.uuid4().hex[:8]}"
+    folder = root / name
+    (folder / "lookup").mkdir(parents=True)
+    lookup = {"schema": 1, "by_href": {archive: ["cat/points"]}}
+    (folder / "lookup" / f"{shard_prefix(archive)}.json").write_text(json.dumps(lookup))
+    document = {
+        "tilejson": "3.0.0",
+        "tiles": [tiles],
+        "minzoom": 0,
+        "maxzoom": 14,
+        "vector_layers": [{"id": "points"}],
+        "portolan:source": archive,
+        **tilejson,
+    }
+    (folder / "vector" / "cat" / "points").mkdir(parents=True)
+    (folder / "vector" / "cat" / "points" / "tilejson.json").write_text(json.dumps(document))
+    return f"{base}/{name}"
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -210,6 +247,20 @@ TILES = {"a": (11.0, 44.64), "b": (12.0, 44.64)}
 TILE_DATES = {"a": "2026-01-01T00:00:00Z", "b": "2020-01-01T00:00:00Z"}
 
 
+def _tile_item(key: str, assets: dict[str, Any]) -> dict[str, Any]:
+    """Return the item of the tile ``key``, in its collection's folder."""
+    west, north = TILES[key]
+    bbox = [west, north - 0.64, west + 0.64, north]
+    return make_item(
+        key,
+        bbox,
+        [{"rel": "collection", "href": "../collection.json"}],
+        geometry=box_polygon(bbox),
+        properties={"datetime": TILE_DATES[key]},
+        assets=assets,
+    )
+
+
 def _tiles(root: Path) -> None:
     """Write a collection of two COG items and its stac-geoparquet mirror.
 
@@ -224,13 +275,9 @@ def _tiles(root: Path) -> None:
         (folder / key).mkdir(parents=True)
         _raster(folder / key / f"{key}.tif", west, north, 50 + index * 100)
         bbox = [west, north - 0.64, west + 0.64, north]
-        item = make_item(
+        item = _tile_item(
             key,
-            bbox,
-            [{"rel": "collection", "href": "../collection.json"}],
-            geometry=box_polygon(bbox),
-            properties={"datetime": TILE_DATES[key]},
-            assets={
+            {
                 "thumbnail": {
                     "href": "../../logo.png",
                     "type": "image/png",
@@ -283,6 +330,78 @@ def _tiles(root: Path) -> None:
                 "roles": ["collection-mirror"],
             }
         },
+    )
+    (folder / "collection.json").write_text(json.dumps(collection))
+
+
+# The quarter items of the quarters collection, and the tile that each quarter's index lists.
+QUARTERS = {"2025.Q3": "a", "2025.Q4": "b"}
+
+
+def _quarters(root: Path) -> None:
+    """Write a partitioned collection whose quarter items each hold an index and an overview.
+
+    As in the Sentinel-2 quarterly mosaics, the collection's ``table:columns``
+    describe the ``items.parquet`` files that its ``partition:glob`` names. The
+    items give no columns, and each index row names a COG of the tiles collection.
+    """
+    import duckdb
+
+    folder = root / "quarters"
+    con = duckdb.connect()
+    for quarter, key in QUARTERS.items():
+        part = folder / f"quarter={quarter}"
+        part.mkdir(parents=True)
+        _raster(part / "overview.tif", 10.0, 45.0, 90)
+        west, north = TILES[key]
+        bbox = [west, north - 0.64, west + 0.64, north]
+        con.execute(
+            f"COPY (SELECT '{quarter}-{key}' AS id, "
+            f"{{'xmin': {bbox[0]}, 'ymin': {bbox[1]}, 'xmax': {bbox[2]}, 'ymax': {bbox[3]}}} AS bbox, "
+            f"{{'image': {{'href': '../../tiles/{key}/{key}.tif', "
+            "'type': 'image/tiff; application=geotiff', 'roles': ['data', 'visual']}} AS assets, "
+            "[]::STRUCT(rel VARCHAR, href VARCHAR)[] AS links) "
+            f"TO '{part / 'items.parquet'}' (FORMAT parquet)"
+        )
+        item = make_item(
+            quarter,
+            [10.0, 43.0, 13.0, 45.0],
+            [{"rel": "collection", "href": "../collection.json"}],
+            geometry=box_polygon([10.0, 43.0, 13.0, 45.0]),
+            properties={"datetime": "2025-10-01T00:00:00Z"},
+            assets={
+                "data": {
+                    "href": "./items.parquet",
+                    "type": "application/vnd.apache.parquet",
+                    "title": f"Item index, {quarter}",
+                    "roles": ["data"],
+                },
+                "overview": {
+                    "href": "./overview.tif",
+                    "type": "image/tiff; application=geotiff; profile=cloud-optimized",
+                    "title": f"Browse mosaic, {quarter}",
+                    "roles": ["overview", "visual"],
+                },
+            },
+        )
+        (part / f"{quarter}.json").write_text(json.dumps(item))
+    con.close()
+    partitions: dict[str, Any] = {
+        "partition:glob": "./quarter=*/items.parquet",
+        "table:columns": [{"name": name} for name in ("id", "bbox", "assets", "links")],
+    }
+    collection = make_collection(
+        "quarters",
+        [f"./quarter={quarter}/{quarter}.json" for quarter in QUARTERS],
+        title="Quarter mosaics",
+        description="Two quarters, each with an index of tiles and a browse mosaic.",
+        license="CC-BY-4.0",
+        extent={
+            "spatial": {"bbox": [[10.0, 43.0, 13.0, 45.0]]},
+            "temporal": {"interval": [[None, None]]},
+        },
+        assets={},
+        **partitions,
     )
     (folder / "collection.json").write_text(json.dumps(collection))
 
@@ -490,6 +609,7 @@ def _build(root: Path) -> dict:
     _parquet(root / "points.parquet")
     _tiles(root)
     _yearly(root)
+    _quarters(root)
     _parquet_items(root)
     _tables(root)
     _images(root, collection)
@@ -586,6 +706,87 @@ def _build(root: Path) -> dict:
     )
     (root / "catalog.json").write_text(json.dumps(test_catalog))
     return {}
+
+
+def _stored(root: Path, base: str) -> None:
+    """Write a collection whose items name the tile COGs as ``s3://tiles/`` hrefs.
+
+    Only the collection gives the ``storage:schemes`` entry, whose endpoint is
+    the loopback server. Without it, the hrefs fall back to the AWS host.
+    """
+    folder = root / "stored"
+    for key in TILES:
+        (folder / key).mkdir(parents=True)
+        item = _tile_item(
+            key,
+            {
+                "image": {
+                    "href": f"s3://tiles/{key}/{key}.tif",
+                    "type": "image/tiff; application=geotiff; profile=cloud-optimized",
+                    "roles": ["data"],
+                    "storage:refs": ["loopback"],
+                }
+            },
+        )
+        (folder / key / f"{key}.json").write_text(json.dumps(item))
+    schemes: dict[str, Any] = {"loopback": {"type": "custom-s3", "platform": base}}
+    collection = make_collection(
+        "stored",
+        [f"./{key}/{key}.json" for key in TILES],
+        title="Stored tiles",
+        description="Tiles at an S3 endpoint that the collection names.",
+        license="CC0-1.0",
+        extent={
+            "spatial": {"bbox": [[11.0, 44.0, 12.64, 44.64]]},
+            "temporal": {"interval": [[None, None]]},
+        },
+    )
+    collection["storage:schemes"] = schemes
+    (folder / "collection.json").write_text(json.dumps(collection))
+    _stored_index(root / "stored-index", schemes)
+
+
+def _stored_index(folder: Path, schemes: dict[str, Any]) -> None:
+    """Write a catalog, a child collection with ``schemes``, and an item with an index of tile a.
+
+    The index rows name the COG as an ``s3://tiles/`` href that refers to the scheme.
+    """
+    import duckdb
+
+    part = folder / "tiles" / "idx"
+    part.mkdir(parents=True)
+    west, north = TILES["a"]
+    bbox = [west, north - 0.64, west + 0.64, north]
+    row = (
+        "SELECT 'a' AS id, "
+        f"{{'xmin': {bbox[0]}, 'ymin': {bbox[1]}, 'xmax': {bbox[2]}, 'ymax': {bbox[3]}}} AS bbox, "
+        "{'image': {'href': 's3://tiles/a/a.tif', 'type': 'image/tiff; application=geotiff', "
+        "'roles': ['data'], 'storage:refs': ['loopback']}} AS assets, "
+        "[]::STRUCT(rel VARCHAR, href VARCHAR)[] AS links"
+    )
+    con = duckdb.connect()
+    con.execute(f"COPY ({row}) TO '{part / 'items.parquet'}' (FORMAT parquet)")
+    con.close()
+    item = make_item(
+        "idx",
+        bbox,
+        [{"rel": "collection", "href": "../collection.json"}],
+        geometry=box_polygon(bbox),
+        properties={"datetime": TILE_DATES["a"]},
+        assets={
+            "rows": {
+                "href": "./items.parquet",
+                "type": "application/vnd.apache.parquet",
+                "roles": ["collection-mirror"],
+            }
+        },
+    )
+    (part / "idx.json").write_text(json.dumps(item))
+    collection = make_collection("stored-index", ["./idx/idx.json"], title="Stored index")
+    collection["storage:schemes"] = schemes
+    (folder / "tiles" / "collection.json").write_text(json.dumps(collection))
+    catalog = make_catalog("stored-catalog", ["./tiles/collection.json"])
+    (folder / "catalog.json").write_text(json.dumps(catalog))
 
 
 def _search_catalog(root: Path, base: str) -> None:
@@ -734,6 +935,7 @@ def catalog(tmp_path_factory):
         base = base_url(server)
         _registries(root, base)
         _search_catalog(root, base)
+        _stored(root, base)
         yield {
             "url": f"{base}/catalog.json",
             "base": base,

@@ -16,6 +16,7 @@ from portolan_registry_qgis.core.download import (
     local_path,
     plan,
     split_collisions,
+    walk,
 )
 from portolan_registry_qgis.core.scope import Area, Everything, MapView, Wanted
 from portolan_registry_qgis.core.stac import Fetched
@@ -434,3 +435,54 @@ def test_plan_keeps_the_items_in_the_dates():
     assert (recent.outside, recent.other_dates) == (0, 1)
     dated = Wanted(Everything(), DateRange(2020, keep_undated=False))
     assert plan(fake_fetch(documents), root, wanted=dated).other_dates == 2
+
+
+STORED = "https://data.test/stored/collection.json"
+STORED_SCHEMES = {
+    "store": {"type": "custom-s3", "platform": "https://store.test", "bucket": "tiles"}
+}
+
+
+def _stored_documents():
+    """Return a collection whose schemes resolve the s3:// href of its item."""
+    item = make_item(
+        "a",
+        [11.0, 44.0, 11.5, 44.5],
+        [{"rel": "collection", "href": "../collection.json"}],
+        properties={"datetime": None},
+        assets={
+            "image": {
+                "href": "s3://tiles/a/a.tif",
+                "type": "image/tiff; application=geotiff",
+                "roles": ["data"],
+                "storage:refs": ["store"],
+            }
+        },
+    )
+    collection = {**make_collection("stored", ["./a/a.json"]), "storage:schemes": STORED_SCHEMES}
+    return {STORED: collection, "https://data.test/stored/a/a.json": item}
+
+
+def test_walk_gives_each_item_the_storage_schemes_of_its_collection():
+    documents = _stored_documents()
+    walked = list(walk(fake_fetch(documents), STORED, []))
+    assert walked[1].assets[0].href == "https://store.test/tiles/a/a.tif"
+    # An item at the start takes the schemes that the walk gives it.
+    item = "https://data.test/stored/a/a.json"
+    (alone,) = walk(fake_fetch(documents), item, [], Walk(schemes=STORED_SCHEMES))
+    assert alone.assets[0].href == "https://store.test/tiles/a/a.tif"
+    (bare,) = walk(fake_fetch(documents), item, [])
+    assert bare.assets[0].href == "https://tiles.s3.amazonaws.com/a/a.tif"
+
+
+def test_walk_keeps_the_schemes_after_a_redirect():
+    documents = _stored_documents()
+    moved = "https://short.test/stored"
+    documents[moved] = Fetched(documents[STORED], STORED)
+    walked = list(walk(fake_fetch(documents), moved, []))
+    assert walked[1].assets[0].href == "https://store.test/tiles/a/a.tif"
+
+
+def test_plan_downloads_from_the_scheme_of_the_collection():
+    found = plan(fake_fetch(_stored_documents()), STORED)
+    assert "https://store.test/tiles/a/a.tif" in [file.url for file in found.files]

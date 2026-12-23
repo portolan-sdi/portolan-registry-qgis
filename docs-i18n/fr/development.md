@@ -1,5 +1,5 @@
 ---
-source_sha256: d829220e177e31d519a260a85cec066a514d377ccd5625f8f395900318873322
+source_sha256: 0383962d1d81bcb5aa04a7234482e512b2bd69b03475b4addce6ca5308d81a09
 ---
 
 <!-- vale off -->
@@ -39,7 +39,7 @@ QT_QPA_PLATFORM=offscreen .venv-qgis/bin/python -m pytest tests/in_qgis
 
 À chaque pull request, la CI exécute `tests/in_qgis` dans les images Docker officielles de QGIS 3.34 et 4.2. L'exécution nocturne et une exécution manuelle du workflow QGIS ajoutent QGIS 3.44. QGIS 3.34 est la plus ancienne version que l'extension prend en charge, et 4.2 couvre Qt6.
 
-Pour mesurer le temps de rendu PMTiles sur une archive distante, exécutez le banc d'essai avec le même Python. L'option `--baseline` rétablit le transport de tuiles de la version 0.1.1 pour comparaison.
+Pour mesurer le temps de rendu PMTiles sur une archive distante, exécutez le banc d'essai avec le même Python. L'option `--baseline` rétablit le transport de tuiles de la version 0.1.1 pour comparaison. L'option `--service` prend les tuiles d'un service de tuiles, comme `https://tiles.portolan-sdi.org`, quand il sert l'archive. `--start` fixe le coin sud-ouest du premier écran, en longitude et latitude. Le script affiche les secondes de la préparation, puis le temps de chaque écran.
 
 ```bash
 QT_QPA_PLATFORM=offscreen .venv-qgis/bin/python \

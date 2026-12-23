@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 
+from portolan_registry_qgis.core import stac
 from portolan_registry_qgis.core.stac import (
     Column,
     Fetched,
@@ -512,8 +513,8 @@ def test_loadable_adds_an_overview_cog_after_the_data():
     assert loadable[1].asset is overview
     assert overview.is_overview
     assert document.overviews == (overview,)
-    # The overview is no data asset, so item mosaics and downloads skip it.
-    assert [asset.key for asset in document.data_assets] == ["data", "mirror"]
+    # The overview and the mirror are no data assets, so item mosaics skip them.
+    assert [asset.key for asset in document.data_assets] == ["data"]
     assert document.thumbnail is not None
     assert document.thumbnail.key == "thumbnail"
 
@@ -691,6 +692,138 @@ def test_a_glob_only_https_serves_has_no_read_url():
     assert document.assets[0].read_url is None
 
 
+SOURCE_COOP_SCHEMES = {
+    "source-coop": {
+        "type": "custom-s3",
+        "platform": "https://data.source.coop",
+        "bucket": "tge-labs",
+        "region": "us-west-2",
+    }
+}
+
+
+def test_a_storage_scheme_resolves_the_collection_glob():
+    # The Sentinel-2 quarterly mosaics give an s3:// glob on the Source
+    # Cooperative endpoint. The AWS host of that bucket answers 404.
+    fields: dict[str, Any] = {
+        "partition:glob": "s3://tge-labs/s2/mosaics/quarter=*/items.parquet",
+        "storage:schemes": SOURCE_COOP_SCHEMES,
+        "table:columns": [{"name": "assets"}, {"name": "links"}],
+    }
+    document = read_document(
+        make_collection("mosaics", **fields),
+        "https://data.source.coop/tge-labs/s2/mosaics/collection.json",
+    )
+    (asset,) = document.assets
+    assert asset.glob == "https://data.source.coop/tge-labs/s2/mosaics/quarter=*/items.parquet"
+    assert asset.index
+
+
+def _storage_item(**properties):
+    return make_item(
+        "a",
+        properties={"datetime": None, **properties},
+        assets={
+            "image": {
+                "href": "s3://tge-labs/s2/a.tif",
+                "type": "image/tiff; application=geotiff",
+                "roles": ["data"],
+                "storage:refs": ["source-coop"],
+            },
+            "table": {
+                "href": "./t/*.parquet",
+                "type": PARQUET,
+                "roles": ["data"],
+                "partition:glob": "s3://tge-labs/s2/t/*.parquet",
+            },
+        },
+    )
+
+
+def test_a_storage_scheme_resolves_an_asset_href_and_glob():
+    item = _storage_item(**{"storage:schemes": SOURCE_COOP_SCHEMES})
+    document = read_document(item, "https://data.source.coop/tge-labs/s2/a.json")
+    image, table = document.assets
+    assert image.href == "https://data.source.coop/tge-labs/s2/a.tif"
+    assert image.format == "cog"
+    assert table.glob == "https://data.source.coop/tge-labs/s2/t/*.parquet"
+
+
+def test_an_item_takes_the_storage_schemes_of_its_collection():
+    # The schemes sit on the collection, and the item's assets refer to them.
+    href = "https://data.source.coop/tge-labs/s2/a.json"
+    bare = read_document(_storage_item(), href)
+    assert bare.assets[0].href == "https://tge-labs.s3.amazonaws.com/s2/a.tif"
+    inherited = stac.with_schemes(bare, SOURCE_COOP_SCHEMES)
+    own = read_document(_storage_item(**{"storage:schemes": SOURCE_COOP_SCHEMES}), href)
+    assert inherited.assets == own.assets
+    assert inherited.assets[0].href == "https://data.source.coop/tge-labs/s2/a.tif"
+    assert inherited.storage == SOURCE_COOP_SCHEMES
+    assert stac.with_schemes(bare, {}) is bare
+
+
+def test_storage_parent_names_the_collection_of_an_s3_item():
+    href = "https://data.source.coop/tge-labs/s2/a.json"
+    collection = {"rel": "collection", "href": "./collection.json"}
+    parent = {"rel": "parent", "href": "../catalog.json"}
+    item = read_document({**_storage_item(), "links": [parent, collection]}, href)
+    assert stac.storage_parent(item) == "https://data.source.coop/tge-labs/s2/collection.json"
+    orphan = read_document({**_storage_item(), "links": [parent]}, href)
+    assert stac.storage_parent(orphan) == "https://data.source.coop/tge-labs/catalog.json"
+    assert stac.storage_parent(read_document({**_storage_item(), "links": []}, href)) is None
+    plain = make_item("p", assets={"a": {"href": "./a.tif", "roles": ["data"]}})
+    assert stac.storage_parent(read_document({**plain, "links": [collection]}, href)) is None
+    folder = read_document({**make_collection("c"), "storage:schemes": SOURCE_COOP_SCHEMES}, href)
+    assert stac.storage_parent(folder) is None
+    assert folder.storage == SOURCE_COOP_SCHEMES
+
+
+def test_the_own_storage_schemes_of_an_item_come_first():
+    own = {"source-coop": {**SOURCE_COOP_SCHEMES["source-coop"], "platform": "https://own.test"}}
+    href = "https://data.source.coop/tge-labs/s2/a.json"
+    item = read_document(_storage_item(**{"storage:schemes": own}), href)
+    kept = stac.with_schemes(item, SOURCE_COOP_SCHEMES)
+    assert kept.assets[0].href == "https://own.test/tge-labs/s2/a.tif"
+
+
+def test_inherited_storage_schemes_resolve_an_s3_glob_href():
+    item = make_item(
+        "g",
+        properties={"datetime": None},
+        assets={
+            "table": {
+                "href": "s3://tge-labs/s2/t/*.parquet",
+                "type": PARQUET,
+                "roles": ["data"],
+                "storage:refs": ["source-coop"],
+            },
+            "broken": {
+                "href": "./b/*.parquet",
+                "type": PARQUET,
+                "roles": ["data"],
+                "partition:glob": "s3://[bad/*.parquet",
+            },
+        },
+    )
+    href = "https://data.source.coop/tge-labs/s2/g.json"
+    table, broken = stac.with_schemes(read_document(item, href), SOURCE_COOP_SCHEMES).assets
+    expected = "https://data.source.coop/tge-labs/s2/t/*.parquet"
+    assert (table.href, table.glob) == (expected, expected)
+    assert broken.source_glob is None
+
+
+def test_a_collection_glob_takes_inherited_storage_schemes():
+    fields: dict[str, Any] = {
+        "partition:glob": "s3://tge-labs/s2/mosaics/quarter=*/items.parquet",
+        "table:columns": [{"name": "assets"}, {"name": "links"}],
+    }
+    href = "https://data.source.coop/tge-labs/s2/mosaics/collection.json"
+    bare = read_document(make_collection("mosaics", **fields), href)
+    (asset,) = stac.with_schemes(bare, SOURCE_COOP_SCHEMES).assets
+    expected = "https://data.source.coop/tge-labs/s2/mosaics/quarter=*/items.parquet"
+    assert (asset.href, asset.glob) == (expected, expected)
+
+
 def test_hrefs_resolve_against_the_url_after_a_redirect():
     collection = make_collection(
         "col", assets={"data": {"href": "./a.parquet", "type": PARQUET, "roles": ["data"]}}
@@ -746,3 +879,28 @@ def test_an_item_keeps_its_datetime_and_property_columns():
 def test_a_catalog_has_no_dates_or_columns():
     document = read_document({"type": "Catalog", "id": "c"}, "https://x.test/catalog.json")
     assert (document.start, document.end, document.columns) == (None, None, ())
+
+
+def test_band_names_come_from_bands_or_eo_bands():
+    assert stac.common_names({"bands": [{"name": "B04", "eo:common_name": "red"}]}) == ("red",)
+    assert stac.common_names({"eo:bands": [{"common_name": "nir"}, {}]}) == ("nir", "")
+    assert stac.common_names({"bands": [{"name": "elevation"}]}) == ()
+    raw = {
+        "type": "Collection",
+        "id": "mosaics",
+        "links": [],
+        "item_assets": {
+            "B02": {"bands": [{"name": "B02", "eo:common_name": "blue"}]},
+            "thumbnail": {"roles": ["thumbnail"]},
+        },
+        "assets": {"red": {"href": "./r.tif", "bands": [{"eo:common_name": "red"}]}},
+    }
+    document = read_document(raw, "https://x.test/collection.json")
+    assert document.item_bands == (("B02", ("blue",)),)
+    assert document.assets[0].bands == ("red",)
+
+
+def test_is_item_index():
+    assert stac.is_item_index([{"name": "assets"}, {"name": "links"}, {"name": "bbox"}])
+    assert not stac.is_item_index([{"name": "assets"}, {"name": "geometry"}])
+    assert not stac.is_item_index(None)

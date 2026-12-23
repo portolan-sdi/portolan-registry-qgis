@@ -138,8 +138,12 @@ class Downloads:
         clipped = {asset.read_url for asset in clip if asset.read_url is not None}
 
         def build(task: Any, executor: Executor) -> download.Plan:
+            # The start takes the storage schemes that the open document took from its collection.
             walk = download.Walk(
-                cancelled=task.isCanceled, executor=executor, list_glob=_list_glob(clipped)
+                cancelled=task.isCanceled,
+                executor=executor,
+                list_glob=_list_glob(clipped),
+                schemes=document.storage,
             )
             return download.plan(fetch_document, document.href, root, walk, wanted)
 

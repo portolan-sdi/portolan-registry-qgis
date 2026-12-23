@@ -227,6 +227,10 @@ def test_tile_length_is_the_stored_size(
     writer = Writer(stream)
     for (z, x, y), payload in sorted(tiles.items(), key=lambda t: zxy_to_tileid(*t[0])):
         writer.write_tile(zxy_to_tileid(z, x, y), payload)
+    # pmtiles 3.8 takes max_zoom from the first tile of the last run. A last
+    # tile above every drawn zoom, unlike any drawn payload, keeps the header
+    # right: https://github.com/protomaps/PMTiles/pull/699
+    writer.write_tile(zxy_to_tileid(9, 0, 0), bytes(65))
     writer.finalize(
         {"tile_type": TileType.MVT, "tile_compression": Compression.NONE},
         {"vector_layers": []},

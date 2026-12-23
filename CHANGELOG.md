@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The publisher list shows the licenses of each catalog again, and the search box finds catalogs by license. The registry export changed the form of its license list, and the plugin read no license from it.
 - **All files** lists the items of a collection in an area. Choose an area of interest, and **Only items in the area of interest** turns on. The line above the rows names the area and keeps the count of all items, such as **37 items in the map extent, of 19,336**. **Show all** lists every item again.
 - Each item row shows the item's date, title, and ground sample distance, newest first. DuckDB reads them from the stac-geoparquet mirror in one query, so OpenAerialMap lists the items of all its year catalogs. Without a mirror, the plugin reads up to 5,000 item documents.
 - **Add as one layer** follows a stac-geoparquet index of items that an item holds. The Sentinel-2 quarterly cloudless mosaics now add their imagery, not the footprints of the tiles. One DuckDB query reads the rows of all the indexes.

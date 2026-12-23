@@ -37,7 +37,13 @@ def catalog_links(draw: st.DrawFn) -> dict[str, object]:
         PREFIX + "deprecated_reason": draw(st.one_of(st.none(), strategies.titles)),
         PREFIX + "superseded_by": draw(st.one_of(st.none(), strategies.titles)),
         PREFIX + "licenses": draw(
-            st.dictionaries(st.text(max_size=8), st.integers(1, 9), max_size=3)
+            st.one_of(
+                st.dictionaries(st.text(max_size=8), st.integers(1, 9), max_size=3),
+                st.lists(
+                    st.fixed_dictionaries({"id": st.text(max_size=8), "count": st.integers(1, 9)}),
+                    max_size=3,
+                ),
+            )
         ),
         PREFIX + "logo": draw(
             st.one_of(st.none(), st.builds(lambda href: {"href": href}, strategies.files))

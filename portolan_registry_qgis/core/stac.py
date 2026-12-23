@@ -198,6 +198,14 @@ class Column:
 
 
 @dataclass(frozen=True)
+class Provider:
+    """One entry of a STAC ``providers`` list."""
+
+    name: str
+    roles: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class Document:
     """What a catalog, collection, or item document holds."""
 
@@ -221,6 +229,14 @@ class Document:
     storage: Mapping[str, Any] = field(default_factory=dict, compare=False)
     # The ground sample distance of an item in meters, from ``gsd``.
     gsd: float | None = None
+    providers: tuple[Provider, ...] = ()
+    # The credit text that the publisher asks for, from ``attribution``.
+    attribution: str | None = None
+    # The citation that the publisher asks for, from ``sci:citation``.
+    citation: str | None = None
+    # When the data was published. In a mirror, ``updated`` is the time of the last sync.
+    published: str | None = None
+    updated: str | None = None
 
     @property
     def styles(self) -> tuple[Asset, ...]:
@@ -847,6 +863,22 @@ def read_fetched(fetched: object, href: str) -> Document:
     return read_document(fetched, href)
 
 
+def providers_of(value: object) -> tuple[Provider, ...]:
+    """Return the entries of a STAC ``providers`` list that have a name."""
+    if not isinstance(value, list):
+        return ()
+    return tuple(
+        Provider(raw["name"].strip(), _roles(raw.get("roles")))
+        for raw in value
+        if isinstance(raw, dict) and isinstance(raw.get("name"), str) and raw["name"].strip()
+    )
+
+
+def _citation(document: dict[str, Any]) -> str | None:
+    """Return the ``sci:citation`` of a document or of an item's properties."""
+    return _text(document, "sci:citation").strip() or None  # i18n: skip - a STAC key
+
+
 def _gsd(document: dict[str, Any]) -> float | None:
     """Return the ``gsd`` of an item's properties, or of the document, as a positive number."""
     properties = document.get("properties")
@@ -891,4 +923,9 @@ def read_document(document: object, href: str, base: str | None = None) -> Docum
         item_bands=item_bands(document),
         storage=storage_schemes(document),
         gsd=_gsd(document),
+        providers=providers_of(document.get("providers", props.get("providers"))),
+        attribution=(_text(document, "attribution") or _text(props, "attribution")).strip() or None,
+        citation=_citation(document) or _citation(props),
+        published=_text(document, "published") or _text(props, "published") or None,
+        updated=_text(document, "updated") or _text(props, "updated") or None,
     )

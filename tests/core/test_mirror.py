@@ -3,6 +3,7 @@ from __future__ import annotations
 import dataclasses
 import functools
 import json
+import tracemalloc
 from datetime import UTC, datetime
 from http.server import SimpleHTTPRequestHandler
 
@@ -721,3 +722,22 @@ def test_listed_files_read_many_indexes_in_one_query(con, tmp_path):
         urls = [f"{served}/{name}/index.parquet" for name in ("one", "two")]
         files = mirror.listed_files(con, urls, Wanted(Everything()))
     assert sorted(file.href for file in files) == [f"{served}/one/a.tif", f"{served}/two/a.tif"]
+
+
+def test_mirror_files_holds_no_more_than_a_batch_of_rows(con, tmp_path):
+    # 10,000 rows with 8 KB of links hold 80 MB as Python strings.
+    path = str(tmp_path / "items.parquet")
+    con.execute(
+        "COPY (SELECT 'i' || i AS id, [0.0, 0.0, 1.0, 1.0] AS bbox, "
+        f"{{'data': {{'href': '{BASE}/' || i || '.tif', 'type': '{COG}', 'roles': ['data']}}}} "
+        "AS assets, [{'rel': 'via', 'href': repeat('x', 8000) || i}] AS links "
+        f"FROM range(10000) t(i)) TO '{path}' (FORMAT parquet)"
+    )
+    tracemalloc.start()
+    try:
+        files = mirror.mirror_files(con, path, Wanted(Everything()))
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert len({file.href for file in files}) == 10_000
+    assert peak < 40_000_000

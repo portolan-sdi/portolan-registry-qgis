@@ -44,6 +44,8 @@ _FOOTPRINT_DECIMALS = 6
 # The smallest share of footprints that repeat across dates for a time stack.
 # Below it, as for drone scenes, the plugin drops the older repeats without a notice.
 STACK_SHARE = 0.5
+# The rows of a mirror that Python holds at once. A row can hold several KB of JSON.
+_BATCH_ROWS = 1024
 
 
 # GDAL BuildVRT reports a file it cannot open with only this message. GDAL
@@ -409,14 +411,15 @@ def listed_files(
     """
     plan = parquet_query.read_plan(con, urls[0], cancelled)
     sql, params = mirror_query(plan, wanted.scope, wanted.dates, listed=True)
+    found: dict[str, ItemFile] = {}
     # The cursor stops the running query when ``cancelled`` returns True.
     with parquet_query.cursor(con, cancelled) as cursor:
-        rows = cursor.execute(sql, [urls, *params]).fetchall()
-    found: dict[str, ItemFile] = {}
-    for *row, source in rows:
-        file = row_file(tuple(row), source, wanted.scope, context or IndexContext())
-        if file is not None:
-            found.setdefault(file.href, file)
+        result = cursor.execute(sql, [urls, *params])
+        while rows := result.fetchmany(_BATCH_ROWS):
+            for *row, source in rows:
+                file = row_file(tuple(row), source, wanted.scope, context or IndexContext())
+                if file is not None:
+                    found.setdefault(file.href, file)
     return list(found.values())
 
 

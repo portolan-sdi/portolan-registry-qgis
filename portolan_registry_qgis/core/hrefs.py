@@ -222,11 +222,16 @@ def glob_matches(href: str, glob: str) -> bool:
     """Return whether the glob URL ``glob`` names the file ``href``.
 
     ``*`` matches within one path segment, ``**`` across segments, and ``[...]`` one character.
+    An invalid ``[...]`` class matches no file.
     """
     file, pattern = href_key(href), href_key(glob)
     if file[:2] != pattern[:2] or file[3] != pattern[3]:
         return False
-    return _glob_pattern(pattern[2]).fullmatch(file[2]) is not None
+    try:
+        regex = _glob_pattern(pattern[2])
+    except re.error:
+        return False
+    return regex.fullmatch(file[2]) is not None
 
 
 def _glob_pattern(path: str) -> re.Pattern[str]:
@@ -235,7 +240,11 @@ def _glob_pattern(path: str) -> re.Pattern[str]:
     i = 0
     while i < len(path):
         end = path.find("]", i + 2) if path[i] == "[" else -1
-        if path.startswith("**", i):
+        if path.startswith("**/", i):
+            # As in DuckDB, ``**/`` also matches no folder.
+            parts.append("(?:.*/)?")
+            i += 3
+        elif path.startswith("**", i):
             parts.append(".*")
             i += 2
         elif path[i] == "*":

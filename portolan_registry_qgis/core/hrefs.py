@@ -157,7 +157,7 @@ def scheme_https(href: str, schemes: Mapping[str, object], refs: Iterable[str] =
         own = scheme.get("bucket")
         if own != bucket and not (own is None and key in named):
             continue
-        endpoint = _endpoint(scheme)
+        endpoint = _endpoint(scheme, bucket)
         if endpoint is None:
             continue
         # A platform without ``{bucket}`` is a path-style endpoint.
@@ -166,14 +166,20 @@ def scheme_https(href: str, schemes: Mapping[str, object], refs: Iterable[str] =
     return None
 
 
-def _endpoint(scheme: Mapping[str, object]) -> str | None:
-    """Return the ``platform`` of a storage scheme with its variables filled, or None."""
+def _endpoint(scheme: Mapping[str, object], bucket: str) -> str | None:
+    """Return the ``platform`` of a storage scheme with its variables filled, or None.
+
+    ``{bucket}`` takes the href's ``bucket`` when the scheme gives none.
+    """
     platform = scheme.get("platform")
     if not isinstance(platform, str):
         return None
+    values = dict(scheme)
+    if not values.get("bucket"):
+        values["bucket"] = bucket  # i18n: skip - a template variable
 
     def fill(match: re.Match[str]) -> str:
-        value = scheme.get(match.group(1))
+        value = values.get(match.group(1))
         return value if isinstance(value, str) and value else match.group(0)
 
     endpoint = _TEMPLATE_VARIABLE.sub(fill, platform)

@@ -427,6 +427,13 @@ AWS = {
             id="unfilled-template",
         ),
         pytest.param(
+            "s3://my-bucket/k/a.tif",
+            {"aws": {key: value for key, value in AWS.items() if key != "bucket"}},
+            ("aws",),
+            "https://my-bucket.s3.eu-west-1.amazonaws.com/k/a.tif",
+            id="ref-fills-the-bucket-from-the-href",
+        ),
+        pytest.param(
             "s3://tge-labs/k/a.tif",
             {"az": {**SOURCE_COOP, "type": "ms-azure"}, "bad": "text"},
             (),

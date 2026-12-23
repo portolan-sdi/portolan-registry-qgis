@@ -19,7 +19,7 @@ from portolan_registry_qgis.core.hrefs import (
 from portolan_registry_qgis.core.i18n import N_, _, count, ngettext, number
 from portolan_registry_qgis.core.mirror import mirror_href
 from portolan_registry_qgis.core.scope import Everything
-from portolan_registry_qgis.core.stac import PREFERRED_FORMATS
+from portolan_registry_qgis.core.stac import PREFERRED_FORMATS, with_schemes
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -258,6 +258,14 @@ def with_index_globs(item: Document, globs: Iterable[str]) -> Document:
         and any(glob_matches(asset.href, glob) for glob in patterns)
     }
     return with_kinds(item, kinds)
+
+
+def in_collection(item: Document, collection: Document) -> Document:
+    """Return ``item`` with the storage schemes of ``collection``, then its index globs marked.
+
+    The globs match the hrefs that the schemes give.
+    """
+    return with_index_globs(with_schemes(item, collection.storage), index_globs(collection))
 
 
 def with_kinds(document: Document, kinds: Mapping[str, ParquetKind]) -> Document:

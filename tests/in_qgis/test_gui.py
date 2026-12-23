@@ -2048,7 +2048,7 @@ def test_the_item_rows_fill_when_the_kinds_change(iface, server, catalog, monkey
     for cache, href, then in pending:
         read(cache, href, then, quiet=True)
     wait_for(lambda: hasattr(asset_row(window, "a").data(0, ROLE), "asset"))
-    assert hasattr(asset_row(window, "b").data(0, ROLE), "asset")
+    wait_for(lambda: hasattr(asset_row(window, "b").data(0, ROLE), "asset"))
     window.disconnect_canvas()
 
 

@@ -96,7 +96,7 @@ def item_files_in(
                     url=url, error=error
                 )
             )
-    how = Walk(MAX_DOCUMENTS, cancelled, executor)
+    how = Walk(MAX_DOCUMENTS, cancelled, executor, schemes=context.schemes)
     return walked_files(collection.href, wanted, fetch_json, how, context)
 
 
@@ -134,16 +134,6 @@ def _start_context(document: Document, fetch_json: FetchJson) -> StartContext:
     )
 
 
-def _parent_schemes(
-    document: Document, schemes: Mapping[str, Mapping[str, Any]]
-) -> Mapping[str, Any] | None:
-    """Return the storage schemes of the walked parent of ``document``, or None."""
-    for link in document.links:
-        if link.rel in ("collection", "parent") and link.href in schemes:
-            return schemes[link.href]
-    return None
-
-
 @dataclass
 class _Walked:
     """What a walk of the items found: item files, index files, undescribed files, and band names."""
@@ -154,18 +144,8 @@ class _Walked:
     unknown: dict[str, list[str]] = field(default_factory=dict)
     bands: dict[str, tuple[str, ...]] = field(default_factory=dict)
     globs: dict[str, None] = field(default_factory=dict)
-    # The storage schemes of each walked catalog and collection, with those of its parents.
+    # The storage schemes of the item that gave each index or undescribed file.
     schemes: dict[str, Mapping[str, Any]] = field(default_factory=dict)
-    # The storage schemes that the start takes from its collection.
-    root: Mapping[str, Any] = field(default_factory=dict)
-
-    def inherit(self, document: Document) -> Document:
-        """Return ``document`` with the storage schemes of its walked parent, else of the start."""
-        inherited = _parent_schemes(document, self.schemes)
-        found = with_schemes(document, self.root if inherited is None else inherited)
-        if found.kind != "item":
-            self.schemes[found.href] = found.storage
-        return found
 
     def add(self, document: Document, wanted: Wanted) -> None:
         """Keep the file of ``document`` when it is a ``wanted`` item."""
@@ -175,7 +155,9 @@ class _Walked:
         if not in_range(document.start, document.end, wanted.dates):
             return
         item = with_index_globs(document, self.globs)
-        self.indexes += mirrors.mirror_hrefs(item)
+        for url in mirrors.mirror_hrefs(item):
+            self.indexes.append(url)
+            self.schemes[url] = item.storage
         href = mirrors.item_href(item.assets, self.bands)
         if href is None:
             return
@@ -190,6 +172,17 @@ class _Walked:
         )
         if key is not None:
             self.unknown.setdefault(key, []).append(href)
+            self.schemes[href] = item.storage
+
+    def contexts(self, urls: list[str]) -> list[tuple[mirrors.IndexContext, list[str]]]:
+        """Group ``urls`` by the storage schemes of their items, with the context of each group."""
+        groups: dict[str, tuple[mirrors.IndexContext, list[str]]] = {}
+        for url in urls:
+            schemes = self.schemes.get(url, {})
+            key = json.dumps(schemes, sort_keys=True, default=str)
+            context = mirrors.IndexContext(names=self.bands, schemes=schemes)
+            groups.setdefault(key, (context, []))[1].append(url)
+        return list(groups.values())
 
 
 def walked_files(
@@ -209,16 +202,16 @@ def walked_files(
     failures: list[tuple[str, str]] = []
     walked = _Walked()
     documents = walk(fetch_json, start, failures, how)
-    for count, read in enumerate(documents):
+    for count, document in enumerate(documents):
         if count == 0:
             # An item at ``start`` takes the context of its collection.
-            context = start_context or _start_context(read, fetch_json)
+            context = start_context or _start_context(document, fetch_json)
             walked.globs.update(dict.fromkeys(context.globs))
-            walked.root = context.schemes
             walked.bands.update(context.names)
+            walked.add(with_schemes(document, context.schemes), wanted)
         else:
-            walked.bands.update(dict(read.item_bands))
-        walked.add(walked.inherit(read), wanted)
+            walked.bands.update(dict(document.item_bands))
+            walked.add(document, wanted)
     if failures:
         log(
             ngettext(
@@ -236,15 +229,17 @@ def walked_files(
         con = parquet_query.connection(parquet_layer.extension_directory())
         among = _indexes_among(con, walked.unknown, cancelled)
     except (duckdb.Error, OSError, ValueError) as error:
+        if not files:
+            # Only the indexes hold files, so the error says why the mosaic is empty.
+            raise
         first = next(iter(walked.indexes), None) or next(iter(walked.unknown.values()))[0]
         log(_("Could not read {url}: {error}").format(url=first, error=error))
         return files
     urls = list(dict.fromkeys([*walked.indexes, *among]))
     kept = [file for file in files if file.href not in set(urls)]
     if urls and not (cancelled is not None and cancelled()):
-        schemes = walked.schemes.get(start, walked.root)
-        rows = mirrors.IndexContext(names=walked.bands, schemes=schemes)
-        kept += _index_rows(con, urls, wanted, cancelled, rows)
+        for rows, group in walked.contexts(urls):
+            kept += _index_rows(con, group, wanted, cancelled, rows)
     return _once(kept)
 
 

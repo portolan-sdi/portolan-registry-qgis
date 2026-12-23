@@ -743,6 +743,50 @@ def _stored(root: Path, base: str) -> None:
     )
     collection["storage:schemes"] = schemes
     (folder / "collection.json").write_text(json.dumps(collection))
+    _stored_index(root / "stored-index", schemes)
+
+
+def _stored_index(folder: Path, schemes: dict[str, Any]) -> None:
+    """Write a catalog, a child collection with ``schemes``, and an item with an index of tile a.
+
+    The index rows name the COG as an ``s3://tiles/`` href that refers to the scheme.
+    """
+    import duckdb
+
+    part = folder / "tiles" / "idx"
+    part.mkdir(parents=True)
+    west, north = TILES["a"]
+    bbox = [west, north - 0.64, west + 0.64, north]
+    row = (
+        "SELECT 'a' AS id, "
+        f"{{'xmin': {bbox[0]}, 'ymin': {bbox[1]}, 'xmax': {bbox[2]}, 'ymax': {bbox[3]}}} AS bbox, "
+        "{'image': {'href': 's3://tiles/a/a.tif', 'type': 'image/tiff; application=geotiff', "
+        "'roles': ['data'], 'storage:refs': ['loopback']}} AS assets, "
+        "[]::STRUCT(rel VARCHAR, href VARCHAR)[] AS links"
+    )
+    con = duckdb.connect()
+    con.execute(f"COPY ({row}) TO '{part / 'items.parquet'}' (FORMAT parquet)")
+    con.close()
+    item = make_item(
+        "idx",
+        bbox,
+        [{"rel": "collection", "href": "../collection.json"}],
+        geometry=box_polygon(bbox),
+        properties={"datetime": TILE_DATES["a"]},
+        assets={
+            "rows": {
+                "href": "./items.parquet",
+                "type": "application/vnd.apache.parquet",
+                "roles": ["collection-mirror"],
+            }
+        },
+    )
+    (part / "idx.json").write_text(json.dumps(item))
+    collection = make_collection("stored-index", ["./idx/idx.json"], title="Stored index")
+    collection["storage:schemes"] = schemes
+    (folder / "tiles" / "collection.json").write_text(json.dumps(collection))
+    catalog = make_catalog("stored-catalog", ["./tiles/collection.json"])
+    (folder / "catalog.json").write_text(json.dumps(catalog))
 
 
 def _search_catalog(root: Path, base: str) -> None:

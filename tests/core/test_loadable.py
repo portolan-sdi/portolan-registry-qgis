@@ -19,6 +19,7 @@ from portolan_registry_qgis.core.loadable import (
     format_name,
     has_item_files,
     has_parquet,
+    in_collection,
     index_globs,
     is_on_map,
     is_readable,
@@ -720,3 +721,41 @@ def test_table_columns_with_assets_and_links_mark_an_index():
     assert needs_probe(collection) == ()
     assert [item.title for item in collection.loadable()] == ["preview"]
     assert has_item_files(collection)
+
+
+def test_an_item_takes_the_schemes_before_its_index_globs():
+    schemes = {"coop": {"type": "custom-s3", "platform": "https://data.source.coop", "bucket": "b"}}
+    base = "https://data.source.coop/b/s2"
+    collection = read_document(
+        {
+            "type": "Collection",
+            "id": "c",
+            "partition:glob": "s3://b/s2/q=*/items.parquet",
+            "table:columns": [{"name": name} for name in ("id", "bbox", "assets", "links")],
+            "storage:schemes": schemes,
+            "links": [],
+        },
+        f"{base}/collection.json",
+    )
+    item = read_document(
+        {
+            "type": "Feature",
+            "id": "q1",
+            "properties": {"datetime": None},
+            "assets": {
+                "rows": {
+                    "href": "s3://b/s2/q=1/items.parquet",
+                    "type": PARQUET,
+                    "roles": ["data"],
+                    "storage:refs": ["coop"],
+                }
+            },
+            "links": [],
+        },
+        f"{base}/q=1/q1.json",
+    )
+    (rows,) = in_collection(item, collection).assets
+    assert rows.href == f"{base}/q=1/items.parquet"
+    assert rows.index
+    # The globs alone miss the AWS fallback href of the bare item.
+    assert not with_index_globs(item, index_globs(collection)).assets[0].index

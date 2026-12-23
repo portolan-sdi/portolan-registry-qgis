@@ -1322,15 +1322,23 @@ def test_walked_cog_items_open_no_duckdb(catalog, monkeypatch):
     assert sorted(file.href for file in walked) == [_tile(catalog, "a"), _tile(catalog, "b")]
 
 
-def test_walked_indexes_keep_the_files_when_duckdb_fails(catalog, monkeypatch):
+def test_a_walk_keeps_its_files_when_duckdb_fails(catalog, monkeypatch):
     def broken(*_args, **_kwargs):
         msg = "the extension host is blocked"
         raise OSError(msg)
 
     monkeypatch.setattr(parquet_query, "connection", broken)
-    href = f"{catalog['base']}/quarters/collection.json"
-    # The quarters keep their files in indexes, so the walk logs the error and gives none.
-    assert mosaic.walked_files(href, Wanted(Everything()), fetch_json) == []
+    # The GeoParquet items keep their own files.
+    parts = f"{catalog['base']}/parts/collection.json"
+    walked = mosaic.walked_files(parts, Wanted(Everything()), fetch_json)
+    assert sorted(file.href for file in walked) == [
+        f"{catalog['base']}/parts/a/a.parquet",
+        f"{catalog['base']}/parts/b/b.parquet",
+    ]
+    # The quarters keep their files in indexes only, so the error stays.
+    quarters = f"{catalog['base']}/quarters/collection.json"
+    with pytest.raises(OSError, match="extension host"):
+        mosaic.walked_files(quarters, Wanted(Everything()), fetch_json)
 
 
 def test_walked_items_take_the_storage_schemes_of_their_collection(catalog):
@@ -1341,6 +1349,13 @@ def test_walked_items_take_the_storage_schemes_of_their_collection(catalog):
     # An item at the start takes the schemes of its collection too.
     item_href = f"{catalog['base']}/stored/a/a.json"
     walked = mosaic.walked_files(item_href, Wanted(Everything()), fetch_json)
+    assert [file.href for file in walked] == [_tile(catalog, "a")]
+
+
+def test_index_rows_take_the_storage_schemes_of_their_item(catalog):
+    # The walk starts at a catalog. Only the child collection gives the schemes.
+    href = f"{catalog['base']}/stored-index/catalog.json"
+    walked = mosaic.walked_files(href, Wanted(Everything()), fetch_json)
     assert [file.href for file in walked] == [_tile(catalog, "a")]
 
 

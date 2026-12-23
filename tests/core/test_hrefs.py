@@ -434,6 +434,20 @@ AWS = {
             id="ref-fills-the-bucket-from-the-href",
         ),
         pytest.param(
+            "s3://us-west-2.opendata.source.coop/k/a.tif",
+            {"aws": {key: value for key, value in AWS.items() if key != "bucket"}},
+            ("aws",),
+            "https://s3.eu-west-1.amazonaws.com/us-west-2.opendata.source.coop/k/a.tif",
+            id="dotted-bucket-takes-the-path-style",
+        ),
+        pytest.param(
+            "s3://my.bucket/k/a.tif",
+            {"aws": {**AWS, "bucket": "my.bucket", "region": None}},
+            (),
+            None,
+            id="dotted-bucket-with-an-unfilled-template",
+        ),
+        pytest.param(
             "s3://tge-labs/k/a.tif",
             {"az": {**SOURCE_COOP, "type": "ms-azure"}, "bad": "text"},
             (),

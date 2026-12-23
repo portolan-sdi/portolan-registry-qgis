@@ -72,7 +72,7 @@ msgstr ""
 msgid "Add the data to the map, or download it."
 msgstr "Ajoutez les données à la carte ou téléchargez-les."
 
-#: portolan_registry_qgis/gui/window.py
+#: portolan_registry_qgis/gui/offers.py
 #, python-brace-format
 msgid "Add the full-detail files of {title} for the area on screen as one layer."
 msgstr ""
@@ -581,6 +581,10 @@ msgstr "Décompte des entités de {name}…"
 msgid "Custom terms"
 msgstr "Conditions particulières"
 
+#: portolan_registry_qgis/gui/browser.py
+msgid "Datasets of the Portolan registry"
+msgstr "Jeux de données du registre Portolan"
+
 #. A button that shows the chosen years, such as "Dates: 2020-2024".
 #: portolan_registry_qgis/gui/dates.py
 #, python-brace-format
@@ -630,6 +634,16 @@ msgstr ""
 #: portolan_registry_qgis/core/facts.py
 msgid "Documentation"
 msgstr "Documentation"
+
+#: portolan_registry_qgis/gui/browser.py
+#, python-brace-format
+msgid "Double-click to add the files of {title} on screen"
+msgstr "Double-cliquez pour ajouter les fichiers de {title} visibles à l'écran"
+
+#: portolan_registry_qgis/gui/browser.py
+#, python-brace-format
+msgid "Double-click, or drag onto the map, to add {title}"
+msgstr "Double-cliquez, ou faites glisser sur la carte, pour ajouter {title}"
 
 #. the title of the dialog that confirms a download.
 #: portolan_registry_qgis/gui/downloads.py
@@ -1421,6 +1435,12 @@ msgstr "Les {n} premiers documents de {start} ont été lus, et le reste a été
 msgid "Read the registry again"
 msgstr "Relire le registre"
 
+#. a task in the QGIS task manager that reads the entry of a dataset.
+#: portolan_registry_qgis/gui/browser.py
+#, python-brace-format
+msgid "Read {title}"
+msgstr "Lire {title}"
+
 #. A background task that reads the image at {url}.
 #. a task in the QGIS task manager that reads the document at {url}.
 #: portolan_registry_qgis/gui/loading.py portolan_registry_qgis/gui/pictures.py
@@ -1580,7 +1600,7 @@ msgstr "Tout afficher"
 msgid "Show data from every year"
 msgstr "Afficher les données de toutes les années"
 
-#: portolan_registry_qgis/gui/window.py
+#: portolan_registry_qgis/gui/offers.py
 msgid "Show full detail here"
 msgstr "Afficher le détail complet ici"
 
@@ -1916,7 +1936,7 @@ msgstr ""
 "sur les données, puis utilisez de nouveau Voir sur la carte pour le détail "
 "complet."
 
-#: portolan_registry_qgis/gui/window.py
+#: portolan_registry_qgis/gui/offers.py
 #, python-brace-format
 msgid "The preview of {title} is coarse at this zoom."
 msgstr "L'aperçu de {title} est grossier à ce zoom."
@@ -2331,6 +2351,7 @@ msgstr[1] ""
 "{n} entités n'ont pas de géométrie, car leur type de géométrie ne convient "
 "pas à la couche."
 
+#: portolan_registry_qgis/gui/browser.py
 #: portolan_registry_qgis/gui/catalog_tree.py
 #, python-brace-format
 msgid "{n} file"
@@ -2479,11 +2500,17 @@ msgstr "{title} (détail complet)"
 msgid "{title} (preview)"
 msgstr "{title} (aperçu)"
 
+#: portolan_registry_qgis/gui/browser.py
+#, python-brace-format
+msgid "{title} has no data of its own. Add an entry below it."
+msgstr "{title} n'a pas de données propres. Ajoutez une entrée située en dessous."
+
 #: portolan_registry_qgis/qgis_io/blocking.py
 #, python-brace-format
 msgid "{title} has no file in this format. It has: {formats}."
 msgstr "{title} n'a aucun fichier dans ce format. Formats présents : {formats}."
 
+#: portolan_registry_qgis/gui/browser.py
 #: portolan_registry_qgis/qgis_io/blocking.py
 #, python-brace-format
 msgid "{title} has no file that QGIS can open."

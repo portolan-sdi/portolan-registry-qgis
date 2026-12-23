@@ -61,6 +61,9 @@ class PortolanRegistryPlugin:
         self.bug_action: QAction | None = None
         self.window: Any = None
         self.provider: PortolanProvider | None = None
+        self.adder: Any = None
+        self._browser: Any = None
+        self._drops: Any = None
         self._preprocessor: str | None = None
         self._warned_save = False
 
@@ -79,9 +82,37 @@ class PortolanRegistryPlugin:
             _remove_stale()
             QgsApplication.instance().aboutToQuit.connect(parquet_layer.discard_session)
 
+    def _add_to_browser(self) -> None:
+        """Add the Portolan entry to the Browser panel, and take the drops of its datasets."""
+        from portolan_registry_qgis.gui.browser import BrowserProvider, DatasetAdder, DropHandler
+
+        self.adder = DatasetAdder(self.iface, self.server)
+        self._browser = BrowserProvider(_ICON, self.adder)
+        QgsApplication.dataItemProviderRegistry().addProvider(self._browser)
+        self._drops = DropHandler(self.adder)
+        self.iface.registerCustomDropHandler(self._drops)
+        self.iface.mapCanvas().extentsChanged.connect(self._map_moved)
+
+    def _remove_from_browser(self) -> None:
+        if self.adder is None:
+            return
+        with contextlib.suppress(TypeError):
+            self.iface.mapCanvas().extentsChanged.disconnect(self._map_moved)
+        self.iface.unregisterCustomDropHandler(self._drops)
+        # The registry deletes the provider, and the panel drops its entries.
+        QgsApplication.dataItemProviderRegistry().removeProvider(self._browser)
+        self.adder.release()
+        self.adder = self._browser = self._drops = None
+
+    def _map_moved(self) -> None:
+        """Offer full detail of a preview. Once the window exists, it makes the offers."""
+        if self.window is None and self.adder is not None:
+            self.adder.offer.check()
+
     def initGui(self) -> None:
         """Create the menu entry and toolbar button. QGIS calls this on load."""
         self.initProcessing()
+        self._add_to_browser()
         self.action = QAction(QIcon(str(_ICON)), "Portolan Registry", self.iface.mainWindow())
         self.action.setCheckable(True)
         self.action.setToolTip(_("Browse the Portolan registry"))
@@ -132,6 +163,7 @@ class PortolanRegistryPlugin:
             self.iface.removePluginWebMenu(MENU, self.bug_action)
             self.bug_action.deleteLater()
             self.bug_action = None
+        self._remove_from_browser()
         if self.provider is not None:
             # The registry deletes the provider.
             QgsApplication.processingRegistry().removeProvider(self.provider)
@@ -169,6 +201,9 @@ class PortolanRegistryPlugin:
 
             self.window = RegistryWindow(self.iface, self.server, registry_url(), browser_base())
             self.window.visibility_changed.connect(self._window_visibility)
+            if self.adder is not None:
+                self.window.offer.take_over(self.adder.offer)
+                self.window.offer.check()
         self.window.setVisible(visible)
         if visible:
             self.window.raise_()

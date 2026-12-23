@@ -172,6 +172,35 @@ class Loader:
         self._tasks = tasks
         # The years that a mosaic or a table of items keeps. The window sets it.
         self.dates: DateRange | None = None
+        self._running: set[Any] = set()
+        self._released = False
+
+    def release(self) -> None:
+        """Stop the tasks that run, and drop their results. Call before the plugin unloads."""
+        self._released = True
+        for task in list(self._running):
+            task.cancel()
+
+    def _run(
+        self,
+        description: str,
+        work: Callable[[Any], object],
+        done: Callable[[object, BaseException | None], None],
+        *,
+        hidden: bool = False,
+    ) -> Any:
+        """Run ``work`` as ``run_task`` does, and call ``done`` unless ``release`` ran."""
+
+        def ended(result: object, error: BaseException | None) -> None:
+            self._running.discard(task)
+            if not self._released:
+                done(result, error)
+            elif isinstance(result, parquet_layer.Prepared):
+                parquet_layer.discard_path(result.path)
+
+        task = run_task(description, work, ended, hidden=hidden)
+        self._running.add(task)
+        return task
 
     def _add_layers(self, layers: list[Any]) -> bool:
         return add_layers(self._iface.mapCanvas(), layers)
@@ -210,7 +239,7 @@ class Loader:
                 zoomed(added.format(n=number(len(layers)), title=document.title), moved=moved)
             )
 
-        run_task(_("Open vector tiles of {title}").format(title=document.title), prepare, done)
+        self._run(_("Open vector tiles of {title}").format(title=document.title), prepare, done)
 
     def add_asset(self, dataset: Dataset, asset: Asset, name: str | None = None) -> None:
         """Add ``asset`` of ``dataset`` whole, read in place, named ``name`` or the asset's label.
@@ -227,7 +256,7 @@ class Loader:
                 return
             self._add_read_asset(dataset, asset, lambda _url: header, name)
 
-        run_task(
+        self._run(
             _("Read {url}").format(url=asset.href),
             lambda _task: layer_io.csv_header(asset.href),
             done,
@@ -340,7 +369,7 @@ class Loader:
             self._copy_parquet(dataset.credit, read_from, result, in_scope=limited)
 
         self._messages.info(_("Reading {name} with DuckDB…").format(name=name))
-        task = run_task(_("Read {url} with DuckDB").format(url=source), read, planned)
+        task = self._run(_("Read {url} with DuckDB").format(url=source), read, planned)
         self._tasks.follow(task, _("Counting the features of {name}…").format(name=name))
 
     def _confirm_features(
@@ -399,7 +428,7 @@ class Loader:
             self._show_copy(credit, read_from, planned, result, in_scope=in_scope)
 
         self._messages.info(_copying(planned, name))
-        task = run_task(_("Copy {url} with DuckDB").format(url=planned.url), copy, done)
+        task = self._run(_("Copy {url} with DuckDB").format(url=planned.url), copy, done)
         self._tasks.follow(task, _("Copying the features of {name}…").format(name=name))
 
     def _show_copy(
@@ -629,6 +658,10 @@ class Loader:
         hrefs = [file.href for file in files]
 
         def done(result: Path | None, error: BaseException | None) -> None:
+            if self._released:
+                if result is not None:
+                    parquet_layer.discard_path(result)
+                return
             self._tasks.hide_progress()
             self._tasks.finish(Busy.MOSAIC)
             if result is None:

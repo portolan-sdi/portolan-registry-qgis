@@ -56,6 +56,7 @@ from portolan_registry_qgis.gui.catalog_tree import CatalogTree
 from portolan_registry_qgis.gui.details import SETTINGS_GROUP, DetailsPanel
 from portolan_registry_qgis.gui.downloads import Downloads
 from portolan_registry_qgis.gui.loading import STACK_COMMANDS, Loader, duckdb_ready
+from portolan_registry_qgis.gui.offers import DetailOffer
 from portolan_registry_qgis.gui.pictures import (
     ImageCache,
     WorldMap,
@@ -72,10 +73,7 @@ from portolan_registry_qgis.gui.viewer import Viewer
 from portolan_registry_qgis.gui.widgets import open_url, theme_icon
 from portolan_registry_qgis.qgis_io import parquet_layer
 from portolan_registry_qgis.qgis_io.canvas import (
-    PREVIEW_OF,
-    PREVIEW_TITLE,
     CanvasError,
-    coarse_previews,
     zoom_to,
 )
 from portolan_registry_qgis.qgis_io.documents import DocumentCache
@@ -142,11 +140,6 @@ class RegistryWindow(QDialog):
         self._kind_reads: set[str] = set()
         # The search result or bookmark that the window opens, until its document shows.
         self._target: IndexRow | Bookmark | None = None
-        # The preview layers that offered full detail since the map last fit them,
-        # and the message bar item of the offer.
-        self._offered: set[str] = set()
-        self._offer: Any = None
-        self._offer_layer: str | None = None
         self.images = ImageCache(self)
         self.world = WorldMap(self)
         self.logomark_file: Path | None = None
@@ -162,6 +155,7 @@ class RegistryWindow(QDialog):
         )
         self._loader = Loader(self, iface, server, self.messages, self.tasks)
         self._viewer = Viewer(iface, self._loader, self.messages, self.tasks)
+        self.offer = DetailOffer(iface, self.messages, self._show_detail_here)
         self._downloads = Downloads(self, self.messages, self.tasks)
         self.details.sql_tab.set_limits(self._quiet_limits)
         self._build()
@@ -318,7 +312,10 @@ class RegistryWindow(QDialog):
         self.visibility_changed.emit(False)
 
     def disconnect_canvas(self) -> None:
-        """Stop following the map canvas and the project. Call before the window is deleted."""
+        """Stop the work of the window and its look at the map. Call before the window is deleted."""
+        self.offer.close()
+        self._loader.release()
+        self.tasks.retire()
         self.registry_list.release()
         self.details.release()
         with contextlib.suppress(TypeError):
@@ -706,50 +703,12 @@ class RegistryWindow(QDialog):
         """Follow the map with the SQL of a map-view scope, and offer full detail of a preview."""
         if self.isVisible() and isinstance(self._quiet_scope(), MapView):
             self.details.sql_tab.scope_changed()
-        self._check_previews()
+        self.offer.check()
 
     # ---------- previews ----------
 
-    def _offer_shown(self) -> bool:
-        """Return whether the offer of full detail is still on the message bar."""
-        offer = self._offer
-        return offer is not None and any(item is offer for item in self._iface.messageBar().items())
-
-    def _check_previews(self) -> None:
-        """Offer full detail once when the map zooms past a visible preview layer.
-
-        A preview offers again only after the map fits it again. The offer of a
-        preview that fits again leaves the message bar.
-        """
-        coarse = coarse_previews(self._iface.mapCanvas())
-        ids = {layer.id() for layer in coarse}
-        self._offered &= ids
-        shown = self._offer_shown()
-        if shown and self._offer_layer not in ids:
-            self._iface.messageBar().popWidget(self._offer)
-            shown = False
-        fresh = [layer for layer in coarse if layer.id() not in self._offered]
-        if shown or not fresh:
-            return
-        layer = fresh[0]
-        href = str(layer.customProperty(PREVIEW_OF))
-        title = str(layer.customProperty(PREVIEW_TITLE) or layer.name())
-        self._offered.add(layer.id())
-        self._offer_layer = layer.id()
-        self._offer = self.messages.offer(
-            _("The preview of {title} is coarse at this zoom.").format(title=title),
-            _("Show full detail here"),
-            _("Add the full-detail files of {title} for the area on screen as one layer.").format(
-                title=title
-            ),
-            lambda: self._show_detail_here(href, title),
-        )
-
     def _show_detail_here(self, href: str, title: str) -> None:
-        """Close the offer, then add the full detail of the collection at ``href`` on screen."""
-        if self._offer_shown():
-            self._iface.messageBar().popWidget(self._offer)
-        self._offer = None
+        """Add the full detail of the collection at ``href`` on screen."""
         current = self._document
         if current is not None and same_href(current.href, href):
             self._viewer.add_detail(self.dataset(current), self._dates)

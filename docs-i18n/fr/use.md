@@ -1,5 +1,5 @@
 ---
-source_sha256: 1f8f2525fdac5c194887e73b5123912173da375575dc6dc8a6b3be1ba6a4237d
+source_sha256: 2daf596d43376b369cd545d62ba7d6811da9fbfa47b181ac52cbb708cb511206
 ---
 
 <!-- vale off -->
@@ -194,6 +194,12 @@ Une ressource GeoParquet partitionnée se télécharge sous la forme de chaque f
 La barre compte les octets téléchargés quand le catalogue donne la taille de chaque fichier, et sinon les fichiers. Elle montre le temps restant.
 
 L'extension enregistre chaque fichier dans le dossier que vous choisissez, au même chemin relatif que dans le catalogue, donc la copie s'ouvre comme un catalogue STAC local. Après chaque téléchargement, l'extension vérifie le fichier avec sa `file:checksum` quand le catalogue en donne une. Une seconde exécution ignore les fichiers déjà complets, donc elle reprend un téléchargement interrompu.
+
+## Utiliser le panneau Explorateur
+
+Le panneau **Explorateur** de QGIS a une entrée **Portolan**. Elle liste les éditeurs du registre. Ouvrez un éditeur pour voir son catalogue sous forme d'arborescence. Lorsque tous les enfants d'une collection sont des items, une seule entrée, telle que **240 fichiers**, les représente tous. Double-cliquez dessus pour ajouter les fichiers visibles à l'écran en une seule couche. L'infobulle d'une entrée donne son URL, que demandent les outils de traitement.
+
+Double-cliquez sur un jeu de données, ou faites-le glisser sur la carte, pour l'ajouter comme le fait **Voir sur la carte**. Un jeu de données sans PMTiles ni COG ajoute ses données complètes pour la zone visible à l'écran, ou les fichiers de ses items. Lorsque la carte ne montre aucune partie du jeu de données, il se charge en entier. Un chargement de plus de 1 000 000 d'entités demande d'abord confirmation. La barre d'état de QGIS montre la progression. Les dates, la zone d'intérêt et le SQL de la fenêtre Portolan Registry ne s'appliquent pas ici.
 
 ## Utiliser les outils de traitement
 

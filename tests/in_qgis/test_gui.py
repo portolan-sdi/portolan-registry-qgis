@@ -485,6 +485,26 @@ def test_view_on_map_adds_the_tiles_and_load_full_data_the_parquet(iface, server
     window.disconnect_canvas()
 
 
+def test_a_copy_that_ends_after_the_window_leaves_no_file(iface, server, catalog, monkeypatch):
+    window = open_window(iface, server, catalog)
+    open_collection(window)
+    made = []
+    prepare = parquet_layer.prepare
+
+    def slow(*args):
+        prepared = prepare(*args)
+        made.append(prepared.path)
+        time.sleep(0.5)
+        return prepared
+
+    monkeypatch.setattr(parquet_layer, "prepare", slow)
+    window.details.load_button.click()
+    wait_for(lambda: made, timeout=60)
+    window.disconnect_canvas()
+    wait_for(lambda: not made[0].exists())
+    assert not QgsProject.instance().mapLayers()
+
+
 def add_whole(window, name):
     """Add the file in row ``name`` with Add selected."""
     window.details.assets.clearSelection()

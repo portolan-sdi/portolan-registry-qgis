@@ -57,6 +57,7 @@ class TaskController(QFrame):
         self._messages = messages
         self._job: DownloadJob | None = None
         self._busy: set[Busy] = set()
+        self._retired = False
         # The task of the mosaic search, the mosaic build, or the listing.
         # Cancel stops it.
         self._task: QgsTask | None = None
@@ -126,6 +127,8 @@ class TaskController(QFrame):
                 executor.shutdown(cancel_futures=True)
 
         def done(result: object, error: BaseException | None) -> None:
+            if self._retired:
+                return
             # ``task`` is bound below, before the walk can end.
             try:
                 self.hide_progress()
@@ -196,6 +199,11 @@ class TaskController(QFrame):
         self.progress.setFormat(progress_text(message, fraction, left))
         self.progress.show()
         self.show()
+
+    def retire(self) -> None:
+        """Stop the running task, and drop the result of a walk. Call before the widget goes."""
+        self._retired = True
+        self.stop()
 
     def stop(self) -> None:
         """Stop the download, or the task that Cancel tracks."""

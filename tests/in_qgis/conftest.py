@@ -188,6 +188,7 @@ class FakeIface:
         self.bar = QgsMessageBar()
         self.menu = []
         self.toolbar = []
+        self.drop_handlers = []
 
     def mainWindow(self):
         return self.window
@@ -197,6 +198,12 @@ class FakeIface:
 
     def messageBar(self):
         return self.bar
+
+    def registerCustomDropHandler(self, handler):
+        self.drop_handlers.append(handler)
+
+    def unregisterCustomDropHandler(self, handler):
+        self.drop_handlers.remove(handler)
 
     def addPluginToWebMenu(self, _menu, action):
         self.menu.append(action)

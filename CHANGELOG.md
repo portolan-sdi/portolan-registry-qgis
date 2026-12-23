@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The QGIS **Browser** panel has a **Portolan** entry with the publishers and their catalogs. Double-click a dataset, or drag it onto the map, to add it as **View on map** does.
 - The Processing toolbox has a **Portolan** group. **Load collection** returns a collection as a layer, limited to an area of interest, for models and scripts. **Download collection** saves a collection to a folder. Both work without the Portolan Registry window.
 - Each layer that the plugin adds has its title, description, license, publisher, and collection URL in **Layer Properties > Metadata**. The copyright decoration and print layouts show the publisher and the license. The publisher is the organization that made the data, not the host of the mirror.
 - **Copy citation** under **Details** copies the publisher, year, title, and URL of a dataset, or the citation that the publisher wrote.

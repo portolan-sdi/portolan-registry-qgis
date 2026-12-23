@@ -189,6 +189,12 @@ The bar counts the bytes downloaded when the catalog gives the size of every fil
 
 The plugin saves each file in the folder you pick, at the same relative path as in the catalog, so the copy opens as a local STAC catalog. After each download, the plugin checks the file against its `file:checksum` when the catalog gives one. A second run skips files that are already complete, so it resumes an interrupted download.
 
+## Use the Browser panel
+
+The QGIS **Browser** panel has a **Portolan** entry. It lists the publishers of the registry. Open a publisher to see its catalog as a tree. When every child of a collection is an item, one entry such as **240 files** stands for all of them. Double-click it to add the files on screen as one layer. The tooltip of an entry gives its URL, which the Processing tools take.
+
+Double-click a dataset, or drag it onto the map, to add it as **View on map** does. A dataset with neither PMTiles nor a COG adds its full data for the area on screen, or its item files. When the map shows none of the dataset, the whole dataset loads. A load of more than 1,000,000 features asks first. The QGIS status bar shows the progress. The dates, the area of interest, and the SQL of the Portolan Registry window do not apply here.
+
 ## Use the Processing tools
 
 The **Portolan** group of the Processing toolbox has two tools. Both work in models, in batch runs, in Python scripts, and in `qgis_process`, and the Portolan Registry window does not have to be open. **Collection URL** is the address of the `collection.json` file.

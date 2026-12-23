@@ -509,6 +509,8 @@ def test_pick_file():
     chosen = pick_file(both, "parquet", duckdb_ok=True)
     assert chosen is not None
     assert chosen.href == f"{BASE}/parquet"
+    copc = {"href": "./cloud.copc.laz", "type": "application/vnd.laszip+copc", "roles": ["data"]}
+    assert picked(_collection(assets={"cloud": copc})) == "copc"
     # The items hold the full detail of an overview.
     links = [{"rel": "item", "href": "./a/a.json"}]
     items = _collection(links=links, assets={"overview": OVERVIEW})

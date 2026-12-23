@@ -25,6 +25,7 @@ from portolan_registry_qgis.core.loadable import (
     parquet_name,
     parquet_to_clip,
     pick_file,
+    pick_targets,
     plan_summary,
     preview_name,
     split_plan,
@@ -148,12 +149,29 @@ def _with_read_kinds(document: Document, cancelled: Callable[[], bool] | None) -
     return with_kinds(document, kinds)
 
 
+def _shows_without_probe(document: Document) -> bool:
+    """Return whether View on map needs no look into the GeoParquet files of ``document``."""
+    view = pick_targets(document.loadable(), duckdb_ok=True).view
+    if view is None:
+        return False
+    if view.asset is None:
+        # The tiles come from a link of the document.
+        return True
+    # An overview needs an index of items for its full detail, and the look finds the index.
+    return not view.asset.is_overview or mirror.mirror_href(document) is not None
+
+
 def open_dataset(
-    href: str, registry_url: str, cancelled: Callable[[], bool] | None = None
+    href: str,
+    registry_url: str,
+    cancelled: Callable[[], bool] | None = None,
+    *,
+    view: bool = False,
 ) -> Dataset:
     """Read the document at ``href``, its collection, and its credit.
 
-    The registry gives the publisher when the collection names none. Raise
+    The registry gives the publisher when the collection names none. With ``view``, a dataset
+    that has tiles or a COG skips the slower look into its GeoParquet files. Raise
     BlockingError when the document cannot be read.
     """
     try:
@@ -171,7 +189,8 @@ def open_dataset(
             log(_("Could not read {url}: {error}").format(url=parent, error=error))
         else:
             document = with_schemes(document, collection.storage)
-    document = _with_read_kinds(document, cancelled)
+    if not (view and _shows_without_probe(document)):
+        document = _with_read_kinds(document, cancelled)
     credit = credit_of(document, collection)
     if not credit.makers:
         credit = credit_of(document, collection, _registry_entry(document, registry_url))

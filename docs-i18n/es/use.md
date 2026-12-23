@@ -1,5 +1,5 @@
 ---
-source_sha256: 1f8f2525fdac5c194887e73b5123912173da375575dc6dc8a6b3be1ba6a4237d
+source_sha256: 2daf596d43376b369cd545d62ba7d6811da9fbfa47b181ac52cbb708cb511206
 ---
 
 <!-- vale off -->
@@ -194,6 +194,12 @@ Un recurso GeoParquet particionado se descarga como cada archivo que coincide co
 La barra cuenta los bytes descargados cuando el catálogo da el tamaño de cada archivo, y si no, los archivos. Muestra el tiempo restante.
 
 El complemento guarda cada archivo en la carpeta que usted elige, en la misma ruta relativa que en el catálogo, así que la copia se abre como un catálogo STAC local. Después de cada descarga, el complemento verifica el archivo con su `file:checksum` cuando el catálogo lo da. Una segunda ejecución omite los archivos que ya están completos, así que reanuda una descarga interrumpida.
+
+## Usar el panel Navegador
+
+El panel **Navegador** de QGIS tiene una entrada **Portolan**. Muestra los publicadores del registro. Abra un publicador para ver su catálogo como un árbol. Cuando todos los hijos de una colección son ítems, una sola entrada, como **240 archivos**, los representa a todos. Haga doble clic en ella para añadir los archivos que se ven en pantalla como una sola capa. El mensaje emergente de una entrada da su URL, que es la que piden las herramientas de Procesos.
+
+Haga doble clic en un conjunto de datos, o arrástrelo al mapa, para añadirlo como lo hace **Ver en el mapa**. Un conjunto de datos sin PMTiles ni COG añade sus datos completos en el área que se ve en pantalla, o los archivos de sus ítems. Cuando el mapa no muestra ninguna parte del conjunto de datos, se carga entero. Una carga de más de 1 000 000 de objetos pregunta antes. La barra de estado de QGIS muestra el progreso. Las fechas, el área de interés y el SQL de la ventana Portolan Registry no se aplican aquí.
 
 ## Usar las herramientas de Procesos
 

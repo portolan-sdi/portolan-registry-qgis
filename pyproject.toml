@@ -309,6 +309,11 @@ ignore_names = [
     "loadAlgorithms",
     "processAlgorithm",
     "shortHelpString",
+    # QGIS calls these methods on a data item provider and its items.
+    "capabilities",
+    "createChildren",
+    "createDataItem",
+    "dataProviderKey",
     # QGIS shows this attribute of a metadata contact.
     "organization",
     # http.server and socketserver read these class attributes and call these

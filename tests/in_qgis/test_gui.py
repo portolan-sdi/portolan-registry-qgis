@@ -52,6 +52,7 @@ from portolan_registry_qgis.plugin import (
 from portolan_registry_qgis.qgis_io import layers as layer_io
 from portolan_registry_qgis.qgis_io import mosaic, network, parquet_layer
 from portolan_registry_qgis.qgis_io.canvas import PREVIEW_OF, PREVIEW_TITLE
+from portolan_registry_qgis.qgis_io.documents import DocumentCache
 from portolan_registry_qgis.qgis_io.downloader import DownloadJob
 from portolan_registry_qgis.qgis_io.layers import PMTILES_PROPERTY
 from portolan_registry_qgis.qgis_io.log import Messages
@@ -1979,4 +1980,73 @@ def test_item_collection_lists_its_files(iface, server, catalog, monkeypatch):
     window.details.add.click()
     wait_for(lambda: len(QgsProject.instance().mapLayers()) == 1, timeout=60)
     assert asset_row(window, "b").data(0, ON_MAP_ROLE)
+    window.disconnect_canvas()
+
+
+def test_the_thumbnail_shows_when_the_kinds_change(iface, server, catalog, monkeypatch):
+    window = open_window(iface, server, catalog)
+    open_catalog(window)
+    window.catalog_tree.tree.setCurrentItem(window.catalog_tree.tree.topLevelItem(0))
+    wait_for(lambda: window.details.hero.has_picture)
+    document = window.document
+    thumb = document.thumbnail.href
+    picture = window.images.get(thumb)
+    pending = []
+    monkeypatch.setattr(window.images, "request", lambda url, show: pending.append((url, show)))
+    window.details.show_document(document, None, None)
+    assert not window.details.hero.has_picture
+    # The window marks the GeoParquet kinds in a copy while the thumbnail loads.
+    monkeypatch.setattr(window, "_document", dataclasses.replace(document))
+    for url, show in pending:
+        if url == thumb:
+            show(picture)
+    assert window.details.hero.has_picture
+    window.disconnect_canvas()
+
+
+def test_the_sql_files_arrive_when_the_kinds_change(iface, server, catalog, monkeypatch):
+    window = open_item_files(iface, server, catalog)
+    pending = []
+    monkeypatch.setattr(
+        loading_module.Loader,
+        "list_item_files",
+        lambda _self, _document, _scope, on_files, **_kwargs: pending.append(on_files),
+    )
+    given = []
+    monkeypatch.setattr(
+        window.details.sql_tab, "set_item_files", lambda asset, hrefs: given.append(hrefs)
+    )
+    asset = next(asset for asset in window.document.assets if asset.format == "parquet")
+    window.details.sql_tab.files_needed.emit(asset)
+    assert len(pending) == 1
+    # The window marks the GeoParquet kinds in a copy while the walk runs.
+    monkeypatch.setattr(window, "_document", dataclasses.replace(window.document))
+    pending[0](["https://example.com/a.parquet"])
+    assert given == [["https://example.com/a.parquet"]]
+    window.disconnect_canvas()
+
+
+def test_the_item_rows_fill_when_the_kinds_change(iface, server, catalog, monkeypatch):
+    window = open_item_files(iface, server, catalog)
+    details = window.details
+    wait_for(lambda: hasattr(asset_row(window, "a").data(0, ROLE), "asset"))
+    pending = []
+    read = DocumentCache.open
+
+    def deferred(cache, href, then, *, quiet=False):
+        if quiet:
+            pending.append((cache, href, then))
+        else:
+            read(cache, href, then, quiet=quiet)
+
+    monkeypatch.setattr(DocumentCache, "open", deferred)
+    document = window.document
+    details.show_document(document, None, None)
+    assert not hasattr(asset_row(window, "a").data(0, ROLE), "asset")
+    # The window marks the GeoParquet kinds in a copy while the items load.
+    monkeypatch.setattr(window, "_document", dataclasses.replace(document))
+    for cache, href, then in pending:
+        read(cache, href, then, quiet=True)
+    wait_for(lambda: hasattr(asset_row(window, "a").data(0, ROLE), "asset"))
+    assert hasattr(asset_row(window, "b").data(0, ROLE), "asset")
     window.disconnect_canvas()

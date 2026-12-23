@@ -589,7 +589,7 @@ class DetailsPanel(QScrollArea):
         if thumb is not None:
 
             def show(picture: Picture | None) -> None:
-                if self._current() is document and picture is not None:
+                if self._shows(document) and picture is not None:
                     self.hero.set_picture(picture)
                     self.hero.show()
 
@@ -797,7 +797,7 @@ class DetailsPanel(QScrollArea):
         globs = index_globs(document)
 
         def opened(item: object, _error: BaseException | None) -> None:
-            if self._current() is not document or shown != self._shown:
+            if not self._shows(document) or shown != self._shown:
                 return
             read = with_index_globs(item, globs) if isinstance(item, Document) else None
             found = item_file(read) if read is not None else None
@@ -823,6 +823,11 @@ class DetailsPanel(QScrollArea):
             return
         self.assets.takeTopLevelItem(self.assets.indexOfTopLevelItem(row))
         self._add_item_rows(document, more.rest)
+
+    def _shows(self, document: Document) -> bool:
+        """Return whether the panel shows ``document``, or a copy of it with new GeoParquet kinds."""
+        current = self._current()
+        return current is not None and current.href == document.href
 
     def mark_on_map(self, *_args: object) -> None:
         """Mark the file rows that a layer in the project already reads."""

@@ -714,7 +714,8 @@ class RegistryWindow(QDialog):
             return
 
         def listed(hrefs: list[str]) -> None:
-            if self._document is document:
+            # New GeoParquet kinds replace the document with a copy of the same href.
+            if self._document is not None and self._document.href == document.href:
                 self.details.sql_tab.set_item_files(asset, hrefs)
 
         self._loader.list_item_files(document, scoped[0], listed)

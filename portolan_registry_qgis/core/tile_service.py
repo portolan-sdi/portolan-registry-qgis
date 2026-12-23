@@ -65,7 +65,7 @@ def _zoom(value: object, default: int) -> int:
 def _bounds(value: object) -> tuple[float, float, float, float] | None:
     if not isinstance(value, list) or len(value) != 4:
         return None
-    if not all(isinstance(part, (int, float)) for part in value):
+    if not all(isinstance(part, (int, float)) and not isinstance(part, bool) for part in value):
         return None
     west, south, east, north = (float(part) for part in value)
     return west, south, east, north

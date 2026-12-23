@@ -1,5 +1,5 @@
 ---
-source_sha256: 2daf596d43376b369cd545d62ba7d6811da9fbfa47b181ac52cbb708cb511206
+source_sha256: e06880ae448791027b599096c4039c1070f2c0af2eb21eecc317b191e86f3c45
 ---
 
 <!-- vale off -->
@@ -172,7 +172,7 @@ Le VRT va dans le même dossier temporaire que les GeoPackages, et l'extension l
 
 Chaque couche ajoutée par l'extension porte son crédit dans **Propriétés de la couche > Métadonnées** : le titre, la description, la licence, l'éditeur et les liens vers la collection et la licence. L'éditeur est l'organisation qui a produit les données, car la plupart des catalogues enregistrés sont des miroirs hébergés par une autre organisation. L'extension utilise le texte de crédit du champ `attribution` de la collection lorsqu'il existe. Sinon, elle utilise les `providers` ayant le rôle `licensor`, puis `producer`. Lorsque la licence n'a pas de nom standard, le crédit donne le lien vers ses conditions.
 
-La décoration **Étiquette de copyright**, sous **Vue > Décorations**, et les mises en page lisent ce crédit. Dans une étiquette de mise en page, `[% array_to_string(map_credits('Map 1')) %]` affiche le crédit de chaque couche de **Map 1**.
+La décoration **Étiquette de copyright**, sous **Vue > Décorations**, et les mises en page lisent ce crédit. Dans une étiquette de mise en page, `[% array_to_string(map_credits('Map 1')) %]` affiche le crédit de chaque couche de **Map 1**. Dans la décoration, `[% array_to_string(array_distinct(array_filter(array_foreach(@map_layers, to_string(layer_property(@element, 'attribution'))), @element <> ''))) %]` montre le crédit de chaque couche de l'extension.
 
 **Copier la citation**, à la fin de **Détails**, copie l'éditeur, l'année, le titre et l'URL du jeu de données sous forme de texte. Lorsque la collection donne sa propre citation dans `sci:citation`, le bouton copie ce texte. Lorsque la collection ne donne pas sa date de publication dans `published`, la citation n'a pas d'année.
 

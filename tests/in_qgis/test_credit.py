@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 from qgis.core import (
@@ -12,10 +14,12 @@ from qgis.core import (
     QgsExpressionContextUtils,
     QgsLayoutItemLabel,
     QgsLayoutItemMap,
+    QgsMapSettings,
     QgsPrintLayout,
     QgsProject,
     QgsRasterLayer,
     QgsRectangle,
+    QgsVectorLayer,
 )
 from qgis.PyQt.QtWidgets import QApplication, QPushButton
 
@@ -263,6 +267,20 @@ def test_a_layout_label_shows_the_credit(window):
     label.setText("[% array_to_string(map_credits('main')) %]")
     layout.addLayoutItem(label)
     assert label.currentText() == CREDIT
+
+    # The expression that docs/use.md gives for the Copyright Label decoration.
+    use = (Path(__file__).parents[2] / "docs" / "use.md").read_text(encoding="utf-8")
+    found = re.search(r"`\[% (array_to_string\(array_distinct\(.*?) %\]`", use)
+    assert found is not None
+    blank = QgsVectorLayer("Point", "blank", "memory")
+    settings = QgsMapSettings()
+    # The settings hold weak references only.
+    copy = layer.clone()
+    project.addMapLayers([blank, copy], False)
+    settings.setLayers([layer, blank, copy])
+    assert len(settings.layers()) == 3
+    shown_scope = QgsExpressionContextUtils.mapSettingsScope(settings)
+    assert QgsExpression(found[1]).evaluate(QgsExpressionContext([shown_scope])) == CREDIT
 
     context = QgsExpressionContext([QgsExpressionContextUtils.projectScope(project)])
     text = f"array_to_string(layer_property('{layer.id()}', 'attribution'))"

@@ -1,5 +1,5 @@
 ---
-source_sha256: 2daf596d43376b369cd545d62ba7d6811da9fbfa47b181ac52cbb708cb511206
+source_sha256: e06880ae448791027b599096c4039c1070f2c0af2eb21eecc317b191e86f3c45
 ---
 
 <!-- vale off -->
@@ -172,7 +172,7 @@ El VRT va a la misma carpeta temporal que los GeoPackages, y el complemento lo e
 
 Cada capa que añade el complemento lleva su crédito en **Propiedades de la capa > Metadatos**: el título, la descripción, la licencia, el editor y los enlaces a la colección y a la licencia. El editor es la organización que creó los datos, porque la mayoría de los catálogos registrados son réplicas que aloja otra organización. El complemento usa el texto de crédito del campo `attribution` de la colección cuando existe. Si no, usa los `providers` con el rol `licensor` y, después, `producer`. Cuando la licencia no tiene un nombre estándar, el crédito da el enlace a sus condiciones.
 
-La decoración **Etiqueta de derechos de autor**, en **Ver > Decoraciones**, y las composiciones de impresión leen este crédito. En una etiqueta de composición, `[% array_to_string(map_credits('Map 1')) %]` muestra el crédito de cada capa de **Map 1**.
+La decoración **Etiqueta de derechos de autor**, en **Ver > Decoraciones**, y las composiciones de impresión leen este crédito. En una etiqueta de composición, `[% array_to_string(map_credits('Map 1')) %]` muestra el crédito de cada capa de **Map 1**. En la decoración, `[% array_to_string(array_distinct(array_filter(array_foreach(@map_layers, to_string(layer_property(@element, 'attribution'))), @element <> ''))) %]` muestra el crédito de cada capa del complemento.
 
 **Copiar cita**, al final de **Detalles**, copia el editor, el año, el título y la URL del conjunto de datos como texto. Cuando la colección da su propia cita en `sci:citation`, el botón copia ese texto. Cuando la colección no da su fecha de publicación en `published`, la cita no lleva año.
 

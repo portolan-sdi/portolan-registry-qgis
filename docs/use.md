@@ -166,7 +166,7 @@ The VRT goes into the same scratch folder as the GeoPackages, and the plugin del
 
 Each layer that the plugin adds carries its credit in **Layer Properties > Metadata**: the title, the description, the license, the publisher, and links to the collection and the license. The publisher is the organization that made the data, because most registered catalogs are mirrors that another organization hosts. The plugin uses the credit text in the collection's `attribution` when there is one. Else it uses the `providers` with the role `licensor`, then `producer`. When the license has no standard name, the credit gives the link to its terms.
 
-The **Copyright Label** decoration under **View > Decorations** and print layouts read this credit. In a layout label, `[% array_to_string(map_credits('Map 1')) %]` shows the credit of each layer in **Map 1**.
+The **Copyright Label** decoration under **View > Decorations** and print layouts read this credit. In a layout label, `[% array_to_string(map_credits('Map 1')) %]` shows the credit of each layer in **Map 1**. In the decoration, `[% array_to_string(array_distinct(array_filter(array_foreach(@map_layers, to_string(layer_property(@element, 'attribution'))), @element <> ''))) %]` shows the credit of each layer from the plugin.
 
 **Copy citation** at the end of **Details** copies the publisher, year, title, and URL of the dataset as text. When the collection gives its own citation in `sci:citation`, the button copies that text. When the collection does not give its publication date in `published`, the citation has no year.
 

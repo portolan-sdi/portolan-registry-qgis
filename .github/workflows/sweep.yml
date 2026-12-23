@@ -5,26 +5,42 @@ name: Registry sweep
 
 on:
   schedule:
-    - cron: "17 5 * * *"
+    # Mondays at 05:17 UTC.
+    - cron: "17 5 * * 1"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   core:
     name: Core read path
-    runs-on: ubuntu-latest
+    # A 4-CPU RunsOn runner with 32 GB. On the default 16 GB the job ran out
+    # of memory while it mirrored the largest catalogs. When the org
+    # variable RUNSON_ENABLED is not 'true', the job falls back to
+    # ubuntu-latest.
+    runs-on: >-
+      ${{
+        vars.RUNSON_ENABLED == 'true'
+        && (!github.event.pull_request
+            || github.event.pull_request.head.repo.full_name
+               == github.repository)
+        && format('runs-on={0}/runner=4cpu-linux-x64/ram=32/spot=false', github.run_id)
+        || 'ubuntu-latest'
+      }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          # The default turns the cache off on self-hosted runners.
+          enable-cache: true
       - name: Sweep the registry
         run: uv run python scripts/sweep_registry.py --out sweep --catalog-warnings
       - name: Show the summary
@@ -36,7 +52,17 @@ jobs:
 
   qgis:
     name: QGIS layers (shard ${{ matrix.shard }})
-    runs-on: ubuntu-latest
+    # A 4-CPU RunsOn runner. When the org variable RUNSON_ENABLED is not
+    # 'true', the job falls back to ubuntu-latest.
+    runs-on: >-
+      ${{
+        vars.RUNSON_ENABLED == 'true'
+        && (!github.event.pull_request
+            || github.event.pull_request.head.repo.full_name
+               == github.repository)
+        && format('runs-on={0}/runner=4cpu-linux-x64/spot=false', github.run_id)
+        || 'ubuntu-latest'
+      }}
     timeout-minutes: 120
     strategy:
       fail-fast: false

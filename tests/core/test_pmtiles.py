@@ -118,6 +118,29 @@ def test_leaf_directories_and_runs(tmp_path):
     assert reader.tile(z, 0, 0) == tiles.get((z, 0, 0))
 
 
+def test_tile_length_reads_only_directories(tmp_path):
+    path = tmp_path / "sizes.pmtiles"
+    rng = random.Random(11)
+    coords = {(12, rng.randrange(4096), rng.randrange(4096)) for _ in range(30000)}
+    tiles = {c: f"tile {c}".encode() * (1 + c[1] % 5) for c in coords}
+    tiles[(0, 0, 0)] = b"world" * 1000
+    build(path, tiles)
+    log: list[tuple[int, int]] = []
+    reader = Reader(file_fetcher(path, log))
+    header = reader.header()
+    assert header.leaf_length > 0, "the fixture must exercise leaf directories"
+    sample = [(0, 0, 0), *rng.sample(sorted(coords), 50)]
+    for coord in sample:
+        assert reader.tile_length(*coord) == len(gzip.compress(tiles[coord], mtime=0))
+    assert reader.tile_length(12, 0, 0) == (
+        len(gzip.compress(tiles[(12, 0, 0)], mtime=0)) if (12, 0, 0) in tiles else 0
+    )
+    assert reader.tile_length(1, 1, 1) == 0
+    assert reader.tile_length(13, 0, 0) == 0
+    assert reader.tile_length(1, 9, 9) == 0
+    assert all(offset < header.data_offset for offset, _length in log)
+
+
 def test_uncompressed_tiles(tmp_path):
     path = tmp_path / "raw.pmtiles"
     build(path, {(0, 0, 0): b"raw"}, compression=Compression.NONE)

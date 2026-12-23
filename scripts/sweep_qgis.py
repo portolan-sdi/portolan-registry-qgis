@@ -41,13 +41,16 @@ from portolan_registry_qgis.qgis_io.tileserver import TileServer
 from scripts.sweep_registry import Result, Sweep, registry_entries, write_report
 
 if TYPE_CHECKING:
-    from qgis.core import QgsMapLayer
+    from qgis.core import QgsMapLayer, QgsVectorTileLayer
 
     from portolan_registry_qgis.core import registry
     from portolan_registry_qgis.core.stac import Asset
+    from portolan_registry_qgis.qgis_io.tileserver import Archive
 
 WORLD = 40_075_016.686
 MERCATOR = "EPSG:3857"
+# The most stored PMTiles bytes that the sweep lets QGIS fetch for one render.
+MAX_TILE_BYTES = 100 * 2**20
 
 
 def collections(entry: registry.CatalogEntry, max_documents: int) -> list[str]:
@@ -56,15 +59,20 @@ def collections(entry: registry.CatalogEntry, max_documents: int) -> list[str]:
     return [doc.href for doc, _raw in sweep.walk(entry.url) if doc.kind == "collection"]
 
 
-def render(layer: QgsMapLayer, extent: QgsRectangle) -> int:
-    """Render ``layer`` over ``extent`` in Web Mercator and count the sampled non-white pixels."""
+def map_settings(layer: QgsMapLayer, extent: QgsRectangle) -> QgsMapSettings:
+    """Return the settings that draw ``layer`` over ``extent`` in Web Mercator at 256 pixels."""
     settings = QgsMapSettings()
     settings.setLayers([layer])
     settings.setDestinationCrs(QgsCoordinateReferenceSystem(MERCATOR))
     settings.setOutputSize(QSize(256, 256))
     settings.setBackgroundColor(QColor(255, 255, 255))
     settings.setExtent(extent)
-    job = QgsMapRendererParallelJob(settings)
+    return settings
+
+
+def render(layer: QgsMapLayer, extent: QgsRectangle) -> int:
+    """Render ``layer`` over ``extent`` in Web Mercator and count the sampled non-white pixels."""
+    job = QgsMapRendererParallelJob(map_settings(layer, extent))
     job.start()
     job.waitForFinished()
     image: QImage = job.renderedImage()
@@ -74,6 +82,41 @@ def render(layer: QgsMapLayer, extent: QgsRectangle) -> int:
         for y in range(0, 256, 4)
         if image.pixelColor(x, y).name() != "#ffffff"
     )
+
+
+def fetched_tiles(layer: QgsVectorTileLayer, extent: QgsRectangle) -> list[tuple[int, int, int]]:
+    """Return the tiles that QGIS fetches to draw ``layer`` over ``extent``, as (z, x, y)."""
+    settings = map_settings(layer, extent)
+    visible = settings.visibleExtent()
+    matrices = layer.tileMatrixSet()
+    scale = matrices.calculateTileScaleForMap(
+        settings.scale(),
+        settings.destinationCrs(),
+        visible,
+        settings.outputSize(),
+        settings.outputDpi(),
+    )
+    zoom = matrices.scaleToZoomLevel(scale)
+    tiles = matrices.tileMatrix(zoom).tileRangeFromExtent(visible)
+    return [
+        (zoom, x, y)
+        for x in range(tiles.startColumn(), tiles.endColumn() + 1)
+        for y in range(tiles.startRow(), tiles.endRow() + 1)
+    ]
+
+
+def oversized(layer: QgsVectorTileLayer, archive: Archive, extent: QgsRectangle) -> str:
+    """Describe the tiles for ``extent`` when their stored size exceeds ``MAX_TILE_BYTES``.
+
+    The sizes come from the archive directories, so no tile is fetched.
+    Return an empty string when the tiles are within the limit.
+    """
+    sizes = {tile: archive.reader.tile_length(*tile) for tile in fetched_tiles(layer, extent)}
+    total = sum(sizes.values())
+    if total <= MAX_TILE_BYTES:
+        return ""
+    zoom, x, y = max(sizes, key=lambda tile: sizes[tile])
+    return f"z{zoom} tiles total {total / 2**20:.0f} MiB, largest z{zoom}/{x}/{y}"
 
 
 def fit_zoom(bounds: tuple[float, float, float, float]) -> int:
@@ -151,7 +194,13 @@ class QgisSweep(Sweep):
                 )
             bounds = part.archive.bounds or (-180.0, -85.0, 180.0, 85.0)
             zoom = max(part.archive.min_zoom, min(part.archive.max_zoom, fit_zoom(bounds)))
-            if render(layer, view_extent(bounds, zoom)) == 0:
+            extent = view_extent(bounds, zoom)
+            big = oversized(cast("QgsVectorTileLayer", layer), part.archive, extent)
+            if big:
+                limit = MAX_TILE_BYTES // 2**20
+                message = f"{part.archive.url}: {big}, over the {limit} MiB limit"
+                self.flag(document.href, "qgis tile size", message)
+            elif render(layer, extent) == 0:
                 self.flag(document.href, "qgis blank", f"{part.archive.url} at z{zoom}")
             notes.append(f"{part.title}: {styles} styles")
         for warning in warnings:

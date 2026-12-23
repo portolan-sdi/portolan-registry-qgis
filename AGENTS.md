@@ -5,7 +5,7 @@ All agents MUST read this document before starting work, with no exceptions, eve
 
 ## Ground rules
 
-Agents MUST read the complete contents of [norms](https://github.com/portolan-sdi/portolan-ops/blob/main/norms) and [policies](https://github.com/portolan-sdi/portolan-ops/blob/main/policies/) before starting work, with no exceptions, ever.
+Before you start work, read [norms/repos.md](https://github.com/portolan-sdi/portolan-ops/blob/main/norms/repos.md). Also read each norm the task touches: [norms/ci.md](https://github.com/portolan-sdi/portolan-ops/blob/main/norms/ci.md) for a workflow or CI change, [norms/prose.md](https://github.com/portolan-sdi/portolan-ops/blob/main/norms/prose.md) for prose you publish, and [norms/docs.md](https://github.com/portolan-sdi/portolan-ops/blob/main/norms/docs.md) for docs. The [policies](https://github.com/portolan-sdi/portolan-ops/blob/main/policies/) cover contribution, conduct, AI use, and security. Read the policy a task touches. Report a vulnerability as [SECURITY.md](https://github.com/portolan-sdi/portolan-ops/blob/main/policies/SECURITY.md) says.
 
 The [portolan-spec](https://github.com/portolan-sdi/portolan-spec) repo is the absolute ground truth for the Portolan spec. All other tools are downstream of it.
 
@@ -15,11 +15,11 @@ Use conventional commits always.
 
 All tickets and PRs MUST follow the [templates](https://github.com/portolan-sdi/portolan-ops/blob/main/templates/).
 
-GitHub applies issue forms only in the web UI. With `gh issue create`, write each form field as a `### <field label>` heading, in the form's order. Include `### Priority` with one of `P0` to `P3` from the [priority rubric](https://github.com/portolan-sdi/portolan-ops/blob/main/norms/repos.md#priority). Pass the form's type label with `--label`, and pass the body with `--body-file`. The writing hook denies a body that skips its form, and issue governance flags one.
+GitHub applies issue forms only in the web UI. With `gh issue create`, write each form field as a `### <field label>` heading, in the form's order. Include each field the selected form requires. When the form has a Priority field, give one of `P0` to `P3` from the [priority rubric](https://github.com/portolan-sdi/portolan-ops/blob/main/norms/repos.md#priority). Pass the form's type label with `--label`, and pass the body with `--body-file`.
 
 ## Org-wide facts
 
-The canonical homepage is <https://www.portolan-sdi.org/>. Canonical URLs live in [copy/urls.md](https://github.com/portolan-sdi/portolan-ops/blob/main/copy/urls.md). Do not hardcode variants.
+The canonical homepage is <https://www.portolan-sdi.org/>.
 
 Community discussion happens in the [Portolan Google Group](https://groups.google.com/g/portolan) and the [Portolan channel](https://cloudnativegeo.slack.com/archives/C0A1JBH9529) in Cloud-Native Geo Slack. Planning happens in [org-level GitHub projects](https://github.com/orgs/portolan-sdi/projects/1).
 
@@ -40,6 +40,8 @@ QGIS code goes in `qgis_io` (network, tiles, layers, downloads) or `gui` (widget
 
 QGIS does not include DuckDB, so the plugin imports it inside functions only. Keep every `import duckdb` inside a function.
 
-Run `tests/in_qgis` before you push a change to `qgis_io`, `gui`, or `plugin.py`. `docs/development.md` gives the commands. The uv suite cannot catch those failures.
+Run `tests/in_qgis` before you push a change to `qgis_io`, `gui`, or `plugin.py`. The uv suite cannot catch those failures. Use `scripts/qgis-tests.sh`. It runs the suite in the QGIS Docker image that CI uses, with CPU and memory limits, and needs no local PyQGIS. [docs/development.md](docs/development.md) gives the options.
+
+Before you push, run `uv run prek run --all-files --stage pre-push`. mypy, vulture, deptry, and import-linter run only at that stage, so a commit can pass its hooks and still fail CI.
 
 Keep each docstring to one summary line, and 5 lines at most. State what the code does. Put the reason for a change in the commit message, not in a docstring or a comment. `scripts/docstring_check.py` enforces this.

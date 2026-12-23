@@ -20,6 +20,11 @@ from tests.points import write_points
 
 pytest.importorskip("duckdb")
 
+# A scan of 10^15 rows that keeps no row. Only an interrupt ends it.
+ENDLESS_SCAN = (
+    "SELECT ST_Point(i, i) AS geometry FROM range(1000000000000000) t(i) WHERE hash(i) = 0"
+)
+
 
 @pytest.fixture(scope="module", autouse=True)
 def _close_shared_connection():
@@ -356,21 +361,32 @@ def test_z_survives_the_copy(con, tmp_path):
     assert wkt == "POINT Z (1 2 3)"
 
 
-def test_cancel_stops_the_copy(con, tmp_path):
+@pytest.mark.timeout(60)
+def test_cancel_stops_the_copy(con, points, tmp_path):
     import duckdb
 
-    # Big enough that the copy runs for seconds, so the cancel lands mid-copy.
-    source = tmp_path / "big.parquet"
-    con.execute(
-        f"COPY (SELECT ST_Point(i % 1000, i // 1000) AS geometry FROM range(2000000) t(i)) "
-        f"TO '{source}' (FORMAT parquet)"
-    )
-    plan = parquet_query.read_plan(con, str(source))
+    endless = Query(sql=ENDLESS_SCAN)
+    plan = parquet_query.read_plan(con, points)
     target = tmp_path / "cancel.gpkg"
     with pytest.raises(duckdb.InterruptException):
         parquet_query.write_gpkg(
-            con, str(source), plan, Target(str(target)), parquet_query.Watch(lambda: True)
+            con,
+            points,
+            plan,
+            Target(str(target), query=endless),
+            parquet_query.Watch(lambda: True),
         )
+
+
+@pytest.mark.timeout(60)
+def test_a_cancel_before_a_statement_stops_that_statement(con):
+    import duckdb
+
+    with parquet_query.cursor(con, lambda: True) as cursor:
+        # The watcher polls while no statement runs, as between two statements of a copy.
+        threading.Event().wait(0.3)
+        with pytest.raises(duckdb.InterruptException):
+            cursor.execute(ENDLESS_SCAN)
 
 
 def test_cancel_stops_a_read(con):
@@ -405,9 +421,17 @@ def test_watcher_polls_until_the_query_ends(watched):
     watched.interrupt.assert_not_called()
 
 
-def test_watcher_interrupts_once_cancelled(watched):
-    parquet_query.interrupt_when(lambda: True, watched, threading.Event())
-    watched.interrupt.assert_called_once_with()
+def test_watcher_interrupts_at_each_poll_until_the_query_ends(watched):
+    stop = threading.Event()
+
+    def interrupt():
+        # DuckDB drops an interrupt that lands between two statements.
+        if watched.interrupt.call_count == 2:
+            stop.set()
+
+    watched.interrupt.configure_mock(side_effect=interrupt)
+    parquet_query.interrupt_when(lambda: True, watched, stop)
+    assert watched.interrupt.call_count == 2
 
 
 def test_watcher_reports_the_progress_duckdb_knows(watched):

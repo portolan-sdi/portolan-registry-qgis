@@ -19,11 +19,13 @@ from pmtiles.tile import (
 from pmtiles.tile import (
     Entry as ReferenceEntry,
 )
+from pmtiles.writer import Writer
 
 from portolan_registry_qgis.core.pmtiles import (
     Entry,
     Header,
     PmtilesError,
+    Reader,
     find_entry,
     parse_directory,
     parse_header,
@@ -198,3 +200,43 @@ def test_hilbert_id_round_trip(zoom: int, data: st.DataObject) -> None:
     tile_id = zxy_to_tile_id(zoom, x, y)
     assert tile_id == zxy_to_tileid(zoom, x, y)
     assert tileid_to_zxy(tile_id) == (zoom, x, y)
+
+
+@st.composite
+def tile_sets(draw: DrawFn) -> dict[tuple[int, int, int], bytes]:
+    coords = draw(
+        st.lists(
+            st.integers(0, 8).flatmap(
+                lambda z: st.tuples(
+                    st.just(z), st.integers(0, (1 << z) - 1), st.integers(0, (1 << z) - 1)
+                )
+            ),
+            min_size=1,
+            max_size=40,
+            unique=True,
+        )
+    )
+    return {coord: draw(st.binary(min_size=1, max_size=64)) for coord in coords}
+
+
+@given(tile_sets(), st.data())
+def test_tile_length_is_the_stored_size(
+    tiles: dict[tuple[int, int, int], bytes], data: st.DataObject
+) -> None:
+    stream = io.BytesIO()
+    writer = Writer(stream)
+    for (z, x, y), payload in sorted(tiles.items(), key=lambda t: zxy_to_tileid(*t[0])):
+        writer.write_tile(zxy_to_tileid(z, x, y), payload)
+    writer.finalize(
+        {"tile_type": TileType.MVT, "tile_compression": Compression.NONE},
+        {"vector_layers": []},
+    )
+    archive = stream.getvalue()
+    reader = Reader(lambda offset, length: archive[offset : offset + length])
+    for (z, x, y), payload in tiles.items():
+        assert reader.tile_length(z, x, y) == len(payload)
+        assert reader.tile(z, x, y) == payload
+    z = data.draw(st.integers(0, 8))
+    x, y = data.draw(st.integers(0, (1 << z) - 1)), data.draw(st.integers(0, (1 << z) - 1))
+    if (z, x, y) not in tiles:
+        assert reader.tile_length(z, x, y) == 0

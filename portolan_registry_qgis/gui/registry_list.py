@@ -275,7 +275,9 @@ class RegistryList(QWidget):
         if self._index_url is None or self._index is not None:
             return ""
         if not parquet_query.duckdb_status()[0]:
-            link = f'<a href="{_INSTALL_LINK}">{html.escape(_("How to install it"))}</a>'
+            # Babel before Python 3.12 cannot see _() inside an f-string.
+            label = html.escape(_("How to install it"))
+            link = f'<a href="{_INSTALL_LINK}">{label}</a>'
             return html.escape(_("Collection search needs DuckDB.")) + " " + link
         if self._index_reading:
             return html.escape(_("Reading the collection index…"))
@@ -285,7 +287,8 @@ class RegistryList(QWidget):
                 reason = reason[: _REASON_LENGTH - 1] + "…"
             text = _("Collection search is not available: {reason}").format(reason=reason)
             # Translators: A link that reads the collection index again.
-            link = f'<a href="{_RETRY_LINK}">{html.escape(_("Retry"))}</a>'
+            label = html.escape(_("Retry"))
+            link = f'<a href="{_RETRY_LINK}">{label}</a>'
             return f"{html.escape(text)} {link}"
         return ""
 

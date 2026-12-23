@@ -252,8 +252,7 @@ class Reader:
                 self._leaves.popitem(last=False)
         return entries
 
-    def tile(self, z: int, x: int, y: int) -> bytes | None:
-        """Return one tile, decompressed, or None when the archive lacks it."""
+    def _entry(self, z: int, x: int, y: int) -> Entry | None:
         header = self.header()
         if not header.min_zoom <= z <= header.max_zoom:
             return None
@@ -264,10 +263,24 @@ class Reader:
         entries = self._root or []
         for _depth in range(_MAX_DEPTH):
             entry = find_entry(entries, tile_id)
-            if entry is None:
-                return None
-            if entry.run_length > 0:
-                raw = self._fetch(header.data_offset + entry.offset, entry.length)
-                return decompress(raw, header.tile_compression)
+            if entry is None or entry.run_length > 0:
+                return entry
             entries = self._leaf(header, entry.offset, entry.length)
         raise PmtilesError(_("Directory nesting is deeper than the specification allows"))
+
+    def tile(self, z: int, x: int, y: int) -> bytes | None:
+        """Return one tile, decompressed, or None when the archive lacks it."""
+        entry = self._entry(z, x, y)
+        if entry is None:
+            return None
+        header = self.header()
+        raw = self._fetch(header.data_offset + entry.offset, entry.length)
+        return decompress(raw, header.tile_compression)
+
+    def tile_length(self, z: int, x: int, y: int) -> int:
+        """Return the stored size of one tile in bytes, or 0 when the archive lacks it.
+
+        The size is read from the directories, so the tile data is not fetched.
+        """
+        entry = self._entry(z, x, y)
+        return 0 if entry is None else entry.length

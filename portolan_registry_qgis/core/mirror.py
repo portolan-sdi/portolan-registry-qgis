@@ -295,7 +295,7 @@ def _scope_filter(plan: ReadPlan, scope: Scope) -> tuple[list[str], list[Any]]:
     """Return the WHERE tests and parameters that keep the items in ``scope``.
 
     The tests keep the rows that ``scope.intersects`` keeps, also across 180°
-    and for a row without a bbox.
+    and for a row without a bbox. A row with only some corners can differ.
     """
     box = scopes.bbox_of(scope)
     if box is None:
@@ -304,14 +304,19 @@ def _scope_filter(plan: ReadPlan, scope: Scope) -> tuple[list[str], list[Any]]:
     west, south, east, north = box
     sides = scopes.spans(west, east)
     longitudes, params = _longitude_test(xmin, xmax, sides)
-    missing = " OR ".join(f"{column} IS NULL" for column in (xmin, ymin, xmax, ymax))
-    where = [f"({missing} OR ({longitudes} AND {ymax} >= ? AND {ymin} <= ?))"]
+    # Each latitude test stays a term of its own, so DuckDB can skip row groups with it.
+    where = [
+        f"({xmin} IS NULL OR {xmax} IS NULL OR {longitudes})",
+        f"({ymax} >= ? OR {ymax} IS NULL)",
+        f"({ymin} <= ? OR {ymin} IS NULL)",
+    ]
     params += [south, north]
     if isinstance(scope, scopes.Area) and plan.has_geometry and sides == ((west, east),):
         # The geometry test needs a row in -180..180 that does not cross 180°.
         plain = f"{xmin} <= {xmax} AND {xmin} >= -180 AND {xmax} <= 180"
         where.append(
-            f"({missing} OR NOT ({plain}) OR ST_Intersects({shape(plan)}, ST_GeomFromText(?)))"
+            f"({xmin} IS NULL OR {xmax} IS NULL OR NOT ({plain}) "
+            f"OR ST_Intersects({shape(plan)}, ST_GeomFromText(?)))"
         )
         params.append(scope.wkt)
     return where, params

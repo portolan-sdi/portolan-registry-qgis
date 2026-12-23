@@ -218,6 +218,35 @@ def served(tmp_path_factory, con):
         yield base_url(server)
 
 
+def test_mirror_query_keeps_the_rows_that_an_area_cannot_test(con, tmp_path):
+    # The triangle holds "in". "out" meets only its envelope. "none" has no
+    # bbox, and "shifted" lies 360° east of "in", so neither has a geometry test.
+    boxes = {
+        "in": "{'xmin': 11.5, 'ymin': 44.5, 'xmax': 11.6, 'ymax': 44.6}",
+        "out": "{'xmin': 12.1, 'ymin': 44.3, 'xmax': 12.3, 'ymax': 44.4}",
+        "none": "NULL",
+        "shifted": "{'xmin': 371.5, 'ymin': 44.5, 'xmax': 371.6, 'ymax': 44.6}",
+    }
+    selects = [
+        f"SELECT '{key}' AS id, {box}::STRUCT(xmin DOUBLE, ymin DOUBLE, xmax DOUBLE, ymax DOUBLE)"
+        " AS bbox, "
+        + (
+            "NULL::GEOMETRY"
+            if box == "NULL"
+            else f"ST_MakeEnvelope({box}.xmin, {box}.ymin, {box}.xmax, {box}.ymax)"
+        )
+        + " AS geometry, '{}' AS assets"
+        for key, box in boxes.items()
+    ]
+    path = str(tmp_path / "items.parquet")
+    con.execute(f"COPY ({' UNION ALL '.join(selects)}) TO '{path}' (FORMAT parquet)")
+    plan = parquet_query.read_plan(con, path)
+    assert plan.has_geometry
+    sql, params = mirror.mirror_query(plan, TRIANGLE)
+    found = {row[-1] for row in con.execute(sql, [path, *params]).fetchall()}
+    assert found == {"in", "none", "shifted"}
+
+
 def _linking(served, *links):
     """Return a collection at the served folder with the given links."""
     raw = {"type": "Collection", "id": "c", "links": [dict(link) for link in links]}

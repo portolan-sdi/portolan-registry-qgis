@@ -265,46 +265,91 @@ def date_filter(plan: ReadPlan, dates: DateRange | None) -> tuple[str, list[Any]
     return f"(({undated} AND {keep}) OR (NOT ({undated}) AND {dated}))", params
 
 
+def _wrapped(column: str) -> str:
+    """Return SQL that moves the longitude ``column`` into -180..180, as ``scope.spans`` does."""
+    return (
+        f"(CASE WHEN {column} BETWEEN -180 AND 180 THEN {column} "
+        f"ELSE (({column} + 180) % 360 + 360) % 360 - 180 END)"
+    )
+
+
+def _longitude_test(
+    xmin: str, xmax: str, sides: tuple[tuple[float, float], ...]
+) -> tuple[str, list[Any]]:
+    """Return SQL that keeps a row whose longitudes meet one of ``sides``, and its parameters."""
+    row_west, row_east = _wrapped(xmin), _wrapped(xmax)
+    tests: list[str] = []
+    params: list[Any] = []
+    for start, end in sides:
+        # A row with its west past its east crosses 180°: it covers west to 180 and -180 to east.
+        tests.append(
+            f"(CASE WHEN {xmin} <= {xmax} AND {xmax} - {xmin} >= 360 THEN TRUE "
+            f"WHEN {row_west} > {row_east} THEN ({row_west} <= ? OR {row_east} >= ?) "
+            f"ELSE ({row_east} >= ? AND {row_west} <= ?) END)"
+        )
+        params += [end, start, start, end]
+    return f"({' OR '.join(tests)})", params
+
+
 def _scope_filter(plan: ReadPlan, scope: Scope) -> tuple[list[str], list[Any]]:
-    """Return the WHERE tests and parameters that keep the items in ``scope``."""
+    """Return the WHERE tests and parameters that keep the items in ``scope``.
+
+    The tests keep the rows that ``scope.intersects`` keeps, also across 180°
+    and for a row without a bbox. A row with only some corners can differ.
+    """
     box = scopes.bbox_of(scope)
-    if box is None or box[0] > box[2]:
+    if box is None:
         return [], []
     xmin, ymin, xmax, ymax = _bbox_columns(plan)
     west, south, east, north = box
+    sides = scopes.spans(west, east)
+    longitudes, params = _longitude_test(xmin, xmax, sides)
+    # Each latitude test stays a term of its own, so DuckDB can skip row groups with it.
     where = [
-        f"({xmin} > {xmax} OR ({xmax} >= ? AND {xmin} <= ?))",
-        f"{ymax} >= ?",
-        f"{ymin} <= ?",
+        f"({xmin} IS NULL OR {xmax} IS NULL OR {longitudes})",
+        f"({ymax} >= ? OR {ymax} IS NULL)",
+        f"({ymin} <= ? OR {ymin} IS NULL)",
     ]
-    params: list[Any] = [west, east, south, north]
-    if isinstance(scope, scopes.Area) and plan.has_geometry:
-        where.append(f"({xmin} > {xmax} OR ST_Intersects({shape(plan)}, ST_GeomFromText(?)))")
+    params += [south, north]
+    if isinstance(scope, scopes.Area) and plan.has_geometry and sides == ((west, east),):
+        # The geometry test needs a row in -180..180 that does not cross 180°.
+        plain = f"{xmin} <= {xmax} AND {xmin} >= -180 AND {xmax} <= 180"
+        where.append(
+            f"({xmin} IS NULL OR {xmax} IS NULL OR NOT ({plain}) "
+            f"OR ST_Intersects({shape(plan)}, ST_GeomFromText(?)))"
+        )
         params.append(scope.wkt)
     return where, params
 
 
 def mirror_query(
-    plan: ReadPlan, scope: Scope, dates: DateRange | None = None, *, listed: bool = False
+    plan: ReadPlan,
+    scope: Scope,
+    dates: DateRange | None = None,
+    *,
+    listed: bool = False,
+    extra: tuple[str, ...] = (),
 ) -> tuple[str, list[Any]]:
     """Build the DuckDB query for the items of a stac-geoparquet file in ``scope`` and ``dates``.
 
     The file URL is the first ``?``. A row holds the bbox, the start and end in
-    seconds since 1970, the assets, the links, and the ID. With ``listed``, the
-    first ``?`` is a list of URLs, and each row ends with its file URL.
+    seconds since 1970, the assets, the links, the ID, and the ``extra`` SQL
+    columns. With ``listed``, the first ``?`` is a list of URLs, and each row ends with its file URL.
     """
     xmin, ymin, xmax, ymax = _bbox_columns(plan)
     names = {column.name for column in plan.columns}
     links = "to_json(links)" if "links" in names else "NULL"
     ids = quote("id") if "id" in names else "NULL"
     start, end = _date_columns(plan) or ("NULL", "NULL")
-    reader = (
+    source = (
+        f", {quote(SOURCE_COLUMN)} FROM "
         f"read_parquet(?, union_by_name = true, filename = '{SOURCE_COLUMN}')"  # i18n: skip - SQL
+        if listed
+        else " FROM read_parquet(?)"
     )
-    source = f", {quote(SOURCE_COLUMN)} FROM {reader}" if listed else " FROM read_parquet(?)"
     sql = (
         f"SELECT {xmin}, {ymin}, {xmax}, {ymax}, {start}, {end}, "  # nosec B608 - the SQL holds column names only
-        f"to_json(assets), {links}, {ids}{source}"
+        f"to_json(assets), {links}, {ids}{''.join(', ' + column for column in extra)}{source}"
     )
     where, params = _scope_filter(plan, scope)
     in_dates = date_filter(plan, dates)
@@ -381,7 +426,7 @@ def _json(value: object) -> object:
     return parse_json(parsed) if isinstance(parsed, str) else parsed
 
 
-def _row_bbox(corners: list[Any]) -> Bbox | None:
+def row_bbox(corners: list[Any]) -> Bbox | None:
     """Return the bbox of a row from its four corner values, or None when one is missing."""
     if not all(isinstance(value, (int, float)) for value in corners):
         return None
@@ -399,16 +444,10 @@ def row_file(
     """
     context = context or IndexContext()
     *corners, start, end, assets, links, item_id = row
-    box = _row_bbox(corners)
+    box = row_bbox(corners)
     if not scopes.intersects(box, scope):
         return None
-    base = self_href(_json(links), url)
-    if base is None and item_id is not None:
-        base = context.items.get(str(item_id))
-    raw = {
-        "assets": _json(assets),
-        "storage:schemes": dict(context.schemes),
-    }  # i18n: skip - a STAC key
+    base, raw = row_item(assets, links, item_id, url, context)
     href = item_href(assets_of(raw, base or url), context.names)
     if href is None:
         return None
@@ -417,6 +456,23 @@ def row_file(
     if base is None and context.nested and moved != href:
         raise UnresolvedHrefError(_("The mirror gives no item URL for its relative file hrefs"))
     return ItemFile(href, box, from_epoch(start), from_epoch(end))
+
+
+def row_item(
+    assets: object, links: object, item_id: object, url: str, context: IndexContext
+) -> tuple[str | None, dict[str, Any]]:
+    """Return the URL of a row's item document, or None, and the raw JSON of its assets and storage schemes.
+
+    The URL comes from the row's ``self`` link, else from the item link of its ID.
+    """
+    base = self_href(_json(links), url)
+    if base is None and item_id is not None:
+        base = context.items.get(str(item_id))
+    raw = {
+        "assets": _json(assets),
+        "storage:schemes": dict(context.schemes),
+    }  # i18n: skip - STAC keys
+    return base, raw
 
 
 def _footprint(bbox: Bbox) -> tuple[float, ...]:

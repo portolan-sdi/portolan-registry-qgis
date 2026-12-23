@@ -11,7 +11,7 @@ import pytest
 from portolan_registry_qgis.core import mirror, parquet_query
 from portolan_registry_qgis.core.dates import DASH, DateRange
 from portolan_registry_qgis.core.geoparquet import plan_read
-from portolan_registry_qgis.core.scope import Everything, MapView, Wanted
+from portolan_registry_qgis.core.scope import Area, Everything, MapView, Wanted
 from portolan_registry_qgis.core.stac import Asset, read_document
 from tests.loopback import base_url, serve
 from tests.stac_builders import make_collection
@@ -96,7 +96,7 @@ def test_mirror_query_reads_a_list_bbox():
     assert "bbox[1]" in sql
     assert "links" not in sql
     assert "NULL, NULL FROM" in sql
-    assert params == [10.9, 11.5, 43.9, 44.7]
+    assert params == [11.5, 10.9, 10.9, 11.5, 43.9, 44.7]
 
 
 def test_mirror_query_reads_a_struct_bbox():
@@ -119,9 +119,13 @@ def test_mirror_query_tests_the_area_against_the_geometry():
     assert params[-1] == EAST_AREA.wkt
     # A map view tests the box only.
     assert "ST_Intersects" not in mirror.mirror_query(plan, WEST_VIEW)[0]
-    # A box across the antimeridian keeps every row for the caller to test.
+    # A box across the antimeridian tests the longitudes on each side, and no geometry.
     across = MapView((170.0, -10.0, -170.0, 10.0))
-    assert "WHERE" not in mirror.mirror_query(plan, across)[0]
+    sql, params = mirror.mirror_query(plan, across)
+    assert sql.count("THEN TRUE") == 2
+    assert params == [180.0, 170.0, 170.0, 180.0, -170.0, -180.0, -180.0, -170.0, -10.0, 10.0]
+    wrapped = Area("POLYGON((170 -10,190 -10,190 10,170 10,170 -10))", (170.0, -10.0, 190.0, 10.0))
+    assert "ST_Intersects" not in mirror.mirror_query(plan, wrapped)[0]
 
 
 def test_mirror_query_needs_bbox_and_assets():
@@ -184,14 +188,6 @@ def test_row_file():
 
 
 @pytest.fixture(scope="module")
-def con():
-    pytest.importorskip("duckdb")
-    connection = parquet_query.connection()
-    yield connection
-    parquet_query.close()
-
-
-@pytest.fixture(scope="module")
 def served(tmp_path_factory, con):
     """Write the stac-geoparquet mirror of two COG items, as in the in-QGIS catalog.
 
@@ -220,6 +216,35 @@ def served(tmp_path_factory, con):
     handler = functools.partial(_QuietHandler, directory=str(folder))
     with serve(handler) as server:
         yield base_url(server)
+
+
+def test_mirror_query_keeps_the_rows_that_an_area_cannot_test(con, tmp_path):
+    # The triangle holds "in". "out" meets only its envelope. "none" has no
+    # bbox, and "shifted" lies 360° east of "in", so neither has a geometry test.
+    boxes = {
+        "in": "{'xmin': 11.5, 'ymin': 44.5, 'xmax': 11.6, 'ymax': 44.6}",
+        "out": "{'xmin': 12.1, 'ymin': 44.3, 'xmax': 12.3, 'ymax': 44.4}",
+        "none": "NULL",
+        "shifted": "{'xmin': 371.5, 'ymin': 44.5, 'xmax': 371.6, 'ymax': 44.6}",
+    }
+    selects = [
+        f"SELECT '{key}' AS id, {box}::STRUCT(xmin DOUBLE, ymin DOUBLE, xmax DOUBLE, ymax DOUBLE)"
+        " AS bbox, "
+        + (
+            "NULL::GEOMETRY"
+            if box == "NULL"
+            else f"ST_MakeEnvelope({box}.xmin, {box}.ymin, {box}.xmax, {box}.ymax)"
+        )
+        + " AS geometry, '{}' AS assets"
+        for key, box in boxes.items()
+    ]
+    path = str(tmp_path / "items.parquet")
+    con.execute(f"COPY ({' UNION ALL '.join(selects)}) TO '{path}' (FORMAT parquet)")
+    plan = parquet_query.read_plan(con, path)
+    assert plan.has_geometry
+    sql, params = mirror.mirror_query(plan, TRIANGLE)
+    found = {row[-1] for row in con.execute(sql, [path, *params]).fetchall()}
+    assert found == {"in", "none", "shifted"}
 
 
 def _linking(served, *links):

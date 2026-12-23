@@ -45,14 +45,16 @@ from portolan_registry_qgis.core.loadable import has_item_files, only_items
 from portolan_registry_qgis.core.mirror import latest_period, mirror_href
 from portolan_registry_qgis.core.multihash import file_matches
 from portolan_registry_qgis.core.scope import Everything, Wanted
-from portolan_registry_qgis.core.stac import Asset, read_document
+from portolan_registry_qgis.core.stac import Asset, read_document, with_schemes
 from portolan_registry_qgis.core.style import DEFAULT_STYLE_NAME, archive_urls
 from portolan_registry_qgis.core.tile_service import ServedTiles
 from portolan_registry_qgis.qgis_io import downloader, layers, mosaic, network, parquet_layer
+from portolan_registry_qgis.qgis_io import items as items_module
 from portolan_registry_qgis.qgis_io import tileserver as tileserver_module
 from portolan_registry_qgis.qgis_io.canvas import too_coarse, view_pixel
 from portolan_registry_qgis.qgis_io.crs import crs_of
 from portolan_registry_qgis.qgis_io.downloader import DownloadJob, DownloadReport, target_path
+from portolan_registry_qgis.qgis_io.items import find_items
 from portolan_registry_qgis.qgis_io.network import (
     NetworkError,
     QtExecutor,
@@ -1371,6 +1373,85 @@ def test_an_item_at_the_start_reads_its_collection_once(catalog, monkeypatch):
     item = read_document(fetch_json(item_href), item_href)
     mosaic.item_files_in(item, Wanted(Everything()), counted)
     assert reads.count(f"{catalog['base']}/quarters/collection.json") == 1
+
+
+def _collection(catalog, name):
+    href = f"{catalog['base']}/{name}/collection.json"
+    return read_document(fetch_json(href), href)
+
+
+def test_find_items_reads_the_mirror_newest_first(catalog):
+    tiles = _collection(catalog, "tiles")
+    found = find_items(tiles, Wanted(Everything()), fetch_json)
+    assert [entry.file.href for entry in found.items] == [
+        _tile(catalog, "a"),
+        _tile(catalog, "b"),
+    ]
+    assert (found.matching, found.total) == (2, 2)
+    east = find_items(tiles, Wanted(EAST_AREA), fetch_json)
+    assert [entry.title for entry in east.items] == ["b"]
+    assert (east.matching, east.total) == (1, 2)
+    dated = find_items(tiles, Wanted(Everything(), DateRange(2025, 2026)), fetch_json)
+    assert [entry.title for entry in dated.items] == ["a"]
+    assert (dated.matching, dated.total) == (1, 2)
+
+
+def test_find_items_take_the_storage_schemes_of_the_collection(catalog):
+    # Only the collection gives the scheme that resolves the s3:// hrefs of its items.
+    stored = _collection(catalog, "stored")
+    found = find_items(stored, Wanted(Everything()), fetch_json)
+    assert sorted(entry.file.href for entry in found.items) == [
+        _tile(catalog, "a"),
+        _tile(catalog, "b"),
+    ]
+    # An item takes the schemes that the window gave it from its collection.
+    href = f"{catalog['base']}/stored/a/a.json"
+    item = with_schemes(read_document(fetch_json(href), href), stored.storage)
+    alone = find_items(item, Wanted(Everything()), fetch_json)
+    assert [entry.file.href for entry in alone.items] == [_tile(catalog, "a")]
+
+
+def test_find_items_reads_each_item_without_duckdb(catalog, monkeypatch):
+    monkeypatch.setattr(parquet_query, "duckdb_status", lambda: (False, None))
+    tiles = _collection(catalog, "tiles")
+    found = find_items(tiles, Wanted(WEST_VIEW), fetch_json)
+    assert [entry.file.href for entry in found.items] == [_tile(catalog, "a")]
+    assert (found.matching, found.total) == (1, 2)
+    assert found.stopped_after is None
+
+
+def test_find_items_says_when_the_walk_stops_at_its_limit(catalog, monkeypatch):
+    monkeypatch.setattr(parquet_query, "duckdb_status", lambda: (False, None))
+    # The walk reads the collection and one of its two items.
+    monkeypatch.setattr(items_module, "MAX_WALKED", 2)
+    tiles = _collection(catalog, "tiles")
+    found = find_items(tiles, Wanted(Everything()), fetch_json)
+    assert found.total == 1
+    assert found.stopped_after == 2
+
+
+def test_find_items_of_quarters_gives_their_overviews(catalog, monkeypatch):
+    # Each quarter item adds its overview COG, not its index of tiles.
+    monkeypatch.setattr(parquet_query, "parquet_kinds", _no_probe)
+    quarters = _collection(catalog, "quarters")
+    found = find_items(quarters, Wanted(Everything()), fetch_json)
+    base = f"{catalog['base']}/quarters"
+    assert sorted(entry.file.href for entry in found.items) == [
+        f"{base}/quarter=2025.Q3/overview.tif",
+        f"{base}/quarter=2025.Q4/overview.tif",
+    ]
+    assert (found.matching, found.total) == (2, 2)
+
+
+def test_find_items_of_year_catalogs_reads_the_mirror(catalog):
+    yearly = _collection(catalog, "yearly")
+    found = find_items(yearly, Wanted(WEST_VIEW), fetch_json)
+    base = f"{catalog['base']}/yearly"
+    assert [entry.file.href for entry in found.items] == [
+        f"{base}/2022/a/a.tif",
+        f"{base}/2020/a/a.tif",
+    ]
+    assert (found.matching, found.total) == (2, 4)
 
 
 def _sample(layer, x, y):

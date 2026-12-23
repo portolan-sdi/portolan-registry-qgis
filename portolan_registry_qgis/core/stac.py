@@ -219,6 +219,8 @@ class Document:
     item_bands: tuple[tuple[str, tuple[str, ...]], ...] = ()
     # The ``storage:schemes`` that resolve the ``s3://`` hrefs of the assets.
     storage: Mapping[str, Any] = field(default_factory=dict, compare=False)
+    # The ground sample distance of an item in meters, from ``gsd``.
+    gsd: float | None = None
 
     @property
     def styles(self) -> tuple[Asset, ...]:
@@ -845,6 +847,16 @@ def read_fetched(fetched: object, href: str) -> Document:
     return read_document(fetched, href)
 
 
+def _gsd(document: dict[str, Any]) -> float | None:
+    """Return the ``gsd`` of an item's properties, or of the document, as a positive number."""
+    properties = document.get("properties")
+    props = properties if isinstance(properties, dict) else {}
+    value = props.get("gsd", document.get("gsd"))
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+        return None
+    return float(value)
+
+
 def read_document(document: object, href: str, base: str | None = None) -> Document:
     """Read a fetched STAC document. Relative hrefs resolve against ``base``, else ``href``.
 
@@ -878,4 +890,5 @@ def read_document(document: object, href: str, base: str | None = None) -> Docum
         columns=columns_of(document),
         item_bands=item_bands(document),
         storage=storage_schemes(document),
+        gsd=_gsd(document),
     )

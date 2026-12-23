@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 
-import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
@@ -12,7 +11,6 @@ from portolan_registry_qgis.core.provenance import (
     SourceFile,
     asset_files,
     document_files,
-    files_from_text,
     files_to_text,
 )
 from portolan_registry_qgis.core.stac import read_document
@@ -61,9 +59,4 @@ def test_the_text_leaves_out_unknown_values():
 
 @given(st.lists(st.builds(SourceFile, st.text(), texts, texts, st.none() | st.integers(0), texts)))
 def test_the_text_reads_back(files):
-    assert files_from_text(files_to_text(files)) == tuple(files)
-
-
-@pytest.mark.parametrize("text", ["", "x", "{}", "3", '[3, {}, {"href": 1}]'])
-def test_other_text_gives_no_file(text):
-    assert files_from_text(text) == ()
+    assert [SourceFile(**row) for row in json.loads(files_to_text(files))] == files

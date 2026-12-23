@@ -23,8 +23,7 @@ from portolan_registry_qgis.qgis_io.loading import (
     ParquetSource,
     copy_layer,
     file_layer,
-    items_dataset,
-    items_source,
+    items_table,
     mosaic_layer,
     split_items,
     tile_layers,
@@ -181,7 +180,7 @@ class Loader:
         for task in list(self._running):
             task.cancel()
 
-    def _run(
+    def run(
         self,
         description: str,
         work: Callable[[Any], object],
@@ -207,10 +206,10 @@ class Loader:
 
     # ---------- tiles and single files ----------
 
-    def add_tiles(self, dataset: Dataset, urls: list[str], listed: tuple[Asset, ...] = ()) -> None:
+    def add_tiles(self, dataset: Dataset, urls: list[str], item: Document | None = None) -> None:
         """Add the PMTiles archives ``urls`` of ``dataset``, with its styles.
 
-        ``listed`` holds the assets of the archives that belong to items.
+        ``item`` is the item that holds them, or None for the document of ``dataset``.
         """
         document = dataset.document
         picked = list(dict.fromkeys(urls))
@@ -223,7 +222,7 @@ class Loader:
                 self._messages.warn(_("Could not add vector tiles: {error}").format(error=error))
                 return
             try:
-                layers, warnings = tile_layers(self._server, result, dataset, listed)
+                layers, warnings = tile_layers(self._server, result, dataset, item)
             except layer_io.LayerError as failure:
                 self._messages.warn(str(failure))
                 return
@@ -239,7 +238,7 @@ class Loader:
                 zoomed(added.format(n=number(len(layers)), title=document.title), moved=moved)
             )
 
-        self._run(_("Open vector tiles of {title}").format(title=document.title), prepare, done)
+        self.run(_("Open vector tiles of {title}").format(title=document.title), prepare, done)
 
     def add_asset(self, dataset: Dataset, asset: Asset, name: str | None = None) -> None:
         """Add ``asset`` of ``dataset`` whole, read in place, named ``name`` or the asset's label.
@@ -256,7 +255,7 @@ class Loader:
                 return
             self._add_read_asset(dataset, asset, lambda _url: header, name)
 
-        self._run(
+        self.run(
             _("Read {url}").format(url=asset.href),
             lambda _task: layer_io.csv_header(asset.href),
             done,
@@ -373,7 +372,7 @@ class Loader:
             self._copy_parquet(dataset.credit, read_from, result, in_scope=limited)
 
         self._messages.info(_("Reading {name} with DuckDB…").format(name=name))
-        task = self._run(_("Read {url} with DuckDB").format(url=source), read, planned)
+        task = self.run(_("Read {url} with DuckDB").format(url=source), read, planned)
         self._tasks.follow(task, _("Counting the features of {name}…").format(name=name))
 
     def _confirm_features(
@@ -432,7 +431,7 @@ class Loader:
             self._show_copy(credit, read_from, planned, result, in_scope=in_scope)
 
         self._messages.info(_copying(planned, name))
-        task = self._run(_("Copy {url} with DuckDB").format(url=planned.url), copy, done)
+        task = self.run(_("Copy {url} with DuckDB").format(url=planned.url), copy, done)
         self._tasks.follow(task, _("Copying the features of {name}…").format(name=name))
 
     def _show_copy(
@@ -533,8 +532,7 @@ class Loader:
             if not cogs:
                 self._tasks.finish(Busy.MOSAIC)
             if tables and not cogs and duckdb_ready(self._parent):
-                credited = items_dataset(dataset, tables)
-                self._add_parquet_source(credited, items_source(tables, name), scope, limits)
+                self._add_parquet_source(*items_table(dataset, tables, name), scope, limits)
             if cogs:
                 self._build_mosaic(dataset.credit, cogs, name, clip_wkt(scope))
 

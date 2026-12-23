@@ -311,6 +311,11 @@ class RegistryWindow(QDialog):
         super().hideEvent(event)
         self.visibility_changed.emit(False)
 
+    def share_offer(self, offer: DetailOffer) -> None:
+        """Continue ``offer``, which the Browser panel made, and answer it here from now on."""
+        offer.show_detail = self._show_detail_here
+        self.offer = offer
+
     def disconnect_canvas(self) -> None:
         """Stop the work of the window and its look at the map. Call before the window is deleted."""
         self.offer.close()
@@ -557,9 +562,9 @@ class RegistryWindow(QDialog):
         own = [url for url in tiles if url not in items]
         if own:
             self._loader.add_tiles(dataset, own)
-        listed = self.details.selected_tiles()
         for url in dict.fromkeys(url for url in tiles if url in items):
-            self._loader.add_tiles(self._item_dataset(dataset, items[url]), [url], listed)
+            holder = items[url]
+            self._loader.add_tiles(self._item_dataset(dataset, holder), [url], holder)
         for asset in assets:
             item = items.get(asset.href)
             source = dataset if item is None else self._item_dataset(dataset, item)

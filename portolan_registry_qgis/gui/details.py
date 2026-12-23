@@ -1119,15 +1119,6 @@ class DetailsPanel(QScrollArea):
                 assets.append(value.asset)
         return tiles, assets
 
-    def selected_tiles(self) -> tuple[Asset, ...]:
-        """Return the assets of the selected PMTiles files, which name their items."""
-        values = [row.data(0, ROLE) for row in self.assets.selectedItems()]
-        return tuple(
-            value.asset
-            for value in values
-            if isinstance(value, Loadable) and value.format == "pmtiles" and value.asset is not None
-        )
-
     def selected_items(self) -> dict[str, Document]:
         """Return the item of each selected item row, by the URL of its file."""
         found = {}

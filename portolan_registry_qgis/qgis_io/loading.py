@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from portolan_registry_qgis.core import mirror, parquet_query
     from portolan_registry_qgis.core.credits import Credit, Dataset
     from portolan_registry_qgis.core.provenance import SourceFile
-    from portolan_registry_qgis.core.stac import Asset
+    from portolan_registry_qgis.core.stac import Asset, Document
     from portolan_registry_qgis.qgis_io.tileserver import TileServer
 
 
@@ -50,14 +50,12 @@ def _sources(files: list[mirror.ItemFile]) -> tuple[SourceFile, ...]:
     return tuple(source for file in files for source in file.sources)
 
 
-def items_source(files: list[mirror.ItemFile], name: str) -> ParquetSource:
-    """Return the GeoParquet ``files`` of many items as the source of one layer named ``name``."""
-    return ParquetSource([file.href for file in files], name, _sources(files))
-
-
-def items_dataset(dataset: Dataset, files: list[mirror.ItemFile]) -> Dataset:
-    """Return ``dataset`` with the makers and the licenses of the items of ``files``."""
-    return replace(dataset, credit=_items_credit(dataset.credit, files))
+def items_table(
+    dataset: Dataset, files: list[mirror.ItemFile], name: str
+) -> tuple[Dataset, ParquetSource]:
+    """Return ``dataset`` with the credit of the items of ``files``, and the files as one source."""
+    credited = replace(dataset, credit=_items_credit(dataset.credit, files))
+    return credited, ParquetSource([file.href for file in files], name, _sources(files))
 
 
 def _items_credit(credit: Credit, files: list[mirror.ItemFile]) -> Credit:
@@ -68,20 +66,17 @@ def tile_layers(
     server: TileServer,
     prepared: layer_io.PreparedTiles,
     dataset: Dataset,
-    listed: tuple[Asset, ...] = (),
+    item: Document | None = None,
     context: QgsCoordinateTransformContext | None = None,
 ) -> tuple[list[QgsMapLayer], list[str]]:
     """Return the styled layers of the PMTiles in ``prepared``, and the style warnings.
 
-    ``listed`` holds the assets of the archives that belong to items. Off the
-    main thread, give the transform ``context``.
+    ``item`` is the item that holds the archives, or None for the document of ``dataset``.
+    Off the main thread, give the transform ``context``.
     """
-    by_item = {asset.href: asset for asset in listed}
 
     def describe(layer: QgsMapLayer, url: str) -> None:
-        known = by_item.get(url)
-        files = asset_files(known) if known else document_files(dataset.document, [url])
-        describe_layer(layer, dataset.credit, files)
+        describe_layer(layer, dataset.credit, document_files(item or dataset.document, [url]))
 
     return layer_io.build_pmtiles(server, prepared, QImage.fromData, describe, context)
 

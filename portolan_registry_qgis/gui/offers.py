@@ -26,20 +26,12 @@ class DetailOffer:
     ) -> None:
         self._iface = iface
         self._messages = messages
-        self._show_detail = show_detail
+        self.show_detail = show_detail
         # The preview layers that offered full detail since the map last fit them.
         self._offered: set[str] = set()
         # The message bar item of the offer, and its layer.
         self._item: object | None = None
         self._layer: str | None = None
-
-    def take_over(self, other: DetailOffer) -> None:
-        """Continue the offers of ``other``, which makes no more of them."""
-        self._offered = set(other._offered)
-        if other._is_shown():
-            # This object shows the open offer again at the next check.
-            self._offered.discard(other._layer or "")
-            other.close()
 
     def _is_shown(self) -> bool:
         item = self._item
@@ -73,7 +65,7 @@ class DetailOffer:
 
         def accept() -> None:
             self.close()
-            self._show_detail(href, title)
+            self.show_detail(href, title)
 
         self._item = self._messages.offer(
             _("The preview of {title} is coarse at this zoom.").format(title=title),

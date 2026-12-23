@@ -30,6 +30,8 @@ from qgis.core import QgsApplication, QgsCoordinateReferenceSystem, QgsProject, 
 from qgis.gui import QgsMapCanvas, QgsMessageBar
 from qgis.PyQt.QtWidgets import QMainWindow
 
+from portolan_registry_qgis.core.provenance import SourceFile
+from portolan_registry_qgis.qgis_io.credit import FILES_PROPERTY
 from tests.index_file import Entry, write_index
 from tests.loopback import base_url, serve
 from tests.points import write_points
@@ -159,6 +161,51 @@ def qgis_app():
     gc.collect()
     app.processEvents()
     app.exitQgis()
+
+
+PARQUET = "application/vnd.apache.parquet"
+PMTILES = "application/vnd.pmtiles"
+COG = "image/tiff; application=geotiff; profile=cloud-optimized"
+CSV = "text/csv"
+BOX = (11.0, 44.0, 13.0, 45.0)
+
+
+def data(href, media=PARQUET, role="data", **fields):
+    """Return a STAC asset."""
+    return {"href": href, "type": media, "roles": [role], **fields}
+
+
+def publish(catalog, name, items=(), gone=(), **fields):
+    """Write a collection and its ``items`` into a folder ``name``, and return its URL.
+
+    ``gone`` holds the hrefs of linked items that do not exist.
+    """
+    folder = catalog["root"] / name
+    folder.mkdir(exist_ok=True)
+    for item in items:
+        (folder / f"{item['id']}.json").write_text(json.dumps(item))
+    links = [*(f"./{item['id']}.json" for item in items), *gone]
+    (folder / "collection.json").write_text(json.dumps(make_collection(name, links, **fields)))
+    return f"{catalog['base']}/{name}/collection.json"
+
+
+def files_of(layer):
+    """Return the source files that the plugin recorded on ``layer``."""
+    return [SourceFile(**row) for row in json.loads(layer.customProperty(FILES_PROPERTY))]
+
+
+def slow_down(monkeypatch, module, name):
+    """Make the function ``name`` return half a second after its work, and return its results."""
+    results = []
+    work = getattr(module, name)
+
+    def slow(*args, **kwargs):
+        results.append(work(*args, **kwargs))
+        time.sleep(0.5)
+        return results[-1]
+
+    monkeypatch.setattr(module, name, slow)
+    return results
 
 
 def wait_for(predicate, timeout=30.0):

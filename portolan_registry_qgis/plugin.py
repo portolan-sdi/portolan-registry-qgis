@@ -202,8 +202,7 @@ class PortolanRegistryPlugin:
             self.window = RegistryWindow(self.iface, self.server, registry_url(), browser_base())
             self.window.visibility_changed.connect(self._window_visibility)
             if self.adder is not None:
-                self.window.offer.take_over(self.adder.offer)
-                self.window.offer.check()
+                self.window.share_offer(self.adder.offer)
         self.window.setVisible(visible)
         if visible:
             self.window.raise_()

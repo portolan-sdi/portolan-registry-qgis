@@ -6,8 +6,6 @@ import json
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING
 
-from portolan_registry_qgis.core.stac import int_or_none, str_or_none
-
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
@@ -78,22 +76,3 @@ def files_to_text(files: Iterable[SourceFile]) -> str:
     """Return ``files`` as a JSON list of objects, without the unknown values."""
     rows = [{k: v for k, v in asdict(file).items() if v is not None} for file in files]
     return json.dumps(rows, ensure_ascii=False)
-
-
-def files_from_text(text: str) -> tuple[SourceFile, ...]:
-    """Return the files that ``files_to_text`` wrote, or nothing for other text."""
-    try:
-        rows = json.loads(text) if text else []
-    except ValueError:
-        return ()
-    return tuple(
-        SourceFile(
-            row["href"],
-            str_or_none(row.get("item")),
-            str_or_none(row.get("checksum")),
-            int_or_none(row.get("size")),
-            str_or_none(row.get("updated")),
-        )
-        for row in (rows if isinstance(rows, list) else [])
-        if isinstance(row, dict) and isinstance(row.get("href"), str)
-    )

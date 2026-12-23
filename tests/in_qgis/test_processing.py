@@ -36,10 +36,9 @@ from portolan_registry_qgis.core.download import PlannedFile
 from portolan_registry_qgis.core.scope import Everything
 from portolan_registry_qgis.gui.loading import Loader
 from portolan_registry_qgis.qgis_io import blocking, mosaic, network, parquet_layer, provider
-from portolan_registry_qgis.qgis_io.credit import files_of
 from portolan_registry_qgis.qgis_io.downloader import download_files
 from portolan_registry_qgis.qgis_io.settings import REGISTRY_URL_SETTING
-from tests.in_qgis.conftest import wait_for
+from tests.in_qgis.conftest import BOX, COG, CSV, data, files_of, publish, wait_for
 from tests.in_qgis.test_gui import open_window
 from tests.loopback import base_url, serve
 from tests.stac_builders import make_collection, make_item
@@ -156,8 +155,9 @@ class _AsksForPassword(BaseHTTPRequestHandler):
     def do_GET(self):
         body = b""
         if self.path == "/collection.json":
-            asset = {"href": "./a.csv", "type": "text/csv", "roles": ["data"]}
-            document = make_collection("locked", ["./item.json"], assets={"data": asset})
+            document = make_collection(
+                "locked", ["./item.json"], assets={"data": data("./a.csv", CSV)}
+            )
             body = json.dumps(document).encode()
             self.send_response(200)
         else:
@@ -183,57 +183,32 @@ def test_a_server_that_asks_for_a_password_does_not_stop_the_run(tools, tmp_path
 
 
 def test_load_the_tables_of_items_that_hold_cogs_too(tools, catalog):
-    base, folder = catalog["base"], catalog["root"] / "both"
-    folder.mkdir(exist_ok=True)
-    assets = {
-        "image": {
-            "href": "../points/relief.tif",
-            "type": "image/tiff; application=geotiff; profile=cloud-optimized",
-            "roles": ["data"],
-        },
-        "table": {
-            "href": "../points.parquet",
-            "type": "application/vnd.apache.parquet",
-            "roles": ["data"],
-        },
-    }
-    item = make_item("a", [11.0, 44.0, 13.0, 45.0], assets=assets)
-    (folder / "a.json").write_text(json.dumps(item))
-    (folder / "collection.json").write_text(json.dumps(make_collection("both", ["./a.json"])))
-    url = f"{base}/both/collection.json"
+    assets = {"image": data("../points/relief.tif", COG), "table": data("../points.parquet")}
+    url = publish(catalog, "both", [make_item("a", BOX, assets=assets)])
     assert tools(LOAD, url)["OUTPUT"].type() == QgsMapLayer.RasterLayer
     assert tools(LOAD, url, FORMAT=FORMATS["parquet"])["OUTPUT"].featureCount() == 200
 
 
 @pytest.fixture
 def plain(catalog):
-    """Return the URL of a collection whose item has a GeoParquet file without a suffix."""
-    base, folder = catalog["base"], catalog["root"] / "plain"
-    folder.mkdir(exist_ok=True)
-    shutil.copyfile(catalog["root"] / "points.parquet", folder / "table")
-    media = "application/vnd.apache.parquet"
-    table = {"href": "./table", "type": media, "roles": ["data"]}
-    item = make_item("a", [11.0, 44.0, 13.0, 45.0], assets={"table": table})
-    (folder / "a.json").write_text(json.dumps(item))
-    glob = {"href": "./*/part.parquet", "type": media, "roles": ["data"]}
-    collection = make_collection("plain", ["./a.json"], assets={"glob": glob})
-    (folder / "collection.json").write_text(json.dumps(collection))
-    # The items alone, without a file of the collection.
-    del collection["assets"]
-    (folder / "items.json").write_text(json.dumps(collection))
-    return f"{base}/plain/collection.json"
+    """Return the URLs of a collection and of its items alone. The GeoParquet file has no suffix."""
+    item = make_item("a", BOX, assets={"table": data("../plain/table")})
+    alone = publish(catalog, "plain-items", [item])
+    url = publish(catalog, "plain", [item], assets={"glob": data("./*/part.parquet")})
+    shutil.copyfile(catalog["root"] / "points.parquet", catalog["root"] / "plain" / "table")
+    return url, alone
 
 
 def test_the_media_type_finds_a_table_without_a_suffix(tools, plain):
-    assert tools(LOAD, plain, FORMAT=FORMATS["parquet"])["OUTPUT"].featureCount() == 200
-    items = plain.replace("collection.json", "items.json")
+    url, items = plain
+    assert tools(LOAD, url, FORMAT=FORMATS["parquet"])["OUTPUT"].featureCount() == 200
     assert tools(LOAD, items)["OUTPUT"].featureCount() == 200
     assert tools(LOAD, items, FORMAT=FORMATS["parquet"])["OUTPUT"].featureCount() == 200
 
 
 def test_the_window_loads_a_table_without_a_suffix(iface, server, catalog, plain):
     window = open_window(iface, server, catalog)
-    dataset = network.call_in_worker(lambda: blocking.open_dataset(plain, ""))
+    dataset = network.call_in_worker(lambda: blocking.open_dataset(plain[0], ""))
     (asset,) = dataset.document.assets
     loader = Loader(window, iface, server, window.messages, window.tasks)
     loader.add_parquet(dataset, asset, Everything(), parquet_layer.Limits())
@@ -272,30 +247,17 @@ def test_load_the_images_of_items_as_one_mosaic(tools, catalog):
 
 def test_load_keeps_every_date_of_a_partitioned_table(tools, catalog):
     """HTTPS cannot list the glob, so the items give its files. All the dates are data."""
-    root, base = catalog["root"], catalog["base"]
-    folder = root / "dated"
-    folder.mkdir(exist_ok=True)
-    for year in (2020, 2021):
-        assets = {
-            "data": {
-                "href": "../points.parquet?" + str(year),
-                "type": "application/vnd.apache.parquet",
-                "roles": ["data"],
-            }
-        }
-        properties = {"datetime": f"{year}-01-01T00:00:00Z"}
-        bbox = [11.0, 44.0, 13.0, 45.0]
-        item = make_item(str(year), bbox, properties=properties, assets=assets)
-        (folder / f"{year}.json").write_text(json.dumps(item))
-    glob = {
-        "href": "./year=*/data.parquet",
-        "title": "All years",
-        "type": "application/vnd.apache.parquet",
-        "roles": ["data"],
-    }
-    collection = make_collection("dated", ["./2020.json", "./2021.json"], assets={"all": glob})
-    (folder / "collection.json").write_text(json.dumps(collection))
-    layer = tools(LOAD, f"{base}/dated/collection.json")["OUTPUT"]
+    items = [
+        make_item(
+            str(year),
+            BOX,
+            properties={"datetime": f"{year}-01-01T00:00:00Z"},
+            assets={"data": data(f"../points.parquet?{year}")},
+        )
+        for year in (2020, 2021)
+    ]
+    glob = data("./year=*/data.parquet", title="All years")
+    layer = tools(LOAD, publish(catalog, "dated", items, assets={"all": glob}))["OUTPUT"]
     assert layer.name() == "All years"
     assert layer.featureCount() == 400
 
@@ -341,16 +303,14 @@ def test_load_without_duckdb(tools, catalog, monkeypatch):
 def test_the_registry_gives_the_publisher_that_the_collection_does_not(tools, catalog):
     root, base = catalog["root"], catalog["base"]
     links = [{"rel": "root", "href": "../catalog.json"}]
-    assets = {"data": {"href": "../table/points.csv", "type": "text/csv", "roles": ["data"]}}
-    bare = make_collection("bare", other_links=links, license="CC0-1.0", assets=assets)
-    (root / "bare").mkdir(exist_ok=True)
-    (root / "bare" / "collection.json").write_text(json.dumps(bare))
+    assets = {"data": data("../table/points.csv", CSV)}
+    url = publish(catalog, "bare", other_links=links, license="CC0-1.0", assets=assets)
     registry = json.loads((root / "registry.json").read_text())
     registry["links"][0]["portolan_registry:producers"] = [{"name": "City of Modena"}]
     (root / "producer-registry.json").write_text(json.dumps(registry))
     QgsSettings().setValue(REGISTRY_URL_SETTING, f"{base}/producer-registry.json")
     try:
-        layer = tools(LOAD, f"{base}/bare/collection.json")["OUTPUT"]
+        layer = tools(LOAD, url)["OUTPUT"]
     finally:
         QgsSettings().remove(REGISTRY_URL_SETTING)
     assert layer.metadata().rights() == ["City of Modena (CC0-1.0)"]
@@ -473,32 +433,18 @@ def test_load_says_when_the_area_does_not_fit_the_file(tools, catalog, monkeypat
 
 def test_load_says_which_of_several_files_it_loads(tools, catalog):
     # The address points of the United States loaded as Alaska, with no word about it.
-    folder = catalog["root"] / "states"
-    folder.mkdir(exist_ok=True)
-    media = "application/vnd.apache.parquet"
-    assets = {
-        name: {"href": "../points.parquet", "title": name, "type": media, "roles": ["data"]}
-        for name in ("Alaska", "Texas")
-    }
-    collection = make_collection("states", title="Addresses", assets=assets)
-    (folder / "collection.json").write_text(json.dumps(collection))
-    tools(LOAD, f"{catalog['base']}/states/collection.json")
+    assets = {name: data("../points.parquet", title=name) for name in ("Alaska", "Texas")}
+    tools(LOAD, publish(catalog, "states", title="Addresses", assets=assets))
     (warning,) = tools.feedback.warnings
     assert warning == "Addresses has 2 GeoParquet files. The layer holds only Alaska."
 
 
-def _broken_scenes(catalog, name, keys):
-    """Write a collection whose items ``keys`` exist, and whose item "gone" does not."""
-    folder = catalog["root"] / name
-    folder.mkdir(exist_ok=True)
-    media = "image/tiff; application=geotiff; profile=cloud-optimized"
-    for key in keys:
-        asset = {"href": f"../tiles/{key}/{key}.tif", "type": media, "roles": ["data"]}
-        item = make_item(key, [11, 44, 13, 45], assets={"data": asset})
-        (folder / f"{key}.json").write_text(json.dumps(item))
-    links = [f"./{key}.json" for key in (*keys, "gone")]
-    (folder / "collection.json").write_text(json.dumps(make_collection(name, links)))
-    return f"{catalog['base']}/{name}/collection.json"
+def _broken_scenes(catalog, name, keys, gone=("./gone.json",), **fields):
+    """Write a collection whose items ``keys`` exist, and whose items ``gone`` do not."""
+    items = [
+        make_item(key, BOX, assets={"data": data(f"../tiles/{key}/{key}.tif", COG)}) for key in keys
+    ]
+    return publish(catalog, name, items, gone, **fields)
 
 
 def test_load_says_when_an_item_cannot_be_read(tools, catalog):
@@ -513,13 +459,8 @@ def test_load_says_when_an_item_cannot_be_read(tools, catalog):
 
 def test_an_empty_area_is_no_failed_search(tools, catalog):
     # The index is gone, so the tool reads each item, and finds none in the area.
-    url = _broken_scenes(catalog, "unlisted", ["a"])
-    path = catalog["root"] / "unlisted" / "collection.json"
-    collection = json.loads(path.read_text())
-    collection["links"] = [link for link in collection["links"] if "gone" not in link["href"]]
-    index = {"href": "./gone.parquet", "type": "application/vnd.apache.parquet"}
-    collection["assets"] = {"items": {**index, "roles": ["collection-mirror"]}}
-    path.write_text(json.dumps(collection))
+    index = data("./gone.parquet", role="collection-mirror")
+    url = _broken_scenes(catalog, "unlisted", ["a"], gone=(), assets={"items": index})
     with pytest.raises(QgsProcessingException, match="lies in the chosen area"):
         tools(LOAD, url, EXTENT="0,1,0,1 [EPSG:4326]")
 
@@ -541,16 +482,11 @@ def test_load_says_when_the_search_stops_early(tools, catalog, monkeypatch):
 
 
 def test_load_names_the_one_image_it_loads(tools, catalog):
-    folder = catalog["root"] / "years"
-    folder.mkdir(exist_ok=True)
-    media = "image/tiff; application=geotiff; profile=cloud-optimized"
     assets = {
-        name: {"href": f"../points/relief.tif?{name}", "title": name, "type": media, "roles": roles}
-        for name, roles in (("2022", ["data"]), ("2023", ["data"]), ("Small", ["overview"]))
+        name: data(f"../points/relief.tif?{name}", COG, role, title=name)
+        for name, role in (("2022", "data"), ("2023", "data"), ("Small", "overview"))
     }
-    collection = make_collection("years", title="Forests", assets=assets)
-    (folder / "collection.json").write_text(json.dumps(collection))
-    tools(LOAD, f"{catalog['base']}/years/collection.json")
+    tools(LOAD, publish(catalog, "years", title="Forests", assets=assets))
     (warning,) = tools.feedback.warnings
     assert warning.startswith("Forests has 2 ")
     assert warning.endswith(" files. The layer holds only 2022.")
@@ -570,45 +506,24 @@ def test_download_says_when_it_cannot_write_the_geopackage(tools, catalog, tmp_p
 
 
 def test_a_table_loads_whole_with_no_word_about_the_area(tools, catalog):
-    folder = catalog["root"] / "codes"
-    folder.mkdir(exist_ok=True)
-    media = "application/vnd.apache.parquet"
-    asset = {"href": "../table/plain.parquet", "type": media, "roles": ["data"]}
-    (folder / "collection.json").write_text(
-        json.dumps(make_collection("codes", assets={"data": asset}))
-    )
-    layer = tools(LOAD, f"{catalog['base']}/codes/collection.json", EXTENT=WEST)["OUTPUT"]
+    url = publish(catalog, "codes", assets={"data": data("../table/plain.parquet")})
+    layer = tools(LOAD, url, EXTENT=WEST)["OUTPUT"]
     assert layer.featureCount() > 0
     assert tools.feedback.warnings == []
 
 
 def test_a_mirror_stands_in_for_a_glob_without_item_links(tools, catalog):
-    folder = catalog["root"] / "mirrored"
-    folder.mkdir(exist_ok=True)
-    media = "application/vnd.apache.parquet"
-    assets = {
-        "glob": {"href": "./*/part.parquet", "type": media, "roles": ["data"]},
-        "mirror": {
-            "href": "../tiles/items.parquet",
-            "type": media,
-            "roles": ["collection-mirror"],
-        },
-    }
-    collection = make_collection("mirrored", assets=assets)
-    (folder / "collection.json").write_text(json.dumps(collection))
+    mirror = data("../tiles/items.parquet", role="collection-mirror")
+    url = publish(catalog, "mirrored", assets={"glob": data("./*/part.parquet"), "mirror": mirror})
     # The mirror lists COGs only, so the search runs and finds no table.
     with pytest.raises(QgsProcessingException, match="has a GeoParquet file"):
-        tools(LOAD, f"{catalog['base']}/mirrored/collection.json", FORMAT=FORMATS["parquet"])
+        tools(LOAD, url, FORMAT=FORMATS["parquet"])
 
 
 def test_a_failed_download_keeps_the_earlier_copy(tools, catalog, tmp_path):
-    root, base = catalog["root"], catalog["base"]
-    assets = {"gone": {"href": "./gone.csv", "type": "text/csv", "roles": ["data"]}}
-    (root / "earlier").mkdir(exist_ok=True)
-    collection = make_collection("earlier", license="CC0-1.0", assets=assets)
-    (root / "earlier" / "collection.json").write_text(json.dumps(collection))
+    url = publish(catalog, "earlier", license="CC0-1.0", assets={"gone": data("./gone.csv", CSV)})
     (tmp_path / "gone.csv").write_text("an earlier copy")
-    found = tools(DOWNLOAD, f"{base}/earlier/collection.json", FOLDER=str(tmp_path))
+    found = tools(DOWNLOAD, url, FOLDER=str(tmp_path))
     assert found["FAILED"] == 1
     assert (tmp_path / "gone.csv").read_text() == "an earlier copy"
     assert not list(tmp_path.glob("*.part*"))
@@ -653,40 +568,25 @@ def test_download_leaves_out_the_items_outside_the_area(tools, catalog, tmp_path
 
 
 def test_download_counts_the_files_that_fail(tools, catalog, tmp_path):
-    root, base = catalog["root"], catalog["base"]
+    bad, odd = {"file:checksum": "1220" + "00" * 32}, {"file:checksum": "zz"}
     assets = {
-        "gone": {"href": "./gone.csv", "type": "text/csv", "roles": ["data"]},
-        "bad": {
-            "href": "../table/points.csv",
-            "type": "text/csv",
-            "roles": ["data"],
-            "file:checksum": "1220" + "00" * 32,
-        },
-        "odd": {
-            "href": "../table/plain.csv",
-            "type": "text/csv",
-            "roles": ["data"],
-            "file:checksum": "zz",
-        },
+        "gone": data("./gone.csv", CSV),
+        "bad": data("../table/points.csv", CSV, **bad),
+        "odd": data("../table/plain.csv", CSV, **odd),
     }
-    (root / "holes").mkdir(exist_ok=True)
-    collection = make_collection("holes", license="CC0-1.0", assets=assets)
-    (root / "holes" / "collection.json").write_text(json.dumps(collection))
-    found = tools(DOWNLOAD, f"{base}/holes/collection.json", FOLDER=str(tmp_path))
+    url = publish(catalog, "holes", license="CC0-1.0", assets=assets)
+    found = tools(DOWNLOAD, url, FOLDER=str(tmp_path))
     assert (found["DOWNLOADED"], found["FAILED"]) == (2, 2)
     reasons = " ".join(tools.feedback.warnings)
     assert "gone.csv" in reasons
     assert "do not match file:checksum" in reasons
     with pytest.raises(QgsProcessingException, match="Could not read"):
-        tools(DOWNLOAD, f"{base}/missing.json", FOLDER=str(tmp_path))
+        tools(DOWNLOAD, f"{catalog['base']}/missing.json", FOLDER=str(tmp_path))
 
 
 def test_download_counts_the_documents_it_cannot_read(tools, catalog, tmp_path):
-    folder = catalog["root"] / "torn"
-    folder.mkdir(exist_ok=True)
-    collection = make_collection("torn", ["./gone.json"])
-    (folder / "collection.json").write_text(json.dumps(collection))
-    found = tools(DOWNLOAD, f"{catalog['base']}/torn/collection.json", FOLDER=str(tmp_path))
+    url = publish(catalog, "torn", gone=["./gone.json"])
+    found = tools(DOWNLOAD, url, FOLDER=str(tmp_path))
     assert (found["DOWNLOADED"], found["FAILED"]) == (1, 1)
     assert "gone.json" in tools.feedback.warnings[0]
 

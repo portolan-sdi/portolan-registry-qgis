@@ -63,7 +63,7 @@ from portolan_registry_qgis.qgis_io.settings import (
 from portolan_registry_qgis.qgis_io.tileserver import TileServer, open_archive
 from tests.stac_builders import make_collection
 
-from .conftest import wait_for, write_tile_service
+from .conftest import slow_down, wait_for, write_tile_service
 
 _SECTIONS_GROUP = f"QgsCollapsibleGroupBox/{SETTINGS_GROUP}"
 
@@ -488,20 +488,11 @@ def test_view_on_map_adds_the_tiles_and_load_full_data_the_parquet(iface, server
 def test_a_copy_that_ends_after_the_window_leaves_no_file(iface, server, catalog, monkeypatch):
     window = open_window(iface, server, catalog)
     open_collection(window)
-    made = []
-    prepare = parquet_layer.prepare
-
-    def slow(*args):
-        prepared = prepare(*args)
-        made.append(prepared.path)
-        time.sleep(0.5)
-        return prepared
-
-    monkeypatch.setattr(parquet_layer, "prepare", slow)
+    made = slow_down(monkeypatch, parquet_layer, "prepare")
     window.details.load_button.click()
     wait_for(lambda: made, timeout=60)
     window.disconnect_canvas()
-    wait_for(lambda: not made[0].exists())
+    wait_for(lambda: not made[0].path.exists())
     assert not QgsProject.instance().mapLayers()
 
 

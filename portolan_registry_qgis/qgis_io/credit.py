@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 from qgis.core import QgsAbstractMetadataBase, QgsLayerMetadata
 
 from portolan_registry_qgis.core.i18n import _
-from portolan_registry_qgis.core.provenance import files_from_text, files_to_text
+from portolan_registry_qgis.core.provenance import files_to_text
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -56,8 +56,3 @@ def describe_layer(layer: QgsMapLayer, credit: Credit, files: Iterable[SourceFil
     layer.setMetadata(layer_metadata(credit))
     layer.setCustomProperty(COLLECTION_PROPERTY, credit.url)
     layer.setCustomProperty(FILES_PROPERTY, files_to_text(files))
-
-
-def files_of(layer: QgsMapLayer) -> tuple[SourceFile, ...]:
-    """Return the files that ``describe_layer`` recorded on ``layer``."""
-    return files_from_text(str(layer.customProperty(FILES_PROPERTY) or ""))

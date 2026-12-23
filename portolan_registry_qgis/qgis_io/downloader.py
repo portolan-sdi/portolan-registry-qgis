@@ -355,19 +355,18 @@ class _Blocking:
             # The catalog's checksum is unreadable, not the file.
             return None
 
-    def _is_complete(self, planned: PlannedFile, path: Path) -> tuple[bool, bool]:
-        """Return whether an earlier run left ``path`` complete, and whether a checksum proved it."""
+    def _is_complete(self, planned: PlannedFile, path: Path) -> bool:
+        """Return whether an earlier run left ``path`` complete."""
         if not path.exists():
-            return False, False
+            return False
         if planned.checksum:
-            matches = self._matches(planned, path)
-            return matches is not False, bool(matches)
-        return planned.size is not None and path.stat().st_size == planned.size, False
+            return self._matches(planned, path) is not False
+        return planned.size is not None and path.stat().st_size == planned.size
 
-    def _replace(self, planned: PlannedFile, path: Path) -> bool:
+    def _replace(self, planned: PlannedFile, path: Path) -> None:
         """Download ``planned`` beside ``path``, check it, then move it there.
 
-        Return whether a checksum proved the file. Raise NetworkError for a failed download.
+        Raise NetworkError for a failed download.
         """
         path.parent.mkdir(parents=True, exist_ok=True)
         part = path.with_name(f"{path.name}.part")
@@ -381,26 +380,24 @@ class _Blocking:
             part.replace(path)
         finally:
             part.unlink(missing_ok=True)
-        return bool(matches)
 
-    def save(self, planned: PlannedFile, report: DownloadReport) -> bool:
+    def save(self, planned: PlannedFile, report: DownloadReport) -> None:
         """Download one file, unless it is complete, and note the result in ``report``.
 
-        Return whether a checksum proved the file. An earlier copy stays until the new one is good.
+        An earlier copy stays until the new one is good.
         """
         try:
             path = target_path(self._folder, planned)
-            complete, proven = self._is_complete(planned, path)
+            complete = self._is_complete(planned, path)
             if self._stopped:
-                return False
+                return
             if not complete:
-                proven = self._replace(planned, path)
+                self._replace(planned, path)
         except (OSError, ValueError) as error:
             if not self._stopped:
                 report.failed.append((planned.path, str(error)))
-            return False
+            return
         (report.skipped if complete else report.downloaded).append(planned.path)
-        return proven
 
 
 def _nothing() -> None:
@@ -430,5 +427,6 @@ def download_files(folder: Path, files: list[PlannedFile], watch: Watch) -> Down
     finally:
         blocking.stop()
         executor.shutdown(cancel_futures=True)
-    report.verified = sum(future.result() for future in saves)
+    for future in saves:
+        future.result()
     return report

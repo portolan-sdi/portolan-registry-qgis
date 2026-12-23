@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import dataclasses
 import json
-import threading
 import time
 
 import pytest
@@ -30,10 +29,22 @@ from portolan_registry_qgis.gui.tasks import Busy
 from portolan_registry_qgis.qgis_io import layers as layer_io
 from portolan_registry_qgis.qgis_io import mosaic, network, parquet_layer
 from portolan_registry_qgis.qgis_io.blocking import open_dataset
-from portolan_registry_qgis.qgis_io.credit import files_of
 from portolan_registry_qgis.qgis_io.settings import REGISTRY_URL_SETTING
-from tests.in_qgis.conftest import wait_for
+from tests.in_qgis.conftest import (
+    BOX,
+    COG,
+    CSV,
+    PMTILES,
+    data,
+    files_of,
+    publish,
+    slow_down,
+    wait_for,
+)
 from tests.stac_builders import make_catalog, make_collection, make_item
+
+# The mark of the entry that stands for the files of a collection.
+FILES = "#portolan-files"
 
 
 class Panel:
@@ -181,6 +192,8 @@ def test_one_entry_stands_for_the_items(plugin, catalog):
     files = panel.item(*path)
     assert not files.icon().isNull()
     assert files.hasDragEnabled()
+    files.depopulate()
+    assert panel.names(*path) == []
     (uri,) = files.mimeUris()
     assert files.handleDoubleClick()
     layer = added()
@@ -188,21 +201,20 @@ def test_one_entry_stands_for_the_items(plugin, catalog):
     assert {file.item for file in files_of(layer)} == {"a", "b"}
     # A drop does the same.
     QgsProject.instance().clear()
-    plugin.adder.add_dropped(uri)
+    plugin.adder.add(uri.uri, uri.name)
     assert added().type() == QgsMapLayer.RasterLayer
 
 
 def test_the_files_entry_adds_the_files_of_a_collection_that_has_tiles(plugin, catalog):
     document = json.loads((catalog["root"] / "tiles" / "collection.json").read_text())
-    media = "application/vnd.pmtiles"
-    document["assets"] = {"t": {"href": "../points.pmtiles", "type": media, "roles": ["visual"]}}
+    document["assets"] = {"t": data("../points.pmtiles", PMTILES, "visual")}
     for link in document["links"]:
         link["href"] = f"../tiles/{link['href']}"
     url = _write(catalog, "tiled", document)
     plugin.adder.add(url, "")
     assert added().type() == QgsMapLayer.VectorTileLayer
     QgsProject.instance().clear()
-    plugin.adder.add_files(url, "")
+    plugin.adder.add(url + FILES, "")
     assert added().type() == QgsMapLayer.RasterLayer
 
 
@@ -236,14 +248,8 @@ def test_a_collection_that_its_link_does_not_show(plugin, catalog):
 
 
 def test_a_glob_that_nothing_can_list_gives_way(plugin, catalog):
-    glob = {
-        "href": "./year=*/part.parquet",
-        "type": "application/vnd.apache.parquet",
-        "roles": ["data"],
-    }
-    table = {"href": "../table/points.csv", "type": "text/csv", "roles": ["data"]}
-    document = make_collection("globbed", title="Globbed", assets={"a": glob, "b": table})
-    plugin.adder.add(_write(catalog, "globbed", document), "")
+    assets = {"a": data("./year=*/part.parquet"), "b": data("../table/points.csv", CSV)}
+    plugin.adder.add(publish(catalog, "globbed", title="Globbed", assets=assets), "")
     assert added().featureCount() == 20
 
 
@@ -254,33 +260,25 @@ def _write(catalog, name, document):
     return f"{catalog['base']}/browser/{name}.json"
 
 
-def _full_data(catalog, name, href, media, bbox):
-    asset = {"href": href, "type": media, "roles": ["data"]}
-    extent = {"spatial": {"bbox": [bbox]}, "temporal": {"interval": [[None, None]]}}
-    return _write(
-        catalog, name, make_collection(name, title=name, assets={"data": asset}, extent=extent)
-    )
+def _full_data(catalog, name, asset=None):
+    extent = {"spatial": {"bbox": [BOX]}, "temporal": {"interval": [[None, None]]}}
+    assets = {"data": asset or data("../points.parquet")}
+    return _write(catalog, name, make_collection(name, title=name, assets=assets, extent=extent))
 
 
 def test_full_data_loads_for_the_area_on_screen(plugin, iface, catalog):
-    url = _full_data(
-        catalog,
-        "full",
-        "../points.parquet",
-        "application/vnd.apache.parquet",
-        [11.0, 44.0, 13.0, 45.0],
-    )
     iface.canvas.setExtent(QgsRectangle(11.0, 44.0, 11.5, 44.5))
     seen = iface.canvas.extent().xMaximum()
-    plugin.adder.add(url, "full")
+    plugin.adder.add(_full_data(catalog, "full"), "full")
     layer = added()
     assert 0 < layer.featureCount() < 200
     assert layer.extent().xMaximum() <= seen
 
 
-def test_full_data_that_the_map_shows_whole_takes_no_clip(plugin, iface, catalog, monkeypatch):
-    media, bbox = "application/vnd.apache.parquet", [11.0, 44.0, 13.0, 45.0]
-    url = _full_data(catalog, "inside", "../points.parquet", media, bbox)
+@pytest.mark.parametrize("seen", [(-170, -80, 170, 80), (-60, -40, -50, -30)])
+def test_full_data_takes_no_clip_when_the_map_shows_all_or_none(
+    plugin, iface, catalog, monkeypatch, seen
+):
     clips = []
     planner = parquet_layer.planner
 
@@ -289,27 +287,14 @@ def test_full_data_that_the_map_shows_whole_takes_no_clip(plugin, iface, catalog
         return planner(source, limits, folder)
 
     monkeypatch.setattr(parquet_layer, "planner", note)
-    iface.canvas.setExtent(QgsRectangle(-170, -80, 170, 80))
-    plugin.adder.add(url, "inside")
+    iface.canvas.setExtent(QgsRectangle(*seen))
+    plugin.adder.add(_full_data(catalog, "full"), "full")
     assert added().featureCount() == 200
     assert clips == [parquet_layer.Limits()]
 
 
-def test_full_data_away_from_the_map_loads_whole(plugin, iface, catalog):
-    url = _full_data(
-        catalog,
-        "away",
-        "../points.parquet",
-        "application/vnd.apache.parquet",
-        [11.0, 44.0, 13.0, 45.0],
-    )
-    iface.canvas.setExtent(QgsRectangle(-60, -40, -50, -30))
-    plugin.adder.add(url, "away")
-    assert added().featureCount() == 200
-
-
 def test_a_file_read_in_place(plugin, catalog):
-    url = _full_data(catalog, "table", "../table/points.csv", "text/csv", [11, 44, 13, 45])
+    url = _full_data(catalog, "table", data("../table/points.csv", CSV))
     plugin.adder.add(url, "table")
     assert added().featureCount() == 20
 
@@ -318,8 +303,7 @@ def test_parquet_without_duckdb_shows_the_install_help(plugin, catalog, monkeypa
     asked = []
     monkeypatch.setattr(parquet_query, "duckdb_status", lambda: (False, None))
     monkeypatch.setattr(loading_module, "_duckdb_help", lambda *args: asked.append(args))
-    media = "application/vnd.apache.parquet"
-    plugin.adder.add(_full_data(catalog, "help", "../points.parquet", media, [11, 44, 13, 45]), "")
+    plugin.adder.add(_full_data(catalog, "help"), "")
     wait_for(lambda: asked)
     assert QgsProject.instance().mapLayers() == {}
 
@@ -339,13 +323,8 @@ def test_an_item_without_a_file_says_so(plugin, iface, catalog):
 
 def test_a_preview_from_the_panel_offers_full_detail(plugin, iface, catalog):
     """The offer works before the Portolan Registry window opens."""
-    overview = {
-        "href": "../points/relief.tif",
-        "type": "image/tiff; application=geotiff; profile=cloud-optimized",
-        "roles": ["overview"],
-    }
     document = json.loads((catalog["root"] / "tiles" / "collection.json").read_text())
-    document["assets"] = {"overview": overview}
+    document["assets"] = {"overview": data("../points/relief.tif", COG, "overview")}
     for link in document["links"]:
         link["href"] = f"../tiles/{link['href']}"
     url = _write(catalog, "preview", document)
@@ -371,10 +350,10 @@ def test_unload_closes_the_offer_of_full_detail(iface):
     closed = []
     assert plugin.action is not None
     plugin.action.setChecked(True)
-    for offer in (plugin.adder.offer, plugin.window.offer):
-        offer.close = lambda: closed.append(True)
+    assert plugin.window.offer is plugin.adder.offer
+    plugin.adder.offer.close = lambda: closed.append(True)
     plugin.unload()
-    assert closed == [True, True]
+    assert closed
 
 
 def test_a_cancelled_read_adds_nothing(plugin, iface, catalog, monkeypatch):
@@ -418,63 +397,34 @@ def test_the_progress_bar_stays_hidden(plugin, catalog):
     added()
 
 
-def test_a_read_that_ends_after_unload_adds_nothing(iface, catalog, monkeypatch):
+@pytest.mark.parametrize(
+    "work",
+    [
+        (browser, "open_dataset", "points"),
+        (layer_io, "prepare_pmtiles", "points"),
+        (mosaic, "item_files_in", "tiles"),
+        (mosaic, "write_vrt", "tiles"),
+    ],
+)
+def test_work_that_ends_after_unload_stays_quiet(iface, catalog, monkeypatch, work):
+    module, step, name = work
     plugin = portolan_registry_qgis.classFactory(iface)
     plugin.initGui()
-    ends: list[object] = []
-    monkeypatch.setattr(plugin.adder, "_add", ends.append)
-    plugin.adder.add(f"{catalog['base']}/points/collection.json", "Test points")
-    plugin.unload()
-    wait_for(lambda: QgsApplication.taskManager().count() == 0)
-    assert ends == []
-
-
-def test_tiles_that_open_after_unload_add_nothing(iface, catalog, monkeypatch):
-    plugin = portolan_registry_qgis.classFactory(iface)
-    plugin.initGui()
-    held = threading.Event()
-    prepare = layer_io.prepare_pmtiles
-
-    def slow(*args):
-        held.set()
-        time.sleep(0.5)
-        return prepare(*args)
-
-    monkeypatch.setattr(layer_io, "prepare_pmtiles", slow)
-    plugin.adder.add(f"{catalog['base']}/points/collection.json", "Test points")
-    wait_for(held.is_set)
-    plugin.unload()
-    wait_for(lambda: QgsApplication.taskManager().count() == 0)
-    assert QgsProject.instance().mapLayers() == {}
-
-
-@pytest.mark.parametrize("step", ["item_files_in", "write_vrt"])
-def test_a_mosaic_that_ends_after_unload_stays_quiet(iface, catalog, monkeypatch, step):
-    plugin = portolan_registry_qgis.classFactory(iface)
-    plugin.initGui()
-    held = threading.Event()
-    work = getattr(mosaic, step)
-
-    def slow(*args, **kwargs):
-        found = work(*args, **kwargs)
-        held.set()
-        time.sleep(0.5)
-        return found
-
-    monkeypatch.setattr(mosaic, step, slow)
+    results = slow_down(monkeypatch, module, step)
     failures = []
 
     def note(message, _tag, level):
         if level == Qgis.MessageLevel.Critical:
             failures.append(message)
 
-    QgsApplication.messageLog().messageReceived[str, str, Qgis.MessageLevel].connect(note)
-    plugin.adder.add_files(f"{catalog['base']}/tiles/collection.json", "tiles")
-    wait_for(held.is_set)
+    logged = QgsApplication.messageLog().messageReceived[str, str, Qgis.MessageLevel]
+    logged.connect(note)
+    plugin.adder.add(f"{catalog['base']}/{name}/collection.json", name)
+    wait_for(lambda: results)
     plugin.unload()
     QgsApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     wait_for(lambda: QgsApplication.taskManager().count() == 0)
-    QgsApplication.messageLog().messageReceived[str, str, Qgis.MessageLevel].disconnect(note)
+    logged.disconnect(note)
     assert failures == []
     assert QgsProject.instance().mapLayers() == {}
 
@@ -482,44 +432,19 @@ def test_a_mosaic_that_ends_after_unload_stays_quiet(iface, catalog, monkeypatch
 def test_a_copy_that_ends_after_unload_leaves_no_file(iface, catalog, monkeypatch):
     plugin = portolan_registry_qgis.classFactory(iface)
     plugin.initGui()
-    made = []
-    prepare = parquet_layer.prepare
-
-    def slow(*args):
-        made.append(prepare(*args).path)
-        time.sleep(0.5)
-        return parquet_layer.Prepared("", made[0], parquet_query.Written(1, "Point", 0))
-
-    monkeypatch.setattr(parquet_layer, "prepare", slow)
-    folder = catalog["root"] / "bare-points"
-    folder.mkdir(exist_ok=True)
-    asset = {
-        "href": "../points.parquet",
-        "type": "application/vnd.apache.parquet",
-        "roles": ["data"],
-    }
-    collection = make_collection("bare-points", assets={"data": asset})
-    (folder / "collection.json").write_text(json.dumps(collection))
-    plugin.adder.add(f"{catalog['base']}/bare-points/collection.json", "points")
+    made = slow_down(monkeypatch, parquet_layer, "prepare")
+    url = publish(catalog, "bare-points", assets={"data": data("../points.parquet")})
+    plugin.adder.add(url, "points")
     wait_for(lambda: made, timeout=60)
     plugin.unload()
     wait_for(lambda: QgsApplication.taskManager().count() == 0)
-    wait_for(lambda: not made[0].exists())
+    wait_for(lambda: not made[0].path.exists())
 
 
 def test_a_view_of_linked_tiles_skips_the_look_into_the_tables(catalog, monkeypatch):
-    folder = catalog["root"] / "linked"
-    folder.mkdir(exist_ok=True)
-    table = {
-        "href": "../points.parquet",
-        "type": "application/vnd.apache.parquet",
-        "roles": ["data"],
-    }
-    collection = make_collection("linked", [], assets={"data": table})
-    collection["links"].append(
-        {"rel": "pmtiles", "href": "../points.pmtiles", "type": "application/vnd.pmtiles"}
-    )
-    (folder / "collection.json").write_text(json.dumps(collection))
+    tiles = {"rel": "pmtiles", "href": "../points.pmtiles", "type": PMTILES}
+    assets = {"data": data("../points.parquet")}
+    url = publish(catalog, "linked", other_links=[tiles], assets=assets)
     looks: list[object] = []
 
     def look(*args):
@@ -527,7 +452,6 @@ def test_a_view_of_linked_tiles_skips_the_look_into_the_tables(catalog, monkeypa
         return {}
 
     monkeypatch.setattr(parquet_query, "parquet_kinds", look)
-    url = f"{catalog['base']}/linked/collection.json"
     network.call_in_worker(lambda: open_dataset(url, "", view=True))
     assert not looks
     network.call_in_worker(lambda: open_dataset(url, ""))
@@ -535,45 +459,22 @@ def test_a_view_of_linked_tiles_skips_the_look_into_the_tables(catalog, monkeypa
 
 
 def test_a_view_looks_for_the_index_beside_an_overview(catalog):
-    folder = catalog["root"] / "indexed"
-    folder.mkdir(exist_ok=True)
     assets = {
-        "data": {
-            "href": "../tiles/items.parquet",
-            "type": "application/vnd.apache.parquet",
-            "roles": ["data"],
-        },
-        "overview": {
-            "href": "../points/relief.tif",
-            "type": "image/tiff; application=geotiff; profile=cloud-optimized",
-            "roles": ["overview"],
-        },
+        "data": data("../tiles/items.parquet"),
+        "overview": data("../points/relief.tif", COG, "overview"),
     }
-    (folder / "a.json").write_text(json.dumps(make_item("a", [11, 44, 13, 45], assets=assets)))
-    url = f"{catalog['base']}/indexed/a.json"
+    url = _write(catalog, "indexed", make_item("a", BOX, assets=assets))
     dataset = network.call_in_worker(lambda: open_dataset(url, "", view=True))
     assert has_item_files(dataset.document)
 
 
 def test_the_files_entry_looks_for_the_index(plugin, catalog):
     # The items load from one query of the index, and not from a read of each document.
-    folder = catalog["root"] / "undescribed"
-    folder.mkdir(exist_ok=True)
     assets = {
-        "items": {
-            "href": "../tiles/items.parquet",
-            "type": "application/vnd.apache.parquet",
-            "roles": ["data"],
-        },
-        "overview": {
-            "href": "../points/relief.tif",
-            "type": "image/tiff; application=geotiff; profile=cloud-optimized",
-            "roles": ["overview"],
-        },
+        "items": data("../tiles/items.parquet"),
+        "overview": data("../points/relief.tif", COG, "overview"),
     }
-    collection = make_collection("undescribed", ["./a/a.json"], assets=assets)
-    (folder / "collection.json").write_text(json.dumps(collection))
-    url = f"{catalog['base']}/undescribed/collection.json"
+    url = publish(catalog, "undescribed", gone=["./a/a.json"], assets=assets)
     dataset = network.call_in_worker(lambda: open_dataset(url, "", view=True))
     assert list(mirror.mirror_hrefs(dataset.document)) == [f"{catalog['base']}/tiles/items.parquet"]
 

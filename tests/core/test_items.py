@@ -151,26 +151,13 @@ def test_list_query_keeps_the_area_across_the_antimeridian(con, tmp_path):
     assert matching == 3
 
 
+CORNERS = (11.0, 44.0, 11.64, 44.64)
+
+
 def test_listed_item_needs_an_item_url_below_sub_catalogs():
     # A nested index row with a relative href and no self link has no safe base.
     assets = '{"image": {"href": "./a.tif", "type": "image/tiff", "roles": ["data"]}}'
-    row = (
-        11.0,
-        44.0,
-        11.64,
-        44.64,
-        None,
-        None,
-        assets,
-        "[]",
-        "a",
-        "2025-03-04T05:06:07Z",
-        None,
-        None,
-        None,
-        None,
-        None,
-    )
+    row = (*CORNERS, None, None, assets, "[]", "a", "2025-03-04T05:06:07Z", *[None] * 5)
     nested = mirror.IndexContext(nested=True)
     with pytest.raises(mirror.UnresolvedHrefError):
         items.listed_item(row, "https://x.test/c/items.parquet", nested)
@@ -190,7 +177,7 @@ def test_listed_item_keeps_the_license_and_the_makers_of_its_row():
     assets = '{"image": {"href": "./a.tif", "type": "image/tiff", "roles": ["data"]}}'
     providers = '[{"name": "Survey", "roles": ["producer"]}]'
     links = '[{"rel": "license", "href": "https://x.test/terms"}, {"rel": "root", "href": "/"}]'
-    row = (11.0, 44.0, 11.64, 44.64, None, None, assets, links, "a", None)
+    row = (*CORNERS, None, None, assets, links, "a", None)
     credit = ("CC-BY-NC-4.0", providers, "By Survey")
     url = "https://x.test/c/items.parquet"
     entry = items.listed_item((*row, *credit, None, None), url, mirror.IndexContext())
@@ -216,23 +203,7 @@ def test_listed_item_takes_the_storage_schemes_of_the_index():
         '{"image": {"href": "s3://tiles/a.tif", "type": "image/tiff", "roles": ["data"],'
         ' "storage:refs": ["store"]}}'
     )
-    row = (
-        11.0,
-        44.0,
-        11.64,
-        44.64,
-        None,
-        None,
-        assets,
-        "[]",
-        "a",
-        "2025-03-04T05:06:07Z",
-        None,
-        None,
-        None,
-        None,
-        None,
-    )
+    row = (*CORNERS, None, None, assets, "[]", "a", "2025-03-04T05:06:07Z", *[None] * 5)
     schemes = {"store": {"type": "custom-s3", "platform": "https://store.test", "bucket": "tiles"}}
     url = "https://x.test/c/items.parquet"
     entry = items.listed_item(row, url, mirror.IndexContext(schemes=schemes))

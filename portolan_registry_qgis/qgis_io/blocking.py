@@ -54,8 +54,7 @@ from portolan_registry_qgis.qgis_io.loading import (
     ParquetSource,
     copy_layer,
     file_layer,
-    items_dataset,
-    items_source,
+    items_table,
     mosaic_layer,
     split_items,
     tile_layers,
@@ -322,8 +321,7 @@ def _load_partitions(dataset: Dataset, asset: Asset, area: Area, run: Run) -> Qg
                 title=dataset.document.title
             )
         )
-    credited = items_dataset(dataset, tables)
-    return _load_parquet(credited, items_source(tables, parquet_name(asset)), area, run)
+    return _load_parquet(*items_table(dataset, tables, parquet_name(asset)), area, run)
 
 
 def _load_items(dataset: Dataset, wanted: str | None, area: Area, run: Run) -> QgsMapLayer:
@@ -350,7 +348,7 @@ def _load_items(dataset: Dataset, wanted: str | None, area: Area, run: Run) -> Q
     if not cogs and not tables:
         raise BlockingError(_("No file of {title} lies in the chosen area.").format(title=title))
     if not cogs:
-        return _load_parquet(items_dataset(dataset, tables), items_source(tables, title), area, run)
+        return _load_parquet(*items_table(dataset, tables, title), area, run)
     preview = uses_preview(document, first(document.loadable(), ("cog",)))
     name = detail_name(title, period.label if period.dates > 1 else "") if preview else title
     run.say(count("Opening {n} COG for the mosaic…", "Opening {n} COGs for the mosaic…", len(cogs)))
@@ -401,7 +399,8 @@ def _load_file(
                 _("QGIS cannot list the files of {glob} over HTTPS.").format(glob=asset.glob)
             )
         _warn_of_other_files(document, target, run)
-        return _load_parquet(dataset, _parquet_source(asset, asset.read_url), area, run)
+        source = ParquetSource(asset.read_url, parquet_name(asset), asset_files(asset))
+        return _load_parquet(dataset, source, area, run)
     _warn_of_other_files(dataset.document, target, run)
     if not isinstance(area.scope, Everything):
         run.warn(
@@ -424,10 +423,6 @@ def _load_file(
         return file_layer(dataset, asset, name)
     header = call_in_worker(lambda: layer_io.csv_header(asset.href))
     return file_layer(dataset, asset, name, lambda _url: header)
-
-
-def _parquet_source(asset: Asset, source: str) -> ParquetSource:
-    return ParquetSource(source, parquet_name(asset), asset_files(asset))
 
 
 def load(

@@ -27,8 +27,8 @@ from portolan_registry_qgis.core.stac import read_document
 from portolan_registry_qgis.gui.loading import Loader
 from portolan_registry_qgis.gui.widgets import BADGE_ROLE
 from portolan_registry_qgis.qgis_io.canvas import mark_preview
-from portolan_registry_qgis.qgis_io.credit import COLLECTION_PROPERTY, files_of
-from tests.in_qgis.conftest import wait_for
+from portolan_registry_qgis.qgis_io.credit import COLLECTION_PROPERTY
+from tests.in_qgis.conftest import BOX, COG, PMTILES, data, files_of, publish, wait_for
 from tests.in_qgis.test_gui import asset_row, open_collection, open_item_files, open_window
 from tests.stac_builders import make_collection, make_item
 
@@ -113,24 +113,21 @@ def test_an_open_item_takes_the_credit_of_its_collection(iface, server, catalog)
 
 
 def test_a_merged_layer_names_the_makers_and_licenses_of_its_items(iface, server, catalog):
-    folder = catalog["root"] / "scenes"
-    folder.mkdir(exist_ok=True)
     survey = {"name": "Drone Survey", "roles": ["producer"]}
     stated = {"a": {}, "b": {"license": "CC-BY-NC-4.0", "providers": [survey]}}
-    for key, fields in stated.items():
-        media = "image/tiff; application=geotiff; profile=cloud-optimized"
-        asset = {"href": f"../tiles/{key}/{key}.tif", "type": media, "roles": ["data"]}
-        properties = {"datetime": None, **fields}
-        item = make_item(key, [11, 44, 13, 45], properties=properties, assets={"data": asset})
-        (folder / f"{key}.json").write_text(json.dumps(item))
+    items = [
+        make_item(
+            key,
+            BOX,
+            properties={"datetime": None, **fields},
+            assets={"data": data(f"../tiles/{key}/{key}.tif", COG)},
+        )
+        for key, fields in stated.items()
+    ]
     city = {"name": "City of Bologna", "roles": ["producer"]}
-    collection = make_collection(
-        "scenes", ["./a.json", "./b.json"], license="CC-BY-4.0", providers=[city]
-    )
-    (folder / "collection.json").write_text(json.dumps(collection))
+    url = publish(catalog, "scenes", items, license="CC-BY-4.0", providers=[city])
     window = open_item_files(iface, server, catalog)
     tree = window.catalog_tree
-    url = f"{catalog['base']}/scenes/collection.json"
     tree.node_chosen.emit(url, "scenes", tree.tree.currentItem())
     wait_for(lambda: window.document is not None and window.document.href == url)
     window.add_mosaic()
@@ -171,27 +168,19 @@ def test_full_detail_of_an_item_takes_the_credit_of_its_collection(
 
 
 def test_an_item_row_takes_the_credit_of_its_item(iface, server, catalog):
-    base = catalog["base"]
-    folder = catalog["root"] / "mixed"
-    folder.mkdir(exist_ok=True)
     survey = {"name": "Drone Survey", "roles": ["producer"]}
     files = {
-        "a": ("image/tiff; application=geotiff", "../tiles/a/a.tif"),
-        "b": ("application/vnd.pmtiles", "../points.pmtiles"),
+        "a": data("../tiles/a/a.tif", COG),
+        "b": data("../points.pmtiles", PMTILES),
     }
-    for key, (media, href) in files.items():
-        item = make_item(
-            key,
-            [11, 44, 13, 45],
-            properties={"datetime": None, "license": "CC-BY-NC-4.0", "providers": [survey]},
-            assets={"data": {"href": href, "type": media, "roles": ["data"]}},
-        )
-        (folder / f"{key}.json").write_text(json.dumps(item))
-    collection = make_collection("mixed", ["./a.json", "./b.json"], license="CC-BY-4.0")
-    (folder / "collection.json").write_text(json.dumps(collection))
+    properties = {"datetime": None, "license": "CC-BY-NC-4.0", "providers": [survey]}
+    items = [
+        make_item(key, BOX, properties=properties, assets={"data": asset})
+        for key, asset in files.items()
+    ]
+    url = publish(catalog, "mixed", items, license="CC-BY-4.0")
     window = open_item_files(iface, server, catalog)
     tree = window.catalog_tree
-    url = f"{base}/mixed/collection.json"
     tree.node_chosen.emit(url, "mixed", tree.tree.currentItem())
     wait_for(lambda: window.document is not None and window.document.href == url)
     rows = window.details.assets

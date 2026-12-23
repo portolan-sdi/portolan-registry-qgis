@@ -33,6 +33,7 @@ from portolan_registry_qgis.core import loadable, parquet_query
 from portolan_registry_qgis.core import stac as stac_module
 from portolan_registry_qgis.core.format import human_size
 from portolan_registry_qgis.core.stac import Asset, read_document
+from portolan_registry_qgis.gui import details as details_module
 from portolan_registry_qgis.gui import downloads as downloads_module
 from portolan_registry_qgis.gui import loading as loading_module
 from portolan_registry_qgis.gui import pictures
@@ -2138,4 +2139,67 @@ def test_the_item_filter_reads_the_items_without_duckdb(iface, server, catalog, 
     details.scope_picker.choose(MAP_VIEW)
     wait_for(lambda: rows(details.assets) == [ROW_B])
     assert details.items_line.text().startswith("1 item in the map extent, of 2")
+    window.disconnect_canvas()
+
+
+def test_the_item_list_keeps_its_answer_when_the_kinds_change(iface, server, catalog, monkeypatch):
+    # The window marks the GeoParquet kinds in a new copy of the document.
+    release = threading.Event()
+    find = details_module.find_items
+
+    def slow(*args, **kwargs):
+        release.wait(timeout=30)
+        return find(*args, **kwargs)
+
+    monkeypatch.setattr(details_module, "find_items", slow)
+    window, collection = open_tiles(iface, server, catalog)
+    details = window.details
+    details.files_box.setCollapsed(False)
+    try:
+        window.catalog_tree.tree.setCurrentItem(collection.child(0))
+        wait_for(
+            lambda: (
+                window.document is not None and details.items_line.text() == "Finding the items…"
+            )
+        )
+        copy = dataclasses.replace(window.document)
+        monkeypatch.setattr(window, "_document", copy)
+        details.apply_kinds(copy, probing=False)
+    finally:
+        release.set()
+    wait_for(lambda: rows(details.assets) == [ROW_A, ROW_B])
+    assert details.items_line.text() == "2 items"
+    window.disconnect_canvas()
+
+
+def test_an_index_that_the_kinds_reveal_lists_the_items(iface, server, catalog, monkeypatch):
+    window = open_item_files(iface, server, catalog)
+    details = window.details
+    wait_for(lambda: rows(details.assets) == [ROW_A, ROW_B])
+    full = window.document
+    mirror = next(asset.href for asset in full.assets if "collection-mirror" in asset.roles)
+    # Before the read of its kind, the mirror is a plain GeoParquet file.
+    plain = dataclasses.replace(
+        full,
+        assets=tuple(
+            dataclasses.replace(asset, roles=("data",), index=False)
+            if asset.href == mirror
+            else asset
+            for asset in full.assets
+        ),
+    )
+    monkeypatch.setattr(window, "_document", plain)
+    details.show_document(plain, None, None)
+    # Each row reads its item document.
+    wait_for(lambda: rows(details.assets)[-2:] == ["a", "b"])
+    marked = dataclasses.replace(
+        plain,
+        assets=tuple(
+            dataclasses.replace(asset, index=True) if asset.href == mirror else asset
+            for asset in plain.assets
+        ),
+    )
+    monkeypatch.setattr(window, "_document", marked)
+    details.apply_kinds(marked, probing=False)
+    wait_for(lambda: rows(details.assets) == [ROW_A, ROW_B])
     window.disconnect_canvas()

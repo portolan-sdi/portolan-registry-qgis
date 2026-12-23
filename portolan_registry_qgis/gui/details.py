@@ -53,7 +53,7 @@ from portolan_registry_qgis.core.loadable import (
     pick_targets,
     uses_preview,
 )
-from portolan_registry_qgis.core.mirror import mirror_href
+from portolan_registry_qgis.core.mirror import mirror_href, mirror_hrefs
 from portolan_registry_qgis.core.query import Query, load_text
 from portolan_registry_qgis.core.scope import Everything, Scope, Wanted
 from portolan_registry_qgis.core.stac import Asset, Column, Document, Loadable, Node
@@ -231,6 +231,9 @@ class DetailsPanel(QScrollArea):
         # choice or a new document sets the item filter again.
         self._choice = EVERYTHING
         self._items_href: str | None = None
+        # The mirrors of the last item list. When new GeoParquet kinds
+        # change them, the panel lists the items again.
+        self._items_sources: tuple[str, ...] | None = None
         # The map moves in many small steps. The list waits until it stops.
         self._items_timer = QTimer(self)
         self._items_timer.setSingleShot(True)
@@ -715,6 +718,10 @@ class DetailsPanel(QScrollArea):
         self.scope_row.setVisible(
             has_parquet(loadable) or bool(document.children) or has_item_files(document)
         )
+        self.dates_row.setVisible(has_item_files(document))
+        if mirror_hrefs(document) != self._items_sources:
+            # A file that turned out to be an index of items changes the list.
+            self._list_items(document)
 
     def _show_buttons(self, document: Document, loadable: tuple[Loadable, ...]) -> None:
         """Pick the files of "View on map" and "Load full data", and show the buttons that fit."""
@@ -978,6 +985,7 @@ class DetailsPanel(QScrollArea):
         """
         self._stop_items()
         self._take_item_rows()
+        self._items_sources = mirror_hrefs(document)
         listed = has_item_files(document)
         self.items_filter.setVisible(listed)
         self.items_line.setVisible(listed)
@@ -1023,7 +1031,7 @@ class DetailsPanel(QScrollArea):
                 executor.shutdown(cancel_futures=True)
 
         def done(result: object, error: BaseException | None) -> None:
-            if search != self._items_search or self._current() is not document:
+            if search != self._items_search or not self._shows(document):
                 return
             self._items_task = None
             if not isinstance(result, ItemList):

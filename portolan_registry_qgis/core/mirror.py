@@ -423,14 +423,17 @@ def row_file(
 def row_item(
     assets: object, links: object, item_id: object, url: str, context: IndexContext
 ) -> tuple[str | None, dict[str, Any]]:
-    """Return the URL of a row's item document, or None, and the row's assets as raw JSON.
+    """Return the URL of a row's item document, or None, and the raw JSON of its assets and storage schemes.
 
     The URL comes from the row's ``self`` link, else from the item link of its ID.
     """
     base = self_href(_json(links), url)
     if base is None and item_id is not None:
         base = context.items.get(str(item_id))
-    raw = {"assets": _json(assets), "storage:schemes": dict(context.schemes)}  # i18n: skip - STAC keys
+    raw = {
+        "assets": _json(assets),
+        "storage:schemes": dict(context.schemes),
+    }  # i18n: skip - STAC keys
     return base, raw
 
 

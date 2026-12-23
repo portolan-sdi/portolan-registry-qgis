@@ -193,7 +193,7 @@ The plugin saves each file in the folder you pick, at the same relative path as 
 
 The QGIS **Browser** panel has a **Portolan** entry. It lists the publishers of the registry. Open a publisher to see its catalog as a tree. When every child of a collection is an item, one entry such as **240 files** stands for all of them. Double-click it to add the files on screen as one layer. The tooltip of an entry gives its URL, which the Processing tools take.
 
-Double-click a dataset, or drag it onto the map, to add it as **View on map** does. A dataset with neither PMTiles nor a COG adds its full data for the area on screen, or its item files. When the map shows none of the dataset, the whole dataset loads. A load of more than 1,000,000 features asks first. The QGIS status bar shows the progress. The dates, the area of interest, and the SQL of the Portolan Registry window do not apply here.
+Double-click a dataset, or drag it onto the map, to add it as **View on map** does. A dataset with neither PMTiles nor a COG adds its full data for the area on screen, or its item files. When the map shows none of the dataset, the whole dataset loads. The map moves to a dataset that it does not show, or that is only a speck on it. A load of more than 1,000,000 features asks first. The QGIS status bar shows the progress. The dates, the area of interest, and the SQL of the Portolan Registry window do not apply here.
 
 ## Use the Processing tools
 

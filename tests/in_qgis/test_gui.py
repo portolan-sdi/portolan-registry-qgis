@@ -49,7 +49,7 @@ from portolan_registry_qgis.gui.widgets import BADGE_ROLE, ON_MAP_ROLE, ROLE
 from portolan_registry_qgis.gui.window import RegistryWindow
 from portolan_registry_qgis.qgis_io import layers as layer_io
 from portolan_registry_qgis.qgis_io import mosaic, network, parquet_layer
-from portolan_registry_qgis.qgis_io.canvas import PREVIEW_OF, PREVIEW_TITLE
+from portolan_registry_qgis.qgis_io.canvas import PREVIEW_OF, PREVIEW_TITLE, add_layers
 from portolan_registry_qgis.qgis_io.documents import DocumentCache
 from portolan_registry_qgis.qgis_io.downloader import DownloadJob
 from portolan_registry_qgis.qgis_io.items import find_items
@@ -533,6 +533,36 @@ def test_a_layer_outside_the_map_moves_the_map(iface, server, catalog):
     add_whole(window, "geojson")
     assert iface.canvas.extent() == before
     window.disconnect_canvas()
+
+
+def _memory_layer(wkt):
+    layer = QgsVectorLayer(f"{wkt.split('(')[0]}?crs=EPSG:4326", "added", "memory")
+    feature = QgsFeature()
+    feature.setGeometry(QgsGeometry.fromWkt(wkt))
+    layer.dataProvider().addFeatures([feature])
+    layer.updateExtents()
+    return layer
+
+
+@pytest.mark.parametrize(
+    ("wkt", "moves"),
+    [
+        # The town of Summerland on a map of the world was one dark pixel.
+        ("LineString(10 10, 10.2 10.2)", True),
+        ("LineString(10 10, 40 40)", False),
+        # A long, thin dataset is easy to see.
+        ("LineString(10 10, 60 10.2)", False),
+        # A marker shows a single point at each scale.
+        ("Point(10 10)", False),
+    ],
+)
+def test_the_map_moves_to_a_dataset_that_is_a_speck(iface, wkt, moves):
+    iface.canvas.setDestinationCrs(QgsCoordinateReferenceSystem("EPSG:4326"))
+    iface.canvas.setExtent(QgsRectangle(-180, -90, 180, 90))
+    layer = _memory_layer(wkt)
+    assert add_layers(iface.canvas, [layer]) is moves
+    assert (iface.canvas.extent().width() < 10) is moves
+    assert iface.canvas.extent().contains(layer.extent())
 
 
 def _points_without_tiles(catalog, **roles):

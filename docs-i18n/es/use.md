@@ -1,5 +1,5 @@
 ---
-source_sha256: e06880ae448791027b599096c4039c1070f2c0af2eb21eecc317b191e86f3c45
+source_sha256: 115cc8642c594cc54cf32ec4d1353963aaf1cb30f814f394d24c36abc416e054
 ---
 
 <!-- vale off -->
@@ -199,7 +199,7 @@ El complemento guarda cada archivo en la carpeta que usted elige, en la misma ru
 
 El panel **Navegador** de QGIS tiene una entrada **Portolan**. Muestra los publicadores del registro. Abra un publicador para ver su catálogo como un árbol. Cuando todos los hijos de una colección son ítems, una sola entrada, como **240 archivos**, los representa a todos. Haga doble clic en ella para añadir los archivos que se ven en pantalla como una sola capa. El mensaje emergente de una entrada da su URL, que es la que piden las herramientas de Procesos.
 
-Haga doble clic en un conjunto de datos, o arrástrelo al mapa, para añadirlo como lo hace **Ver en el mapa**. Un conjunto de datos sin PMTiles ni COG añade sus datos completos en el área que se ve en pantalla, o los archivos de sus ítems. Cuando el mapa no muestra ninguna parte del conjunto de datos, se carga entero. Una carga de más de 1 000 000 de objetos pregunta antes. La barra de estado de QGIS muestra el progreso. Las fechas, el área de interés y el SQL de la ventana Portolan Registry no se aplican aquí.
+Haga doble clic en un conjunto de datos, o arrástrelo al mapa, para añadirlo como lo hace **Ver en el mapa**. Un conjunto de datos sin PMTiles ni COG añade sus datos completos en el área que se ve en pantalla, o los archivos de sus ítems. Cuando el mapa no muestra ninguna parte del conjunto de datos, se carga entero. El mapa se mueve hasta un conjunto de datos que no muestra, o que es solo un punto en él. Una carga de más de 1 000 000 de objetos pregunta antes. La barra de estado de QGIS muestra el progreso. Las fechas, el área de interés y el SQL de la ventana Portolan Registry no se aplican aquí.
 
 ## Usar las herramientas de Procesos
 

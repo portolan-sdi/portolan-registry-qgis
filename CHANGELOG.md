@@ -22,6 +22,7 @@
 - A background read no longer waits forever when QGIS drops its task from the queue. Before, on rare occasions, the window kept loading and showed no error.
 - **Load full data** for the map extent works when the map shows the whole world, as in an empty project. Before, it could stop with "Could not transform bounding box to target CRS", or leave out features near 180 degrees.
 - A search for the files of a collection says that no file lies in the chosen area. Before, it said "Could not list the files" and gave no reason.
+- The map moves to a new layer that is only a speck on it, such as the data of one town on a map of the world. Before, the map moved only to a layer outside it.
 
 ## 0.4.0 - 2026-12-07
 

@@ -745,7 +745,11 @@ def _subset(layer: QgsVectorLayer) -> str:
 def _field_names(layer: QgsVectorLayer) -> tuple[str, ...]:
     """Return the columns of the copy that ``layer`` reads, or read before QGIS lost it."""
     saved = columns_from_text(str(layer.customProperty(FIELDS_PROPERTY) or "")) or ()
-    return (*saved, *(field.name() for field in layer.dataProvider().fields()))
+    path = source_path(layer)
+    # The provider leaves out each column that a SELECT filter does not return.
+    sql = f"SELECT name FROM pragma_table_info('{LAYER}')"  # noqa: S608 # i18n: skip
+    table = _ask(path, sql) if path is not None and path.exists() else None
+    return (*saved, *(table or ()))
 
 
 def save_field_names(layer: QgsVectorLayer) -> None:

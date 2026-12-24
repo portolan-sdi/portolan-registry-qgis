@@ -772,11 +772,12 @@ def test_a_project_says_when_its_edits_are_gone(plugin, layer, iface, tmp_path):
     assert not restored.customProperty(parquet_layer.EDITED_PROPERTY)
 
 
-def test_a_filter_on_an_added_column_goes_with_the_edits(plugin, layer, tmp_path):
+@pytest.mark.parametrize("start", ["", "SELECT fid, geom FROM features WHERE "])
+def test_a_filter_on_an_added_column_goes_with_the_edits(plugin, layer, tmp_path, start):
     assert layer.startEditing()
     assert layer.renameAttribute(layer.fields().count() - 1, "status")
     assert layer.commitChanges()
-    assert layer.setSubsetString("\"status\" <> 'done'")
+    assert layer.setSubsetString(f"{start}\"status\" <> 'done'")
     copy = _source(layer)
     project = _reopen_project(tmp_path / "saved.qgs")
     parquet_layer.discard_path(copy)

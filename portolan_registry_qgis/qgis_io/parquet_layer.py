@@ -59,7 +59,7 @@ from portolan_registry_qgis.qgis_io.crs import (
 from portolan_registry_qgis.qgis_io.filter_expression import parse_filter
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable
 
     from qgis.core import QgsCoordinateTransformContext, QgsMapLayer, QgsTask
 
@@ -67,6 +67,8 @@ if TYPE_CHECKING:
     from portolan_registry_qgis.core.stac import Bbox
 
 SOURCE_PROPERTY = "portolan/parquet_url"
+# The columns of the copy. A filter of the layer can use them.
+FIELDS_PROPERTY = "portolan/parquet_fields"
 # The box of the copy in the file's CRS, as "west,south,east,north", or
 # empty for the whole file.
 BBOX_PROPERTY = "portolan/parquet_bbox"
@@ -519,6 +521,7 @@ def build(prepared: Prepared, name: str) -> tuple[QgsVectorLayer, int]:
     layer.setCustomProperty(FILTER_PROPERTY, saved.filter_text)
     layer.setCustomProperty(COLUMNS_PROPERTY, saved.columns)
     layer.setCustomProperty(SQL_PROPERTY, saved.sql)
+    _save_field_names(layer)
     return layer, prepared.written.refused
 
 
@@ -711,6 +714,7 @@ def reopen(layer: QgsVectorLayer, prepared: Prepared) -> bool:
     """
     source = f"{prepared.path}|layername={LAYER}"
     old_source, old, subset = layer.source(), source_path(layer), _subset(layer)
+    columns = _field_names(layer)
     opens = QgsVectorLayer(source, layer.name(), "ogr").isValid()
     if opens:
         layer.setDataSource(source, layer.name(), "ogr")
@@ -722,7 +726,8 @@ def reopen(layer: QgsVectorLayer, prepared: Prepared) -> bool:
     hold_path(prepared.path, layer)
     layer.removeCustomProperty(EDITED_PROPERTY)
     # GDAL accepts a filter on a column that is gone, and the layer then shows the wrong features.
-    accepted = not subset or _accepts(prepared.path, subset)
+    accepted = not subset or _accepts(prepared.path, subset, columns)
+    _save_field_names(layer)
     filtered = layer.setSubsetString(subset if accepted else "") and accepted
     if old is not None and _is_unused(old):
         _remove(old)
@@ -736,20 +741,34 @@ def _subset(layer: QgsVectorLayer) -> str:
     return str(layer.subsetString() or decoded.get("subset") or "")
 
 
-def _accepts(path: Path, subset: str) -> bool:
-    """Return whether SQLite can run the filter ``subset`` on the copy at ``path``."""
-    if _SELECT.match(subset):
-        # QGIS runs a whole statement itself, and reports its errors.
-        return True
+def _field_names(layer: QgsVectorLayer) -> tuple[str, ...]:
+    """Return the columns of the copy that ``layer`` reads, or read before QGIS lost it."""
+    saved = columns_from_text(str(layer.customProperty(FIELDS_PROPERTY) or "")) or ()
+    return (*saved, *(field.name() for field in layer.dataProvider().fields()))
+
+
+def _save_field_names(layer: QgsVectorLayer) -> None:
+    names = tuple(field.name() for field in layer.dataProvider().fields())
+    layer.setCustomProperty(FIELDS_PROPERTY, columns_text(names))
+
+
+def _accepts(path: Path, subset: str, columns: Iterable[str]) -> bool:
+    """Return whether SQLite can run the filter ``subset`` on the copy at ``path``.
+
+    ``columns`` are the columns that the filter could use before.
+    """
+    known = {name.casefold() for name in columns}
 
     # SQLite reads an unknown name in double quotes as a text. In brackets, it is an error.
     def bracket(match: re.Match[str]) -> str:
-        name = match[1]
-        return match[0] if name is None or "]" in name else f"[{name}]".replace('""', '"')
+        name = (match[1] or "").replace('""', '"')
+        return f"[{name}]" if name.casefold() in known and "]" not in name else match[0]
 
-    where = _QUOTED.sub(bracket, subset)
+    checked = _QUOTED.sub(bracket, subset)
+    if not _SELECT.match(subset):
+        checked = f"SELECT 1 FROM {LAYER} WHERE ({checked}\n)"  # noqa: S608 # i18n: skip
     # The line end closes a comment at the end of the filter.
-    sql = f"SELECT 1 FROM {LAYER} WHERE ({where}\n) LIMIT 0"  # noqa: S608 # i18n: skip
+    sql = f"SELECT 1 FROM ({checked.rstrip().rstrip(';')}\n) LIMIT 0"  # noqa: S608 # i18n: skip
     return _ask(path, sql) is not None
 
 

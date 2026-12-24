@@ -599,7 +599,7 @@ def test_refresh_keeps_the_filter(plugin, layer, iface, catalog):
 def test_a_project_checks_its_filter_when_it_opens(plugin, layer, catalog, tmp_path, gone):
     column = _first_field(layer)
     # The text in the filter names a column too. It is no use of that column.
-    subset = f"\"{column.upper()}\" IS NOT NULL AND 'x' <> '{column}'"
+    subset = f"\"{column.upper()}\" IS NOT NULL AND 'x' <> '{column}' AND 'x' <> \"y\""
     assert layer.setSubsetString(subset)
     copy = _source(layer)
     project = _reopen_project(tmp_path / "saved.qgs")
@@ -654,13 +654,25 @@ def test_a_new_column_is_an_edit(plugin, layer):
     assert parquet_layer.is_edited(_source(layer))
 
 
-def test_refresh_says_when_the_filter_fails(plugin, layer, iface, catalog):
+@pytest.mark.parametrize("start", ["", "SELECT * FROM features WHERE "])
+def test_refresh_says_when_the_filter_fails(plugin, layer, catalog, start):
     column = _first_field(layer)
-    assert layer.setSubsetString(f'"{column}" IS NULL')
+    assert layer.setSubsetString(f'{start}"{column}" IS NOT NULL')
     _shrink(catalog, layer, f"* EXCLUDE ({column})")
     plugin.refresh_action.trigger()
-    wait_for(lambda: "The filter of points does not work" in _texts(iface), timeout=60)
+    wait_for(lambda: "The filter of points does not work" in _texts(plugin.iface), timeout=60)
     assert layer.subsetString() == ""
+    assert layer.featureCount() == 7
+
+
+@pytest.mark.parametrize("start", ["", "SELECT * FROM features WHERE "])
+def test_refresh_keeps_a_filter_with_a_text_in_double_quotes(plugin, layer, catalog, start):
+    subset = f'{start}"{_first_field(layer)}" <> "school"'
+    assert layer.setSubsetString(subset)
+    _shrink(catalog, layer)
+    plugin.refresh_action.trigger()
+    wait_for(lambda: "Refreshed points: 7 features." in _texts(plugin.iface), timeout=60)
+    assert layer.subsetString() == subset
     assert layer.featureCount() == 7
 
 

@@ -19,7 +19,7 @@ from portolan_registry_qgis.core.geoparquet import (
     quote,
     shape,
 )
-from portolan_registry_qgis.core.hrefs import asset_href
+from portolan_registry_qgis.core.hrefs import asset_href, glob_matches
 from portolan_registry_qgis.core.i18n import _
 from portolan_registry_qgis.core.provenance import source_files
 from portolan_registry_qgis.core.stac import (
@@ -56,6 +56,8 @@ _FOOTPRINT_DECIMALS = 6
 STACK_SHARE = 0.5
 # The rows of a mirror that Python holds at once. A row can hold several KB of JSON.
 _BATCH_ROWS = 1024
+# Keeps the rows whose ID is in a list.
+_ID_TEST = 'CAST("id" AS VARCHAR) IN (SELECT unnest(?::VARCHAR[]))'  # i18n: skip - SQL
 
 
 # GDAL BuildVRT reports a file it cannot open with only this message. GDAL
@@ -79,6 +81,10 @@ class UnresolvedHrefError(ValueError):
     """A nested mirror row gives a relative file href and no item URL to resolve it."""
 
 
+class NestedIndexError(ValueError):
+    """A row of a sub-catalog's items holds an index of more items, which only a walk follows."""
+
+
 @dataclass(frozen=True)
 class IndexContext:
     """What resolves the rows of an index: item URLs by ID, the nesting, band names, and schemes."""
@@ -90,6 +96,25 @@ class IndexContext:
     names: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     # The ``storage:schemes`` that resolve the ``s3://`` hrefs of the rows.
     schemes: Mapping[str, Any] = field(default_factory=dict)
+    # True when only the rows of ``items`` count, because the index lists other items too.
+    only_items: bool = False
+    # The path of the local copy of each index URL that has one.
+    copies: Mapping[str, str] = field(default_factory=dict)
+    # The globs of the collection that mark an index file, as in ``loadable.index_globs``.
+    globs: tuple[str, ...] = ()
+
+    @property
+    def ids(self) -> list[str] | None:
+        """The IDs of the rows that count, or None for every row."""
+        return list(self.items) if self.only_items else None
+
+    def sources(self, urls: Iterable[str]) -> list[str]:
+        """Return what DuckDB reads for ``urls``: the local copy of each, else the URL."""
+        return [self.copies.get(url, url) for url in urls]
+
+    def url_of(self, source: str) -> str:
+        """Return the URL of a file that ``sources`` gave, against which its hrefs resolve."""
+        return next((url for url, path in self.copies.items() if path == source), source)
 
 
 @dataclass(frozen=True)
@@ -433,6 +458,21 @@ def mirror_query(
     return f"{sql} WHERE {' AND '.join(where)}", params
 
 
+def wanted_query(
+    plan: ReadPlan, wanted: Wanted, ids: list[str] | None = None, extra: tuple[str, ...] = ()
+) -> tuple[str, list[Any]]:
+    """Build the ``listed`` query of ``mirror_query`` for the ``wanted`` items.
+
+    ``ids`` keeps the items with those IDs only.
+    """
+    sql, params = mirror_query(plan, wanted.scope, wanted.dates, listed=True, extra=extra)
+    if ids is None:
+        return sql, params
+    # Only the tests of the area and the dates give parameters or a WHERE.
+    filtered = bool(params) or (wanted.dates is not None and wanted.dates.active)
+    return f"{sql} {'AND' if filtered else 'WHERE'} {_ID_TEST}", [*params, ids]
+
+
 def nested_items(document: Document) -> bool:
     """Return whether the document links a catalog or collection, whose items a mirror can list."""
     return any(node.kind in ("catalog", "collection") for node in document.children)
@@ -479,18 +519,38 @@ def listed_files(
     One query reads all the files. The columns of the first file set the query.
     A relative href resolves as in ``mirror_files``, against the file of its row.
     """
-    plan = parquet_query.read_plan(con, urls[0], cancelled)
-    sql, params = mirror_query(plan, wanted.scope, wanted.dates, listed=True)
+    context = context or IndexContext()
+    sources = context.sources(urls)
+    plan = parquet_query.read_plan(con, sources[0], cancelled)
+    sql, params = wanted_query(plan, wanted, context.ids)
     found: dict[str, ItemFile] = {}
     # The cursor stops the running query when ``cancelled`` returns True.
     with parquet_query.cursor(con, cancelled) as cursor:
-        result = cursor.execute(sql, [urls, *params])
+        result = cursor.execute(sql, [sources, *params])
         while rows := result.fetchmany(_BATCH_ROWS):
             for *row, source in rows:
-                file = row_file(tuple(row), source, wanted, context)
+                file = row_file(tuple(row), context.url_of(source), wanted, context)
                 if file is not None:
                     found.setdefault(file.href, file)
     return list(found.values())
+
+
+def lists_once(
+    con: parquet_query.Connection,
+    urls: list[str],
+    context: IndexContext,
+    cancelled: Callable[[], bool] | None = None,
+) -> bool:
+    """Return whether the stac-geoparquet files at ``urls`` list each item of ``context`` once."""
+    ids = list(context.items)
+    sql = (
+        'SELECT count(*), count(DISTINCT "id") '  # noqa: S608  # nosec B608 - the SQL holds no input
+        f"FROM read_parquet(?, union_by_name = true) WHERE {_ID_TEST}"
+    )
+    with parquet_query.cursor(con, cancelled) as cursor:
+        return bool(
+            cursor.execute(sql, [context.sources(urls), ids]).fetchone() == (len(ids), len(ids))
+        )
 
 
 def row_json(value: object) -> object:
@@ -514,6 +574,7 @@ def row_file(
 
     Raises:
         UnresolvedHrefError: The context is nested, and a relative href has no item URL.
+        NestedIndexError: The context is a sub-catalog, and the item holds an index of items.
     """
     context = context or IndexContext()
     *corners, start, end, assets, links, item_id, updated = row[:10]
@@ -522,6 +583,10 @@ def row_file(
         return None
     base, raw = row_item(assets, links, item_id, url, context)
     found = assets_of(raw, base or url)
+    if context.only_items and any(
+        asset.index or marked_index(asset, context.globs) for asset in found
+    ):
+        raise NestedIndexError(base or url)
     href = item_href(found, context.names, tables=wanted.tables)
     if href is None:
         return None
@@ -544,6 +609,12 @@ def row_file(
         is_table(href, found),
         _row_terms(links, row[10:], base or url),
     )
+
+
+def marked_index(asset: Asset, globs: Iterable[str]) -> bool:
+    """Return whether ``asset`` is an undescribed GeoParquet file that one of ``globs`` names."""
+    unknown = asset.format == "parquet" and not asset.described
+    return unknown and any(glob_matches(asset.href, glob) for glob in globs)
 
 
 def _row_terms(links: object, credit: tuple[Any, ...], url: str) -> Terms | None:

@@ -11,13 +11,12 @@ from portolan_registry_qgis.core.dates import in_range
 from portolan_registry_qgis.core.format import format_label, human_size
 from portolan_registry_qgis.core.hrefs import (
     folder_name,
-    glob_matches,
     glob_root,
     plain_vsicurl_path,
     vsicurl_path,
 )
 from portolan_registry_qgis.core.i18n import N_, _, count, ngettext, number
-from portolan_registry_qgis.core.mirror import mirror_href
+from portolan_registry_qgis.core.mirror import marked_index, mirror_href
 from portolan_registry_qgis.core.scope import Everything
 from portolan_registry_qgis.core.stac import PREFERRED_FORMATS, with_schemes
 
@@ -90,10 +89,19 @@ def only_items(document: Document) -> bool:
 def has_item_files(document: Document) -> bool:
     """Return whether "Add as one layer" can find the items of ``document``.
 
-    It can when every child is an item, or when a stac-geoparquet mirror
-    lists the items at any depth below the document.
+    It can when every child is an item, when a stac-geoparquet mirror lists the items at any
+    depth below the document, or when the document is a sub-catalog of a collection.
     """
-    return only_items(document) or mirror_href(document) is not None
+    return only_items(document) or mirror_href(document) is not None or is_part(document)
+
+
+def is_part(document: Document) -> bool:
+    """Return whether ``document`` is a sub-catalog that holds a part of a collection's items."""
+    return (
+        document.part_of is not None
+        and bool(document.children)
+        and all(node.kind != "collection" for node in document.children)
+    )
 
 
 def uses_preview(document: Document | None, target: Loadable | None) -> bool:
@@ -278,11 +286,7 @@ def with_index_globs(item: Document, globs: Iterable[str]) -> Document:
     """
     patterns = tuple(globs)
     kinds: dict[str, ParquetKind] = {
-        asset.href: "index"
-        for asset in item.assets
-        if asset.format == "parquet"
-        and not asset.described
-        and any(glob_matches(asset.href, glob) for glob in patterns)
+        asset.href: "index" for asset in item.assets if marked_index(asset, patterns)
     }
     return with_kinds(item, kinds)
 

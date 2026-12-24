@@ -539,6 +539,7 @@ msgstr ""
 
 #: portolan_registry_qgis/gui/details.py
 #: portolan_registry_qgis/qgis_io/blocking.py
+#: portolan_registry_qgis/qgis_io/mirror_copy.py
 #: portolan_registry_qgis/qgis_io/mosaic.py
 #: portolan_registry_qgis/qgis_io/tileserver.py
 #, python-brace-format
@@ -1843,6 +1844,10 @@ msgstr ""
 
 #: portolan_registry_qgis/core/geoparquet.py
 msgid "The file has no geometry column that its metadata names"
+msgstr ""
+
+#: portolan_registry_qgis/qgis_io/mirror_copy.py
+msgid "The file is not a Parquet file"
 msgstr ""
 
 #: portolan_registry_qgis/gui/actions.py

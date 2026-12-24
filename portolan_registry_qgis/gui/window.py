@@ -37,6 +37,7 @@ from portolan_registry_qgis.core.loadable import (
     uses_preview,
     with_kinds,
 )
+from portolan_registry_qgis.core.parts import MAX_PARENTS
 from portolan_registry_qgis.core.scope import (
     Everything,
     MapView,
@@ -47,7 +48,9 @@ from portolan_registry_qgis.core.scope import (
 from portolan_registry_qgis.core.stac import (
     Asset,
     Document,
+    as_part,
     collection_href,
+    parent_href,
     root_href,
     with_schemes,
 )
@@ -83,6 +86,7 @@ from portolan_registry_qgis.qgis_io.mosaic import clip_geojson
 from portolan_registry_qgis.qgis_io.network import run_task
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
     from qgis.PyQt.QtWidgets import QTreeWidgetItem
@@ -629,9 +633,14 @@ class RegistryWindow(QDockWidget):
             if not isinstance(document, Document):
                 self.details.show_failure(title, href, error)
                 return
+
+            def held(whole: Document) -> None:
+                if choice == self._choice:
+                    self.show_document(whole)
+
             parent = collection_href(document)
             if parent is None:
-                self.show_document(document)
+                self._place_in_collection(document, held)
                 return
 
             def with_parent(read: object, _error: BaseException | None) -> None:
@@ -646,6 +655,33 @@ class RegistryWindow(QDockWidget):
             self._documents.open(parent, with_parent, quiet=True)
 
         self._documents.open(href, opened)
+
+    def _place_in_collection(self, document: Document, then: Callable[[Document], None]) -> None:
+        """Call ``then`` with ``document``, as a part of the collection that holds it, if any."""
+
+        def found(collection: Document | None) -> None:
+            then(document if collection is None else as_part(document, collection))
+
+        self._find_collection(document, found)
+
+    def _find_collection(
+        self, document: Document, then: Callable[[Document | None], None], left: int = MAX_PARENTS
+    ) -> None:
+        """Call ``then`` with the collection that holds the catalog ``document``, or with None."""
+        href = parent_href(document) if left else None
+        if href is None:
+            then(None)
+            return
+
+        def opened(read: object, _error: BaseException | None) -> None:
+            if not isinstance(read, Document):
+                then(None)
+            elif read.kind == "collection":
+                then(read)
+            else:
+                self._find_collection(read, then, left - 1)
+
+        self._documents.open(href, opened, quiet=True)
 
     def show_document(self, document: Document) -> None:
         """Show ``document`` in the details panel, with its files and actions.
@@ -920,7 +956,13 @@ class RegistryWindow(QDockWidget):
             return
 
         def opened(document: object, error: BaseException | None) -> None:
-            if not isinstance(document, Document) or not has_item_files(document):
+            if isinstance(document, Document):
+                self._place_in_collection(document, lambda whole: placed(whole, None))
+            else:
+                placed(None, error)
+
+        def placed(document: Document | None, error: BaseException | None) -> None:
+            if document is None or not has_item_files(document):
                 self.messages.warn(
                     _("Could not find the full-detail files of {title}: {error}").format(
                         title=title, error=error or _("the catalog lists no items")

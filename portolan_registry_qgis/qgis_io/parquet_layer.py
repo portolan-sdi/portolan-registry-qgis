@@ -90,8 +90,8 @@ _EMPTY_VRT = (
     '<VRTRasterBand dataType="Byte" band="1"><NoDataValue>0</NoDataValue></VRTRasterBand>'
     "</VRTDataset>\n"
 )
-# The file types the session folders hold: GeoParquet copies and mosaics.
-_SUFFIXES = (".gpkg", ".vrt")
+# The file types the session folders hold: GeoParquet copies, mosaics, and copies of mirrors.
+_SUFFIXES = (".gpkg", ".vrt", ".parquet")
 # A copy's or a mosaic's path, and the "|layername=..." part of an OGR
 # source after it.
 _SCRATCH_FILE = re.compile(
@@ -681,7 +681,7 @@ def _own_sessions() -> list[Path]:
 
 
 def new_path(suffix: str) -> Path:
-    """Return a new ``.gpkg`` or ``.vrt`` path in this session's scratch folder.
+    """Return a new ``.gpkg``, ``.vrt``, or ``.parquet`` path in this session's scratch folder.
 
     The sweep keeps the file until ``discard_path`` runs, or until the layer of
     ``hold_path`` is deleted.

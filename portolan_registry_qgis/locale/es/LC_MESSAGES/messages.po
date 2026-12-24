@@ -556,6 +556,7 @@ msgstr "No se pudo leer {url}, así que el complemento lee cada ítem: {error}"
 
 #: portolan_registry_qgis/gui/details.py
 #: portolan_registry_qgis/qgis_io/blocking.py
+#: portolan_registry_qgis/qgis_io/mirror_copy.py
 #: portolan_registry_qgis/qgis_io/mosaic.py
 #: portolan_registry_qgis/qgis_io/tileserver.py
 #, python-brace-format
@@ -1932,6 +1933,10 @@ msgstr "El archivo no tiene columnas"
 #: portolan_registry_qgis/core/geoparquet.py
 msgid "The file has no geometry column that its metadata names"
 msgstr "El archivo no tiene la columna de geometría que nombran sus metadatos"
+
+#: portolan_registry_qgis/qgis_io/mirror_copy.py
+msgid "The file is not a Parquet file"
+msgstr "El archivo no es un archivo Parquet"
 
 #: portolan_registry_qgis/gui/actions.py
 msgid ""

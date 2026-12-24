@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from portolan_registry_qgis.core import items as entries
@@ -14,6 +15,7 @@ from portolan_registry_qgis.core.loadable import index_globs
 from portolan_registry_qgis.core.scope import Everything
 from portolan_registry_qgis.qgis_io import parquet_layer
 from portolan_registry_qgis.qgis_io.log import log
+from portolan_registry_qgis.qgis_io.mirror_copy import local_copies, part_rows
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -36,15 +38,25 @@ def find_items(
 ) -> ItemList:
     """Return the ``wanted`` items below ``document``, newest first, and the counts.
 
-    The stac-geoparquet files of items answer through DuckDB when they can.
-    Else the function reads the item documents. Safe off the main thread.
+    The stac-geoparquet files of items answer through DuckDB when they can, for a sub-catalog
+    those of its collection. Else the function reads the item documents. Safe off the main thread.
     """
     urls = list(mirrors.mirror_hrefs(document))
+    context = mirrors.index_context(document)
+    part = not urls
+    if document.part_of is not None and part:
+        urls = list(mirrors.mirror_hrefs(document.part_of))
     if urls and parquet_query.duckdb_status()[0]:
         import duckdb
 
         try:
-            return _indexed(document, urls, wanted, cancelled)
+            con = parquet_query.connection(parquet_layer.extension_directory())
+            if part:
+                found = part_rows(con, document, fetch_json, executor, cancelled)
+            else:
+                found = urls, replace(context, copies=local_copies(document, urls, cancelled))
+            if found is not None:
+                return _indexed(con, found[0], wanted, cancelled, found[1])
         except (duckdb.Error, OSError, ValueError) as error:
             if cancelled is not None and cancelled():
                 return ItemList((), 0, 0)
@@ -57,29 +69,33 @@ def find_items(
 
 
 def _indexed(
-    document: Document,
+    con: parquet_query.Connection,
     urls: list[str],
     wanted: Wanted,
     cancelled: Callable[[], bool] | None,
+    context: mirrors.IndexContext,
 ) -> ItemList:
     """Return the ``wanted`` items that the index files at ``urls`` list, in three queries."""
-    con = parquet_query.connection(parquet_layer.extension_directory())
-    plan = parquet_query.read_plan(con, urls[0], cancelled)
-    listed_sql, listed_params = entries.list_query(plan, wanted)
+    ids = context.ids
+    sources = context.sources(urls)
+    plan = parquet_query.read_plan(con, sources[0], cancelled)
+    listed_sql, listed_params = entries.list_query(plan, wanted, ids)
     filtered = not isinstance(wanted.scope, Everything) or (
         wanted.dates is not None and wanted.dates.active
     )
     with parquet_query.cursor(con, cancelled) as cursor:
-        total = _count(cursor.execute(entries.TOTAL_QUERY, [urls]).fetchone())
+        if ids is None:
+            total = _count(cursor.execute(entries.TOTAL_QUERY, [sources]).fetchone())
+        else:
+            total = len(ids)
         matching = total
         if filtered:
-            counted_sql, counted_params = entries.count_query(plan, wanted)
-            matching = _count(cursor.execute(counted_sql, [urls, *counted_params]).fetchone())
-        rows = cursor.execute(listed_sql, [urls, *listed_params]).fetchall()
-    context = mirrors.index_context(document)
+            counted_sql, counted_params = entries.count_query(plan, wanted, ids)
+            matching = _count(cursor.execute(counted_sql, [sources, *counted_params]).fetchone())
+        rows = cursor.execute(listed_sql, [sources, *listed_params]).fetchall()
     found: dict[str, entries.ListedItem] = {}
     for *row, source in rows:
-        entry = entries.listed_item(tuple(row), source, context)
+        entry = entries.listed_item(tuple(row), context.url_of(source), context)
         if entry is not None:
             found.setdefault(entry.file.href, entry)
     # A row without a file to add leaves the count of matches.
@@ -102,7 +118,7 @@ def _walked(
 ) -> ItemList:
     """Return the ``wanted`` items from a read of every item document below ``document``."""
     failures: list[tuple[str, str]] = []
-    globs: dict[str, None] = {}
+    globs = dict.fromkeys(index_globs(document.part_of) if document.part_of is not None else ())
     kept: list[entries.ListedItem] = []
     total = reads = 0
     how = Walk(MAX_WALKED, cancelled, executor, schemes=document.storage)

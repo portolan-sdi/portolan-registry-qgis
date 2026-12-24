@@ -32,11 +32,14 @@ from portolan_registry_qgis.core.loadable import (
     uses_preview,
     with_kinds,
 )
+from portolan_registry_qgis.core.parts import holding_collection
 from portolan_registry_qgis.core.provenance import asset_files
 from portolan_registry_qgis.core.registry import parse_registry
 from portolan_registry_qgis.core.scope import Everything, Wanted, clip_wkt
 from portolan_registry_qgis.core.stac import (
+    as_part,
     collection_href,
+    parent_href,
     read_fetched,
     root_href,
     with_schemes,
@@ -160,6 +163,16 @@ def _shows_without_probe(document: Document) -> bool:
     return not view.asset.is_overview or mirror.mirror_href(document) is not None
 
 
+def _with_collection(document: Document) -> Document:
+    """Return a sub-catalog as a part of the collection that holds it, or as it is without one."""
+    try:
+        collection = holding_collection(document, fetch_document)
+    except (OSError, ValueError) as error:
+        log(_("Could not read {url}: {error}").format(url=parent_href(document), error=error))
+        return document
+    return as_part(document, collection) if collection is not None else document
+
+
 def open_dataset(
     href: str,
     registry_url: str,
@@ -188,6 +201,8 @@ def open_dataset(
             log(_("Could not read {url}: {error}").format(url=parent, error=error))
         else:
             document = with_schemes(document, collection.storage)
+    elif document.kind == "catalog":
+        document = _with_collection(document)
     if not (view and _shows_without_probe(document)):
         document = _with_read_kinds(document, cancelled)
     credit = credit_of(document, collection)

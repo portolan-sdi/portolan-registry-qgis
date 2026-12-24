@@ -228,6 +228,10 @@ class CatalogTree(Pane):
 
         self._documents.open(root, ready)
 
+    def stop_reveal(self) -> None:
+        """Drop a reveal that still reads, because the user chose another page."""
+        self._shown += 1
+
     def _reveal_step(
         self,
         parent: QTreeWidgetItem | None,
@@ -401,4 +405,5 @@ class CatalogTree(Pane):
     def _node_chosen(self, item: QTreeWidgetItem | None, _previous: object = None) -> None:
         node = item.data(0, ROLE) if item is not None else None
         if isinstance(node, (Node, ItemFiles)):
+            self.stop_reveal()
             self.node_chosen.emit(node.href, node.title, item)

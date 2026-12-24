@@ -537,6 +537,21 @@ def test_the_extent_of_a_publisher_shows_when_the_registry_arrives(iface, server
     window.disconnect_canvas()
 
 
+def test_a_publisher_opens_on_its_own_page_again(iface, server, catalog):
+    window = open_window(iface, server, catalog)
+    float_window(window)
+    window.activateWindow()
+    open_catalog(window)
+    window.back.click()
+    window._catalog = None  # noqa: SLF001 - as after a visit to another publisher
+    window.registry_list.catalogs.itemClicked.emit(catalog_row(window))
+    wait_for(lambda: window.document is not None)
+    QgsApplication.processEvents()
+    assert window.catalog_tree.tree.hasFocus()
+    assert window.document.kind == "catalog"
+    window.disconnect_canvas()
+
+
 def test_the_header_keeps_its_mark_when_the_panel_widens(iface, server, catalog):
     window = open_window(iface, server, catalog)
     float_window(window, width=400)

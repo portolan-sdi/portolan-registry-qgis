@@ -172,6 +172,40 @@ def test_favorites_and_recent_survive_a_new_window(iface, server, catalog):
     again.disconnect_canvas()
 
 
+@pytest.mark.parametrize("choice", ["row", "header"])
+def test_a_page_chosen_during_a_reveal_stays(iface, server, catalog, monkeypatch, choice):
+    window = open_search(iface, server, catalog)
+    wait_for(lambda: window.registry_list.index is not None)
+    search(window, "edifici")
+    held = []
+    read = window._documents.open  # noqa: SLF001 - the test ends the read itself
+
+    def hold(href, then, *, quiet=False):
+        if href.endswith(("/themes/catalog.json", "/themes/collection.json")):
+            held.append((href, then, quiet))
+        else:
+            read(href, then, quiet=quiet)
+
+    monkeypatch.setattr(window._documents, "open", hold)  # noqa: SLF001 - as above
+    click(window.registry_list.catalogs, "Edifici particellari")
+    tree = window.catalog_tree.tree
+    wait_for(lambda: held and tree.topLevelItemCount() > 0)
+    if choice == "header":
+        window.catalog_tree.header.clicked.emit()
+    else:
+        tree.setCurrentItem(tree.topLevelItem(tree.topLevelItemCount() - 1))
+    title = window.details.title.text()
+    monkeypatch.setattr(window._documents, "open", read)  # noqa: SLF001 - as above
+    done = []
+    for href, then, quiet in held:
+        read(href, then, quiet=quiet)
+        read(href, lambda *_: done.append(1), quiet=True)
+    wait_for(lambda: len(done) == len(held))
+    assert title != "Edifici particellari"
+    assert window.document is None or window.document.id != "buildings"
+    window.disconnect_canvas()
+
+
 def test_no_index_link_keeps_the_publisher_filter(iface, server, catalog):
     window = RegistryWindow(iface, server, f"{catalog['base']}/registry.json")
     listed = window.registry_list

@@ -489,6 +489,7 @@ class RegistryWindow(QDockWidget):
         self._show_screen(PUBLISHER)
 
     def _open_catalog_details(self) -> None:
+        self.catalog_tree.stop_reveal()
         self._show_catalog_details()
         self._show_screen(DATASET)
 

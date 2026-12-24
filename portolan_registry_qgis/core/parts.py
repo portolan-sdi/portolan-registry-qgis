@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 from portolan_registry_qgis.core import mirror as mirrors
 from portolan_registry_qgis.core import parquet_query
+from portolan_registry_qgis.core.loadable import index_globs
 from portolan_registry_qgis.core.stac import parent_href, read_fetched
 
 if TYPE_CHECKING:
@@ -101,6 +102,7 @@ def part_context(
         schemes=document.storage,
         only_items=True,
         whole=_is_small(document.part_of, urls),
+        globs=index_globs(document.part_of) if document.part_of is not None else (),
     )
     return (urls, context) if mirrors.lists_once(con, urls, context, cancelled) else None
 

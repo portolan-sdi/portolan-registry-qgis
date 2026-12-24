@@ -127,7 +127,7 @@ def listed_item(row: tuple[Any, ...], url: str, context: IndexContext) -> Listed
     """
     *corners, start, end = row[:6]
     base, item = _row_document(row[6:], url, context)
-    document = read_document(item, base or url)
+    document = with_index_globs(read_document(item, base or url), context.globs)
     found = item_file(document)
     if found is None:
         return None

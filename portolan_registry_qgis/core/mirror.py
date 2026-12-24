@@ -81,6 +81,10 @@ class UnresolvedHrefError(ValueError):
     """A nested mirror row gives a relative file href and no item URL to resolve it."""
 
 
+class NestedIndexError(ValueError):
+    """A row of a sub-catalog's items holds an index of more items, which only a walk follows."""
+
+
 @dataclass(frozen=True)
 class IndexContext:
     """What resolves the rows of an index: item URLs by ID, the nesting, band names, and schemes."""
@@ -96,6 +100,8 @@ class IndexContext:
     only_items: bool = False
     # True when the index is small enough to download in one request.
     whole: bool = False
+    # The globs of the collection that mark an index file, as in ``loadable.index_globs``.
+    globs: tuple[str, ...] = ()
 
     @property
     def ids(self) -> list[str] | None:
@@ -561,6 +567,7 @@ def row_file(
 
     Raises:
         UnresolvedHrefError: The context is nested, and a relative href has no item URL.
+        NestedIndexError: The context is a sub-catalog, and the item holds an index of items.
     """
     context = context or IndexContext()
     *corners, start, end, assets, links, item_id, updated = row[:10]
@@ -569,6 +576,8 @@ def row_file(
         return None
     base, raw = row_item(assets, links, item_id, url, context)
     found = assets_of(raw, base or url)
+    if context.only_items and any(asset.index for asset in found):
+        raise NestedIndexError(base or url)
     href = item_href(found, context.names, tables=wanted.tables)
     if href is None:
         return None

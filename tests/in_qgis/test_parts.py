@@ -154,7 +154,8 @@ def test_a_year_has_the_credit_of_its_collection(year):
     assert year.credit.license == "CC-BY-4.0"
 
 
-def test_a_year_follows_an_index_of_items_that_an_item_holds(catalog, year, tmp_path):
+@pytest.mark.parametrize("described", [False, True])
+def test_a_year_follows_an_index_of_items_that_an_item_holds(catalog, year, tmp_path, described):
     """Turn one tile into the index of a quarter, in its item and in the mirror."""
     import duckdb
 
@@ -162,19 +163,44 @@ def test_a_year_follows_an_index_of_items_that_an_item_holds(catalog, year, tmp_
     path = catalog["root"] / tmp_path.name / "2020" / "a" / "2020-a" / "2020-a.json"
     item = json.loads(path.read_text())
     media = "application/vnd.apache.parquet"
-    item["assets"]["data"].update(href=index, type=media)
+    asset: dict[str, object] = {"href": index, "type": media, "roles": ["data"]}
+    if described:
+        asset["table:columns"] = [{"name": name} for name in ("id", "bbox", "assets", "links")]
+    item["assets"]["data"] = asset
     path.write_text(json.dumps(item))
     mirror = catalog["root"] / tmp_path.name / "items.parquet"
     changed = mirror.with_name("changed.parquet")
     duckdb.connect().execute(
-        f"COPY (SELECT * REPLACE (CASE WHEN id = '2020-a' THEN "
-        f"{{'data': {{'href': '{index}', 'type': '{media}', 'roles': ['data']}}}} "
-        f"ELSE assets END AS assets) FROM '{mirror}') TO '{changed}' (FORMAT parquet)"
+        f"COPY (SELECT * REPLACE (CASE WHEN id = '2020-a' THEN '{json.dumps({'data': asset})}'::JSON "
+        f"ELSE to_json(assets) END AS assets) FROM '{mirror}') TO '{changed}' (FORMAT parquet)"
     )
     changed.replace(mirror)
     # The quarter lists the tile b of the tiles collection.
     expected = [f"{catalog['base']}/tiles/b/b.tif", *_tiles(catalog, "b")]
     assert _found(year.document, Wanted(Everything())) == expected
+
+
+def test_the_list_of_a_year_keeps_plain_tables_from_the_mirror(
+    catalog, year, tmp_path, monkeypatch
+):
+    """Give the year GeoParquet items in the mirror, which need no walk."""
+    import duckdb
+
+    mirror = catalog["root"] / tmp_path.name / "items.parquet"
+    changed = mirror.with_name("changed.parquet")
+    asset = {"href": "./part.parquet", "type": "application/vnd.apache.parquet", "roles": ["data"]}
+    duckdb.connect().execute(
+        f"COPY (SELECT * REPLACE ('{json.dumps({'data': asset})}'::JSON AS assets) "
+        f"FROM '{mirror}') TO '{changed}' (FORMAT parquet)"
+    )
+    changed.replace(mirror)
+    monkeypatch.setattr(items, "walk", _no_walk)
+    listed = find_items(year.document, Wanted(Everything()), fetch_json)
+    base = f"{catalog['base']}/{tmp_path.name}/2020"
+    assert sorted(entry.file.href for entry in listed.items) == [
+        f"{base}/a/2020-a/part.parquet",
+        f"{base}/b/2020-b/part.parquet",
+    ]
 
 
 def test_the_offer_of_full_detail_finds_the_collection_of_a_year(

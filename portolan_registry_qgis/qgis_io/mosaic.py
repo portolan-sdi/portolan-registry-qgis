@@ -134,6 +134,8 @@ def _part_files(
         con = parquet_query.connection(parquet_layer.extension_directory())
         found = part_context(con, part, fetch_json, executor, cancelled)
         files = mirrors.listed_files(con, found[0], wanted, cancelled, found[1]) if found else None
+    except mirrors.NestedIndexError:
+        return None
     except (duckdb.Error, OSError, ValueError) as error:
         if cancelled is None or not cancelled():
             log(

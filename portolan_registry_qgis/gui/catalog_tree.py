@@ -362,8 +362,11 @@ class CatalogTree(Pane):
             return
         if self.tree.currentItem() is item:
             # Else Qt moves to the row beside it, which opens that dataset.
+            # The view stays at the rows that the user asks for.
+            self.tree.setAutoScroll(False)
             with QSignalBlocker(self.tree):
                 self.tree.setCurrentItem(self.open_row)
+            self.tree.setAutoScroll(True)
         parent = item.parent()
         if parent is None:
             self.tree.takeTopLevelItem(self.tree.indexOfTopLevelItem(item))

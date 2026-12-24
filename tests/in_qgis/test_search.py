@@ -16,7 +16,7 @@ from portolan_registry_qgis.qgis_io import mosaic
 from portolan_registry_qgis.qgis_io.documents import DocumentCache
 
 from .conftest import wait_for
-from .test_gui import add_whole_mosaic, open_item_files, rows
+from .test_gui import add_whole_mosaic, float_window, open_item_files, rows
 
 
 def open_search(iface, server, catalog, name="search-registry.json"):
@@ -259,6 +259,22 @@ def test_a_favorite_keeps_its_place_after_more_rows(iface, server, catalog):
     window.details.favorite.click()
     (favorite,) = window.registry_list.favorites
     assert [href.rsplit("/", 2)[1] for href in favorite.path] == ["themes", "buildings"]
+    window.disconnect_canvas()
+
+
+def test_more_rows_keep_the_scroll_position(iface, server, catalog):
+    window = open_buildings(iface, server, catalog)
+    float_window(window)
+    tree = window.catalog_tree.tree
+    for number in range(80):
+        tree.addTopLevelItem(QTreeWidgetItem([f"Row {number}"]))
+    QgsApplication.processEvents()
+    tree.scrollToBottom()
+    assert tree.verticalScrollBar().value() > 0
+    click_more(tree)
+    QgsApplication.processEvents()
+    assert tree.currentItem() is window.catalog_tree.open_row
+    assert tree.verticalScrollBar().value() > 0
     window.disconnect_canvas()
 
 

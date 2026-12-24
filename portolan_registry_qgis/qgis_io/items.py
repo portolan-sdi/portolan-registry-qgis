@@ -11,6 +11,7 @@ from portolan_registry_qgis.core.download import Walk, walk
 from portolan_registry_qgis.core.i18n import _, ngettext, number
 from portolan_registry_qgis.core.items import ItemList
 from portolan_registry_qgis.core.loadable import index_globs
+from portolan_registry_qgis.core.parts import part_context
 from portolan_registry_qgis.core.scope import Everything
 from portolan_registry_qgis.qgis_io import parquet_layer
 from portolan_registry_qgis.qgis_io.log import log
@@ -36,15 +37,24 @@ def find_items(
 ) -> ItemList:
     """Return the ``wanted`` items below ``document``, newest first, and the counts.
 
-    The stac-geoparquet files of items answer through DuckDB when they can.
-    Else the function reads the item documents. Safe off the main thread.
+    The stac-geoparquet files of items answer through DuckDB when they can, for a sub-catalog
+    those of its collection. Else the function reads the item documents. Safe off the main thread.
     """
     urls = list(mirrors.mirror_hrefs(document))
+    context = mirrors.index_context(document)
+    part = not urls
+    if document.part_of is not None and part:
+        urls = list(mirrors.mirror_hrefs(document.part_of))
     if urls and parquet_query.duckdb_status()[0]:
         import duckdb
 
         try:
-            return _indexed(document, urls, wanted, cancelled)
+            con = parquet_query.connection(parquet_layer.extension_directory())
+            found = part_context(con, document, fetch_json, executor, cancelled) if part else None
+            if found is not None:
+                urls, context = found
+            if found is not None or not part:
+                return _indexed(con, urls, wanted, cancelled, context)
         except (duckdb.Error, OSError, ValueError) as error:
             if cancelled is not None and cancelled():
                 return ItemList((), 0, 0)
@@ -57,26 +67,31 @@ def find_items(
 
 
 def _indexed(
-    document: Document,
+    con: parquet_query.Connection,
     urls: list[str],
     wanted: Wanted,
     cancelled: Callable[[], bool] | None,
+    context: mirrors.IndexContext,
 ) -> ItemList:
     """Return the ``wanted`` items that the index files at ``urls`` list, in three queries."""
-    con = parquet_query.connection(parquet_layer.extension_directory())
+    ids = context.ids
     plan = parquet_query.read_plan(con, urls[0], cancelled)
-    listed_sql, listed_params = entries.list_query(plan, wanted)
+    listed_sql, listed_params = entries.list_query(plan, wanted, ids)
     filtered = not isinstance(wanted.scope, Everything) or (
         wanted.dates is not None and wanted.dates.active
     )
     with parquet_query.cursor(con, cancelled) as cursor:
-        total = _count(cursor.execute(entries.TOTAL_QUERY, [urls]).fetchone())
+        if context.whole:
+            parquet_query.read_whole_files(cursor)
+        if ids is None:
+            total = _count(cursor.execute(entries.TOTAL_QUERY, [urls]).fetchone())
+        else:
+            total = len(ids)
         matching = total
         if filtered:
-            counted_sql, counted_params = entries.count_query(plan, wanted)
+            counted_sql, counted_params = entries.count_query(plan, wanted, ids)
             matching = _count(cursor.execute(counted_sql, [urls, *counted_params]).fetchone())
         rows = cursor.execute(listed_sql, [urls, *listed_params]).fetchall()
-    context = mirrors.index_context(document)
     found: dict[str, entries.ListedItem] = {}
     for *row, source in rows:
         entry = entries.listed_item(tuple(row), source, context)
@@ -102,7 +117,7 @@ def _walked(
 ) -> ItemList:
     """Return the ``wanted`` items from a read of every item document below ``document``."""
     failures: list[tuple[str, str]] = []
-    globs: dict[str, None] = {}
+    globs = dict.fromkeys(index_globs(document.part_of) if document.part_of is not None else ())
     kept: list[entries.ListedItem] = []
     total = reads = 0
     how = Walk(MAX_WALKED, cancelled, executor, schemes=document.storage)

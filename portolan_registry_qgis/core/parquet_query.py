@@ -237,6 +237,14 @@ def cursor(
         cur.close()
 
 
+def read_whole_files(cur: Connection) -> None:
+    """Make ``cur`` download each remote file in one request, which suits a small file.
+
+    The nested columns of a stac-geoparquet file take hundreds of range requests.
+    """
+    cur.execute("SET SESSION force_download = true")
+
+
 def source_text(source: Source) -> str:
     """Return ``source`` as text for a layer property, one URL per line."""
     return source if isinstance(source, str) else "\n".join(source)

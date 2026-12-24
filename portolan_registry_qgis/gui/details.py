@@ -921,8 +921,8 @@ class DetailsPanel(Pane):
         scope = self._area_filter()
         dates = self._dates if self._dates is not None and self._dates.active else None
         # Without DuckDB, a mirror cannot list the items, so a flat collection pages its children.
-        paged = mirror_href(document) is None or (
-            only_items(document) and not parquet_query.duckdb_status()[0]
+        paged = only_items(document) and (
+            mirror_href(document) is None or not parquet_query.duckdb_status()[0]
         )
         if isinstance(scope, Everything) and dates is None and paged:
             # Each row reads its item document when it shows.

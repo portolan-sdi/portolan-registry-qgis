@@ -56,6 +56,8 @@ _FOOTPRINT_DECIMALS = 6
 STACK_SHARE = 0.5
 # The rows of a mirror that Python holds at once. A row can hold several KB of JSON.
 _BATCH_ROWS = 1024
+# Keeps the rows whose ID is in a list.
+_ID_TEST = 'CAST("id" AS VARCHAR) IN (SELECT unnest(?::VARCHAR[]))'  # i18n: skip - SQL
 
 
 # GDAL BuildVRT reports a file it cannot open with only this message. GDAL
@@ -90,6 +92,15 @@ class IndexContext:
     names: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     # The ``storage:schemes`` that resolve the ``s3://`` hrefs of the rows.
     schemes: Mapping[str, Any] = field(default_factory=dict)
+    # True when only the rows of ``items`` count, because the index lists other items too.
+    only_items: bool = False
+    # True when the index is small enough to download in one request.
+    whole: bool = False
+
+    @property
+    def ids(self) -> list[str] | None:
+        """The IDs of the rows that count, or None for every row."""
+        return list(self.items) if self.only_items else None
 
 
 @dataclass(frozen=True)
@@ -433,6 +444,21 @@ def mirror_query(
     return f"{sql} WHERE {' AND '.join(where)}", params
 
 
+def wanted_query(
+    plan: ReadPlan, wanted: Wanted, ids: list[str] | None = None, extra: tuple[str, ...] = ()
+) -> tuple[str, list[Any]]:
+    """Build the ``listed`` query of ``mirror_query`` for the ``wanted`` items.
+
+    ``ids`` keeps the items with those IDs only.
+    """
+    sql, params = mirror_query(plan, wanted.scope, wanted.dates, listed=True, extra=extra)
+    if ids is None:
+        return sql, params
+    # Only the tests of the area and the dates give parameters or a WHERE.
+    filtered = bool(params) or (wanted.dates is not None and wanted.dates.active)
+    return f"{sql} {'AND' if filtered else 'WHERE'} {_ID_TEST}", [*params, ids]
+
+
 def nested_items(document: Document) -> bool:
     """Return whether the document links a catalog or collection, whose items a mirror can list."""
     return any(node.kind in ("catalog", "collection") for node in document.children)
@@ -480,10 +506,13 @@ def listed_files(
     A relative href resolves as in ``mirror_files``, against the file of its row.
     """
     plan = parquet_query.read_plan(con, urls[0], cancelled)
-    sql, params = mirror_query(plan, wanted.scope, wanted.dates, listed=True)
+    ids = context.ids if context is not None else None
+    sql, params = wanted_query(plan, wanted, ids)
     found: dict[str, ItemFile] = {}
     # The cursor stops the running query when ``cancelled`` returns True.
     with parquet_query.cursor(con, cancelled) as cursor:
+        if context is not None and context.whole:
+            parquet_query.read_whole_files(cursor)
         result = cursor.execute(sql, [urls, *params])
         while rows := result.fetchmany(_BATCH_ROWS):
             for *row, source in rows:
@@ -491,6 +520,24 @@ def listed_files(
                 if file is not None:
                     found.setdefault(file.href, file)
     return list(found.values())
+
+
+def lists_once(
+    con: parquet_query.Connection,
+    urls: list[str],
+    context: IndexContext,
+    cancelled: Callable[[], bool] | None = None,
+) -> bool:
+    """Return whether the stac-geoparquet files at ``urls`` list each item of ``context`` once."""
+    ids = list(context.items)
+    sql = (
+        'SELECT count(*), count(DISTINCT "id") '  # noqa: S608  # nosec B608 - the SQL holds no input
+        f"FROM read_parquet(?, union_by_name = true) WHERE {_ID_TEST}"
+    )
+    with parquet_query.cursor(con, cancelled) as cursor:
+        if context.whole:
+            parquet_query.read_whole_files(cursor)
+        return bool(cursor.execute(sql, [urls, ids]).fetchone() == (len(ids), len(ids)))
 
 
 def row_json(value: object) -> object:

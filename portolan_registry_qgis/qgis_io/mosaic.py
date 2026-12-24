@@ -24,6 +24,7 @@ from portolan_registry_qgis.core.dates import in_range
 from portolan_registry_qgis.core.download import Walk, walk
 from portolan_registry_qgis.core.i18n import _, ngettext, number
 from portolan_registry_qgis.core.loadable import index_globs, with_index_globs
+from portolan_registry_qgis.core.parts import part_context
 from portolan_registry_qgis.core.provenance import source_files
 from portolan_registry_qgis.core.stac import read_fetched, with_schemes
 from portolan_registry_qgis.qgis_io import parquet_layer
@@ -107,8 +108,41 @@ def item_files_in(
             )
     elif indexes and alone:
         raise LayerError(_("QGIS needs DuckDB to read the list of the items"))
+    elif not indexes:
+        files = _part_files(start, wanted, fetch_json, executor, cancelled)
+        if files is not None:
+            return files
     how = Walk(MAX_DOCUMENTS, cancelled, executor, schemes=context.schemes)
     return walked_files(collection.href, wanted, fetch_json, how, context)
+
+
+def _part_files(
+    part: Document,
+    wanted: Wanted,
+    fetch_json: FetchJson,
+    executor: Executor | None,
+    cancelled: Callable[[], bool] | None,
+) -> list[mirrors.ItemFile] | None:
+    """Return the files of a sub-catalog from the mirror of its collection, or None to walk."""
+    collection = part.part_of
+    url = mirrors.mirror_href(collection) if collection is not None else None
+    if url is None or not parquet_query.duckdb_status()[0]:
+        return None
+    import duckdb
+
+    try:
+        con = parquet_query.connection(parquet_layer.extension_directory())
+        found = part_context(con, part, fetch_json, executor, cancelled)
+        return mirrors.listed_files(con, found[0], wanted, cancelled, found[1]) if found else None
+    except (duckdb.Error, OSError, ValueError) as error:
+        if cancelled is None or not cancelled():
+            log(
+                _("Could not read {url}, so the plugin reads each item: {error}").format(
+                    url=url, error=error
+                ),
+                Qgis.MessageLevel.Info,
+            )
+        return None
 
 
 def _once(files: list[mirrors.ItemFile]) -> list[mirrors.ItemFile]:
@@ -128,8 +162,10 @@ class StartContext(NamedTuple):
 
 
 def _start_context(document: Document, fetch_json: FetchJson) -> StartContext:
-    """Return the context of ``document``, or of an item's collection."""
+    """Return the context of ``document``, or of the collection of an item or a sub-catalog."""
     names = mirrors.band_names(document)
+    if document.part_of is not None:
+        return StartContext(names, index_globs(document.part_of), document.storage)
     if document.kind != "item":
         return StartContext(names, index_globs(document), {})
     link = next((link for link in document.links if link.rel == "collection"), None)

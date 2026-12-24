@@ -242,6 +242,8 @@ class Document:
     # When the data was published. In a mirror, ``updated`` is the time of the last sync.
     published: str | None = None
     updated: str | None = None
+    # The collection that holds this sub-catalog, when ``as_part`` gave it.
+    part_of: Document | None = field(default=None, compare=False, repr=False)
 
     @property
     def styles(self) -> tuple[Asset, ...]:
@@ -775,6 +777,23 @@ def collection_href(document: Document) -> str | None:
         if link is not None:
             return link.href
     return None
+
+
+def parent_href(document: Document) -> str | None:
+    """Return the parent of a sub-catalog. None for a root catalog, a collection, or an item."""
+    if document.kind != "catalog":
+        return None
+    link = next((link for link in document.links if link.rel == "parent"), None)
+    return link.href if link is not None and link.href != document.href else None
+
+
+def as_part(document: Document, collection: Document) -> Document:
+    """Return the sub-catalog ``document`` as a part of ``collection``, with its schemes and bands."""
+    return replace(
+        with_schemes(document, collection.storage),
+        part_of=collection,
+        item_bands=document.item_bands or collection.item_bands,
+    )
 
 
 def root_href(document: Document) -> str:

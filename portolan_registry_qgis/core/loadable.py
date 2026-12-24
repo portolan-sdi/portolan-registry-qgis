@@ -90,10 +90,19 @@ def only_items(document: Document) -> bool:
 def has_item_files(document: Document) -> bool:
     """Return whether "Add as one layer" can find the items of ``document``.
 
-    It can when every child is an item, or when a stac-geoparquet mirror
-    lists the items at any depth below the document.
+    It can when every child is an item, when a stac-geoparquet mirror lists the items at any
+    depth below the document, or when the document is a sub-catalog of a collection.
     """
-    return only_items(document) or mirror_href(document) is not None
+    return only_items(document) or mirror_href(document) is not None or is_part(document)
+
+
+def is_part(document: Document) -> bool:
+    """Return whether ``document`` is a sub-catalog that holds a part of a collection's items."""
+    return (
+        document.part_of is not None
+        and bool(document.children)
+        and all(node.kind != "collection" for node in document.children)
+    )
 
 
 def uses_preview(document: Document | None, target: Loadable | None) -> bool:

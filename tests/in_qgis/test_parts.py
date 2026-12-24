@@ -1,0 +1,176 @@
+"""Add the items of a sub-catalog of a collection, such as one year, as one layer."""
+
+from __future__ import annotations
+
+import json
+from typing import TYPE_CHECKING
+
+import pytest
+from qgis.core import QgsProject
+
+from portolan_registry_qgis.core import parquet_query
+from portolan_registry_qgis.core.dates import DateRange
+from portolan_registry_qgis.core.loadable import has_item_files
+from portolan_registry_qgis.core.scope import Everything, Wanted
+from portolan_registry_qgis.qgis_io import items, mosaic, network
+from portolan_registry_qgis.qgis_io.blocking import open_dataset
+from portolan_registry_qgis.qgis_io.items import find_items
+from portolan_registry_qgis.qgis_io.network import fetch_json
+from tests.in_qgis.conftest import TILES, wait_for
+from tests.in_qgis.test_gui import add_whole_mosaic, open_catalog, open_window
+from tests.stac_builders import box_polygon, make_catalog, make_collection, make_item
+from tests.tiles import WEST_VIEW
+
+if TYPE_CHECKING:
+    from portolan_registry_qgis.core.credits import Dataset
+
+YEARS = (2020, 2022)
+COG = "image/tiff; application=geotiff; profile=cloud-optimized"
+
+
+def _write(folder, name, document):
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / name).write_text(json.dumps(document))
+
+
+@pytest.fixture
+def zoned(catalog):
+    """Write a collection of years, whose zones hold one tile each, and return its folder URL."""
+    import duckdb
+
+    folder = catalog["root"] / "zoned"
+    rows = []
+    for year in YEARS:
+        start, end = f"{year}-01-01T00:00:00Z", f"{year}-12-31T23:59:59Z"
+        for key, (west, north) in TILES.items():
+            ident = f"{year}-{key}"
+            box = [west, north - 0.64, west + 0.64, north]
+            href = f"{catalog['base']}/yearly/{year}/{key}/{key}.tif"
+            item = make_item(
+                ident,
+                box,
+                geometry=box_polygon(box),
+                properties={"datetime": None, "start_datetime": start, "end_datetime": end},
+                assets={"data": {"href": href, "type": COG, "roles": ["data"]}},
+            )
+            zone = folder / str(year) / key
+            _write(zone / ident, f"{ident}.json", item)
+            links = [
+                {"rel": "parent", "href": "../catalog.json"},
+                {"rel": "item", "href": f"./{ident}/{ident}.json"},
+            ]
+            _write(zone, "catalog.json", make_catalog(key, other_links=links))
+            rows.append(
+                f"SELECT '{ident}' AS id, {box}::DOUBLE[] AS bbox, "
+                f"{{'data': {{'href': '{href}', 'type': '{COG}', 'roles': ['data']}}}} AS assets, "
+                f"TIMESTAMPTZ '{start}' AS start_datetime, TIMESTAMPTZ '{end}' AS end_datetime"
+            )
+        parent = [{"rel": "parent", "href": "../collection.json"}]
+        zones = [f"./{key}/catalog.json" for key in TILES]
+        _write(
+            folder / str(year),
+            "catalog.json",
+            make_catalog(str(year), zones, parent, title=f"Land cover {year}"),
+        )
+    query = " UNION ALL ".join(rows)
+    duckdb.connect().execute(f"COPY ({query}) TO '{folder / 'items.parquet'}' (FORMAT parquet)")
+    collection = make_collection(
+        "zoned",
+        other_links=[{"rel": "child", "href": f"./{year}/catalog.json"} for year in YEARS],
+        title="Zoned tiles",
+        license="CC-BY-4.0",
+        providers=[{"name": "Land Institute", "roles": ["producer"]}],
+        assets={
+            "mirror": {"href": "./items.parquet", "roles": ["collection-mirror"], "file:size": 4000}
+        },
+    )
+    _write(folder, "collection.json", collection)
+    return f"{catalog['base']}/zoned"
+
+
+@pytest.fixture
+def year(zoned) -> Dataset:
+    return network.call_in_worker(lambda: open_dataset(f"{zoned}/2020/catalog.json", ""))
+
+
+def _tiles(catalog, *keys, of=2020):
+    return [f"{catalog['base']}/yearly/{of}/{key}/{key}.tif" for key in keys]
+
+
+def _found(document, wanted):
+    return sorted(file.href for file in mosaic.item_files_in(document, wanted, fetch_json))
+
+
+def _no_walk(*_args, **_kwargs):
+    msg = "The mirror of the collection must answer without a walk"
+    raise AssertionError(msg)
+
+
+def test_a_year_takes_its_files_from_the_mirror_of_the_collection(catalog, year, monkeypatch):
+    monkeypatch.setattr(mosaic, "walk", _no_walk)
+    assert has_item_files(year.document)
+    assert _found(year.document, Wanted(Everything())) == _tiles(catalog, "a", "b")
+    assert _found(year.document, Wanted(WEST_VIEW)) == _tiles(catalog, "a")
+    assert _found(year.document, Wanted(Everything(), DateRange(2022, 2022))) == []
+
+
+def test_a_year_walks_its_items_when_the_mirror_cannot_answer(catalog, year, monkeypatch):
+    mirror = catalog["root"] / "zoned" / "items.parquet"
+    mirror.unlink()
+    assert _found(year.document, Wanted(Everything())) == _tiles(catalog, "a", "b")
+    monkeypatch.setattr(parquet_query, "duckdb_status", lambda: (False, None))
+    assert _found(year.document, Wanted(WEST_VIEW)) == _tiles(catalog, "a")
+    assert find_items(year.document, Wanted(WEST_VIEW), fetch_json).matching == 1
+
+
+def test_a_year_whose_file_names_are_not_the_ids_walks_its_items(catalog):
+    # The mirror of the yearly collection has the ID 2020-a for the document a.json.
+    folder = catalog["root"] / "yearly" / "2020"
+    document = json.loads((folder / "catalog.json").read_text())
+    document["links"].append({"rel": "parent", "href": "../collection.json"})
+    (folder / "linked.json").write_text(json.dumps(document))
+    url = f"{catalog['base']}/yearly/2020/linked.json"
+    linked = network.call_in_worker(lambda: open_dataset(url, ""))
+    assert linked.document.part_of is not None
+    assert _found(linked.document, Wanted(Everything())) == _tiles(catalog, "a", "b")
+
+
+def test_the_list_of_a_year_holds_its_own_items(catalog, year, monkeypatch):
+    monkeypatch.setattr(items, "walk", _no_walk)
+    everything = find_items(year.document, Wanted(Everything()), fetch_json)
+    assert sorted(entry.file.href for entry in everything.items) == _tiles(catalog, "a", "b")
+    assert (everything.matching, everything.total) == (2, 2)
+    west = find_items(year.document, Wanted(WEST_VIEW), fetch_json)
+    assert (west.matching, west.total) == (1, 2)
+
+
+def test_a_year_has_the_credit_of_its_collection(year):
+    assert year.credit.title == "Land cover 2020"
+    assert year.credit.makers == ("Land Institute",)
+    assert year.credit.license == "CC-BY-4.0"
+
+
+def test_the_window_adds_a_year_as_one_layer(iface, server, catalog, zoned):
+    window = open_window(iface, server, catalog)
+    open_catalog(window)
+    window.catalog_tree.node_chosen.emit(f"{zoned}/2020/catalog.json", "Land cover 2020", None)
+    details = window.details
+    wait_for(lambda: window.document is not None and details.bar.mosaic.isEnabled())
+    assert details.bar.mosaic.isVisible()
+    # Files lists the items of the zones, and not the zones.
+    details.tabs.choose("files")
+    wait_for(lambda: details.assets.topLevelItemCount() == 2)
+    layer = add_whole_mosaic(details)
+    assert layer.name() == "Land cover 2020"
+    assert sorted(mosaic.sources(layer)) == _tiles(catalog, "a", "b")
+    QgsProject.instance().clear()
+    window.disconnect_canvas()
+
+
+def test_a_group_of_collections_does_not_merge(iface, server, catalog):
+    window = open_window(iface, server, catalog)
+    open_catalog(window)
+    wait_for(lambda: window.document is not None)
+    assert window.document.part_of is None
+    assert not window.details.bar.mosaic.isVisible()
+    window.disconnect_canvas()

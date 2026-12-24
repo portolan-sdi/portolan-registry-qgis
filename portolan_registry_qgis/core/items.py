@@ -14,12 +14,12 @@ from portolan_registry_qgis.core.loadable import item_file, with_index_globs
 from portolan_registry_qgis.core.mirror import (
     IndexContext,
     UnresolvedHrefError,
-    mirror_query,
     period_label,
     row_bbox,
     row_credit,
     row_item,
     updated_text,
+    wanted_query,
 )
 from portolan_registry_qgis.core.stac import read_document
 
@@ -70,18 +70,20 @@ class ItemList:
         return 0 < len(self.items) < self.matching
 
 
-def list_query(plan: ReadPlan, wanted: Wanted) -> tuple[str, list[Any]]:
+def list_query(
+    plan: ReadPlan, wanted: Wanted, ids: list[str] | None = None
+) -> tuple[str, list[Any]]:
     """Build the query for the ``wanted`` rows of the index files, newest first.
 
-    The first ``?`` is the list of file URLs. Each row of ``mirror_query`` gets
-    the title and the gsd, or NULL, before the file URL.
+    The first ``?`` is the list of file URLs. Each row of ``wanted_query`` gets
+    the title and the gsd, or NULL, before the file URL. ``ids`` keeps those items only.
     """
     names = {column.name for column in plan.columns}
     extra = (
         f"TRY_CAST({quote('title')} AS VARCHAR)" if "title" in names else "NULL",
         f"TRY_CAST({quote('gsd')} AS DOUBLE)" if "gsd" in names else "NULL",
     )
-    sql, params = mirror_query(plan, wanted.scope, wanted.dates, listed=True, extra=extra)
+    sql, params = wanted_query(plan, wanted, ids, extra)
     # Columns 6 and 5 hold the end and the start in seconds since 1970, and
     # column 9 the ID, which keeps the order of equal dates.
     order = (
@@ -90,9 +92,11 @@ def list_query(plan: ReadPlan, wanted: Wanted) -> tuple[str, list[Any]]:
     return sql + order, params
 
 
-def count_query(plan: ReadPlan, wanted: Wanted) -> tuple[str, list[Any]]:
+def count_query(
+    plan: ReadPlan, wanted: Wanted, ids: list[str] | None = None
+) -> tuple[str, list[Any]]:
     """Build the query that counts the ``wanted`` rows of the index files."""
-    sql, params = mirror_query(plan, wanted.scope, wanted.dates, listed=True)
+    sql, params = wanted_query(plan, wanted, ids)
     return f"SELECT count(*) FROM ({sql})", params  # noqa: S608  # nosec B608 - the SQL holds column names only
 
 

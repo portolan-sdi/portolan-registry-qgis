@@ -176,8 +176,14 @@ def credit_of(
 ) -> Credit:
     """Return the credit of ``document``. An item takes what it does not say from its ``collection``.
 
+    A sub-catalog of a collection does so too, and gives its items the credit of that collection.
+
     ``entry`` is the registry's entry of the catalog, whose one producer stands in for missing providers.
     """
+    if collection is None:
+        collection = document.part_of
+    elif collection.part_of is not None:
+        collection = collection.part_of
     sources = [document] if collection is None else [document, collection]
     # The texts and the year of a collection credit its makers, and an item can have others.
     own = _makers(document)

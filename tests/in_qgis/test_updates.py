@@ -772,6 +772,21 @@ def test_a_project_says_when_its_edits_are_gone(plugin, layer, iface, tmp_path):
     assert not restored.customProperty(parquet_layer.EDITED_PROPERTY)
 
 
+def test_a_filter_on_an_added_column_goes_with_the_edits(plugin, layer, tmp_path):
+    assert layer.startEditing()
+    assert layer.renameAttribute(layer.fields().count() - 1, "status")
+    assert layer.commitChanges()
+    assert layer.setSubsetString("\"status\" <> 'done'")
+    copy = _source(layer)
+    project = _reopen_project(tmp_path / "saved.qgs")
+    parquet_layer.discard_path(copy)
+    assert project.read(str(tmp_path / "saved.qgs"))
+    (restored,) = project.mapLayers().values()
+    wait_for(lambda: restored.isValid() and restored.featureCount() == 200, timeout=60)
+    assert restored.subsetString() == ""
+    assert "The filter of points does not work" in _texts(plugin.iface)
+
+
 def test_the_sql_prompt_of_a_folder():
     prompt = sql_prompt.SqlPrompt("a.gpkg", "SELECT 1", keep="Skip this file", download=True)
     assert "made the folder" in prompt.warning.text()

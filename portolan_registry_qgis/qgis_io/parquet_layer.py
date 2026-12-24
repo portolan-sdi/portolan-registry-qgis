@@ -521,7 +521,7 @@ def build(prepared: Prepared, name: str) -> tuple[QgsVectorLayer, int]:
     layer.setCustomProperty(FILTER_PROPERTY, saved.filter_text)
     layer.setCustomProperty(COLUMNS_PROPERTY, saved.columns)
     layer.setCustomProperty(SQL_PROPERTY, saved.sql)
-    _save_field_names(layer)
+    save_field_names(layer)
     return layer, prepared.written.refused
 
 
@@ -727,7 +727,8 @@ def reopen(layer: QgsVectorLayer, prepared: Prepared) -> bool:
     layer.removeCustomProperty(EDITED_PROPERTY)
     # GDAL accepts a filter on a column that is gone, and the layer then shows the wrong features.
     accepted = not subset or _accepts(prepared.path, subset, columns)
-    _save_field_names(layer)
+    layer.removeCustomProperty(FIELDS_PROPERTY)
+    save_field_names(layer)
     filtered = layer.setSubsetString(subset if accepted else "") and accepted
     if old is not None and _is_unused(old):
         _remove(old)
@@ -747,8 +748,9 @@ def _field_names(layer: QgsVectorLayer) -> tuple[str, ...]:
     return (*saved, *(field.name() for field in layer.dataProvider().fields()))
 
 
-def _save_field_names(layer: QgsVectorLayer) -> None:
-    names = tuple(field.name() for field in layer.dataProvider().fields())
+def save_field_names(layer: QgsVectorLayer) -> None:
+    """Add the columns of ``layer`` to its properties, for the check of its filter."""
+    names = tuple(dict.fromkeys(_field_names(layer)))
     layer.setCustomProperty(FIELDS_PROPERTY, columns_text(names))
 
 

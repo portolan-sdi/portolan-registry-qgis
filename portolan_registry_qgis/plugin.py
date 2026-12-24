@@ -232,6 +232,7 @@ class PortolanRegistryPlugin:
             path = parquet_layer.source_path(layer)
             if path is not None and parquet_layer.is_edited(path):
                 layer.setCustomProperty(parquet_layer.EDITED_PROPERTY, True)
+                parquet_layer.save_field_names(layer)
                 edited.append(layer.name())
         if self._warned_save or not edited:
             return

@@ -1,11 +1,9 @@
 from __future__ import annotations
 
 import dataclasses
-import html
 
 import pytest
 from qgis.core import QgsProject, QgsRectangle, QgsVectorLayer
-from qgis.PyQt.QtCore import Qt
 from qgis.PyQt.QtWidgets import QApplication, QToolButton
 
 import portolan_registry_qgis
@@ -45,12 +43,12 @@ def fresh_layout():
 
 
 def open_sql(iface, server, catalog):
-    """Open the points collection on the SQL tab, and wait for its columns."""
+    """Open the rows and columns of the points collection, and wait for its columns."""
     window = open_window(iface, server, catalog)
     open_collection(window)
-    window.details.add_tabs.setCurrentIndex(1)
+    window.details.bar.choose.trigger()
     tab = window.details.sql_tab
-    wait_for(lambda: tab.columns.count() == len(POINT_COLUMNS), timeout=60)
+    wait_for(lambda: len(tab.columns.names()) == len(POINT_COLUMNS), timeout=60)
     return window, tab
 
 
@@ -60,12 +58,8 @@ def type_filter(tab, text):
 
 
 def keep_columns(tab, names):
-    for i in range(tab.columns.count()):
-        on = tab.columns.itemText(i) in names
-        tab.columns.setItemCheckState(i, Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
+    tab.columns.check(names)
     tab.check_now()
-    # The dropdown writes its count on the next pass of the event loop.
-    QApplication.processEvents()
 
 
 def write_sql(tab, sql):
@@ -83,25 +77,39 @@ def points_sql(catalog, where):
 # ---------- the tabs ----------
 
 
-def test_add_to_map_has_a_load_tab_and_an_sql_tab(iface, server, catalog):
+def test_rows_and_columns_open_in_their_own_window(iface, server, catalog):
     window = open_window(iface, server, catalog)
     open_collection(window)
     details = window.details
-    tabs = details.add_tabs
-    assert [tabs.tabText(i) for i in range(tabs.count())] == ["Load", "SQL"]
-    assert tabs.currentIndex() == 0
-    assert tabs.tabToolTip(1) == "View the DuckDB query used to load the layer."
-    assert not details.load_button.isHidden()
-    assert details.sql_tab.isHidden()
-    # The SQL tab reads no columns until it opens.
-    assert details.sql_tab.columns.count() == 0
-    tabs.setCurrentIndex(1)
-    assert details.load_tab.isHidden()
-    assert not details.sql_tab.isHidden()
-    wait_for(lambda: details.sql_tab.columns.count() == len(POINT_COLUMNS), timeout=60)
-    assert details.sql_tab.columns.checkedItems() == POINT_COLUMNS
-    QApplication.processEvents()
-    assert details.sql_tab.columns.lineEdit().text() == "5 of 5 columns"
+    tab = details.sql_tab
+    assert details.bar.choose.isVisible()
+    assert details.query_window.isHidden()
+    # The window reads no columns until it opens.
+    assert tab.columns.names() == []
+    details.bar.choose.trigger()
+    assert not details.query_window.isHidden()
+    assert details.query_window.windowTitle() == "Rows and columns of Test points"
+    wait_for(lambda: tab.columns.names() == POINT_COLUMNS, timeout=60)
+    assert tab.columns.checked() == POINT_COLUMNS
+    assert tab.columns_line.text() == "5 of 5. Geometry always loads."
+    assert tab.sql_box.isHidden()
+    tab.pages.choose("sql")
+    assert tab.choices.isHidden()
+    assert not tab.sql_box.isHidden()
+    tab.done.click()
+    assert details.query_window.isHidden()
+    window.disconnect_canvas()
+
+
+def test_all_and_none_check_every_column_at_once(iface, server, catalog):
+    window, tab = open_sql(iface, server, catalog)
+    tab.none.click()
+    assert tab.columns.checked() == []
+    assert tab.columns_line.text() == "0 of 5. Geometry always loads."
+    tab.all.click()
+    assert tab.columns.checked() == POINT_COLUMNS
+    tab.check_now()
+    assert tab.query().is_default
     window.disconnect_canvas()
 
 
@@ -142,51 +150,50 @@ def test_every_control_of_the_sql_tab_has_its_tooltip(iface, server, catalog):
         "Preview the first 100 matching rows without loading the layer."
     )
     assert tab.copy.toolTip() == "Copy a DuckDB command-line script to export the same layer."
-    assert window.details.query_line.toolTip() == "Remove all row and column selections."
+    assert window.details.bar.clear_query.toolTip() == "Remove all row and column selections."
     window.disconnect_canvas()
 
 
-def test_a_collection_without_geoparquet_has_no_tab_bar(iface, server, catalog):
+def test_a_collection_without_geoparquet_has_no_rows_to_choose(iface, server, catalog):
     window, collection = open_tiles(iface, server, catalog)
     window.catalog_tree.tree.setCurrentItem(collection.child(0))
     wait_for(lambda: window.document is not None)
-    assert window.details.add_tabs.isHidden()
-    assert not window.details.load_tab.isHidden()
+    assert not window.details.bar.choose.isVisible()
     window.disconnect_canvas()
 
 
 # ---------- the choice ----------
 
 
-def test_the_choice_shows_on_the_load_tab_and_shapes_the_load(iface, server, catalog):
+def test_the_choice_shows_above_the_button_and_shapes_the_load(iface, server, catalog):
     window, tab = open_sql(iface, server, catalog)
     details = window.details
-    assert details.query_line.isHidden()
+    assert details.bar.note_row.isHidden()
     type_filter(tab, '"id" < 10')
     keep_columns(tab, ["name"])
-    assert tab.columns.lineEdit().text() == "1 of 5 columns"
+    assert tab.columns_line.text() == "1 of 5. Geometry always loads."
     sql = tab.sql.text()
     assert 'AS "name"' in sql
     assert '"score"' not in sql
     assert '("id" < 10)' in sql
-    assert not details.query_line.isHidden()
+    assert not details.bar.note_row.isHidden()
+    assert details.bar.split.main.text() == "Load data"
     expected = 'Loads 1 of 5 columns, only rows where "id" < 10.'
-    assert details.query_line.text().startswith(html.escape(expected))
-    assert details.load_button.text() == "Load data"
-    assert details.load_button.toolTip().endswith(expected)
-    details.add_tabs.setCurrentIndex(0)
-    details.load_button.click()
+    assert details.bar.note.text() == expected
+    assert details.bar.load.text() == "Load data"
+    assert details.bar.load.toolTip().endswith(expected)
+    details.bar.load.trigger()
     wait_for(lambda: QgsProject.instance().mapLayersByName("points"), timeout=60)
     (layer,) = QgsProject.instance().mapLayersByName("points")
     assert layer.featureCount() == 10
     assert [field.name() for field in layer.fields()] == ["fid", "name"]
     assert layer.customProperty(parquet_layer.FILTER_PROPERTY) == '"id" < 10'
     assert layer.customProperty(parquet_layer.COLUMNS_PROPERTY) == '["name"]'
-    details.query_line.linkActivated.emit("clear")
-    assert details.query_line.isHidden()
-    assert details.load_button.text() == "Load full data"
+    details.bar.clear_query.click()
+    assert details.bar.note_row.isHidden()
+    assert details.bar.load.text() == "Load full data"
     assert tab.filter.expression() == ""
-    assert tab.columns.checkedItems() == POINT_COLUMNS
+    assert tab.columns.checked() == POINT_COLUMNS
     window.disconnect_canvas()
 
 
@@ -204,10 +211,10 @@ def test_a_bad_filter_shows_one_error_and_blocks_the_load(iface, server, catalog
     assert message in tab.filter_error.text()
     assert not tab.filter_error.isHidden()
     assert not tab.preview.isEnabled()
-    assert not window.details.load_button.isEnabled()
+    assert not window.details.bar.load.isEnabled()
     type_filter(tab, "")
     assert tab.filter_error.isHidden()
-    assert window.details.load_button.isEnabled()
+    assert window.details.bar.load.isEnabled()
     window.disconnect_canvas()
 
 
@@ -236,13 +243,13 @@ def test_own_sql_replaces_the_choice_and_unchecking_restores_it(iface, server, c
     assert not tab.columns.isEnabled()
     write_sql(tab, "SELECT 1; SELECT 2")
     assert tab.sql_error.text() == "Write one SELECT statement. The SQL holds 2 statements."
-    assert not window.details.load_button.isEnabled()
+    assert not window.details.bar.load.isEnabled()
     write_sql(tab, points_sql(catalog, "id < 3"))
     assert tab.sql_error.isHidden()
-    assert window.details.query_line.text().startswith(
+    assert window.details.bar.note.text().startswith(
         "Loads with custom SQL. The area of interest does not apply."
     )
-    window.details.load_button.click()
+    window.details.bar.load.trigger()
     wait_for(lambda: QgsProject.instance().mapLayersByName("points"), timeout=60)
     (layer,) = QgsProject.instance().mapLayersByName("points")
     assert layer.featureCount() == 3
@@ -274,8 +281,8 @@ def test_the_download_keeps_the_choice(iface, server, catalog, tmp_path, asked):
     window, tab = open_sql(iface, server, catalog)
     type_filter(tab, '"id" < 5')
     # The choice clips the GeoParquet even when the area is everything.
-    wait_for(lambda: window.details.download_all.isEnabled() and not window.is_busy())
-    window.details.download_all.trigger()
+    wait_for(lambda: window.details.bar.download.isEnabled() and not window.is_busy())
+    window.details.bar.download.trigger()
     clipped = tmp_path / "points.gpkg"
     wait_for(
         lambda: any("Wrote 5 features" in item.text() for item in iface.bar.items()), timeout=60
@@ -292,7 +299,7 @@ def test_the_download_keeps_the_choice(iface, server, catalog, tmp_path, asked):
 def _copied_mosaic_commands(details):
     """Trigger Copy as GDAL command for the mosaic, and return the copied text."""
     QApplication.clipboard().clear()
-    details.copy_mosaic_gdal.trigger()
+    details.bar.copy_mosaic_gdal.trigger()
     wait_for(lambda: "gdalbuildvrt" in QApplication.clipboard().text(), timeout=60)
     return QApplication.clipboard().text()
 
@@ -302,9 +309,12 @@ def test_the_mosaic_menu_copies_the_gdal_commands(iface, server, catalog):
     window.catalog_tree.tree.setCurrentItem(collection.child(0))
     wait_for(lambda: window.document is not None)
     details = window.details
-    assert not details.mosaic_gdal.isHidden()
-    assert details.mosaic_gdal.toolTip() == "Copy an equivalent GDAL command to run outside QGIS."
-    assert details.copy_mosaic_gdal.text() == "Copy as GDAL command"
+    assert details.bar.copy_mosaic_gdal.isVisible()
+    assert (
+        details.bar.copy_mosaic_gdal.toolTip()
+        == "Copy an equivalent GDAL command to run outside QGIS."
+    )
+    assert details.bar.copy_mosaic_gdal.text() == "Copy as GDAL command"
     iface.canvas.setExtent(QgsRectangle(10.9, 43.9, 11.5, 44.7))
     details.scope_picker.choose(MAP_VIEW)
     text = _copied_mosaic_commands(details)
@@ -317,7 +327,7 @@ def test_the_mosaic_menu_copies_the_gdal_commands(iface, server, catalog):
 def test_the_mosaic_commands_use_the_latest_year_of_a_stack(iface, server, catalog):
     window = show_yearly(iface, server, catalog)
     details = window.details
-    assert not details.mosaic_gdal.isHidden()
+    assert details.bar.copy_mosaic_gdal.isVisible()
     details.scope_picker.choose(EVERYTHING)
     text = _copied_mosaic_commands(details)
     assert f"/vsicurl/{catalog['base']}/yearly/2022/a/a.tif" in text
@@ -330,9 +340,9 @@ def test_the_mosaic_commands_use_the_latest_year_of_a_stack(iface, server, catal
 def test_geoparquet_has_no_gdal_load_menu(iface, server, catalog):
     window = open_window(iface, server, catalog)
     open_collection(window)
-    # The load file is GeoParquet, so its command is the SQL on the SQL tab.
-    assert window.details.load_gdal.isHidden()
-    assert window.details.mosaic_gdal.isHidden()
+    # The load file is GeoParquet, so its command is the SQL of the rows and columns.
+    assert not window.details.bar.copy_load_gdal.isVisible()
+    assert not window.details.bar.copy_mosaic_gdal.isVisible()
     window.disconnect_canvas()
 
 

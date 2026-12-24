@@ -1,14 +1,16 @@
 # Use
 
-Open the window from **Web > Portolan Registry** or the toolbar button. The window is not modal, so the map pans and zooms while it is open. It keeps its size and the position of its divider from one session to the next.
+Open the panel from **Web > Portolan Registry** or the toolbar button. It docks at the right of the map. Drag its title bar to dock it elsewhere or to float it as a window. QGIS keeps its place from one session to the next.
 
-The refresh button in the header reads the registry again.
+A wide panel shows the collections of a publisher beside the open dataset. A narrow panel shows one of them at a time, and the button at its top left goes back.
+
+The **⋯** menu at the top right holds the actions that you need less often. **Refresh the registry** reads the registry again.
 
 ## Find a collection
 
-Type in the search box at the top of the left pane to search the collections of every registered catalog. A collection matches when each word you type appears in its title, ID, keywords, or description, or in the title of its catalog. The search ignores case and accents, so `historicos` finds **Edificios históricos**. A title match comes first, then a keyword, the catalog title, and the description.
+Type in the search box at the top of the panel to search the collections of every registered catalog. A collection matches when each word you type appears in its title, ID, keywords, or description, or in the title of its catalog. The search ignores case and accents, so `historicos` finds **Edificios históricos**. A title match comes first, then a keyword, the catalog title, and the description.
 
-Each result has a small map of its extent. Under its title, a second line gives its catalog and license, and its years when the collection has them. Select a result to open its catalog with the tree expanded down to the collection. **In map extent** keeps the collections that overlap the map. Clear the box to see the publishers again.
+Each result has a small map of its extent. Under its title, a second line names the organization that made the data. A wide panel also shows its years and its license. Select a result to open its catalog with the tree expanded down to the collection. **In map view** keeps the collections that overlap the map. When nothing there matches, **Search everywhere** drops that filter. Clear the box to see the publishers again.
 
 The search reads `collections.parquet`, the catalog index that the registry publishes. The plugin reads the columns of the index that the search needs with DuckDB, once per session, and then searches on your computer. Without the index, the box filters the publishers by name or license:
 
@@ -20,59 +22,61 @@ The search reads `collections.parquet`, the catalog index that the registry publ
 
 ### Filter by date
 
-**Dates…** next to **In map extent** opens a choice of years. Set **From**, **To**, or both. The search keeps each collection whose temporal extent overlaps the years. It also keeps a collection with no dates, unless you clear **Keep undated data**. The button then shows the range, such as **Dates: 2020–**, and **Clear** removes it. A range of years with an empty box lists every collection from those years.
+**Dates** next to **In map view** opens a choice of years. Set the first year, the last year, or both. The search keeps each collection whose temporal extent overlaps the years. It also keeps a collection with no dates, unless you clear **Include data without dates**. The button then shows the range, such as **Dates: 2020–**, and **Clear** removes it. A range of years with an empty box lists every collection from those years.
 
-The same years apply inside a collection of items, and inside a collection whose stac-geoparquet mirror lists its items. **Item dates** under **Add to map** shows them, and changes them too. **All files**, **Add as one layer**, and **Download** keep only the items whose `datetime`, or `start_datetime` and `end_datetime`, overlap the range.
+The same years apply inside a collection of items, and inside a collection whose stac-geoparquet mirror lists its items. The **Dates** button at the bottom of the panel shows them, and changes them too. **Files**, **Add as one layer**, and **Download…** keep only the items whose `datetime`, or `start_datetime` and `end_datetime`, overlap the range.
 
 ### Favorites and recent collections
 
-The star next to the name of a collection adds it to **Favorites**. Select the star again to remove it. **Recent** lists the last 10 collections you opened. With an empty search box, both lists show above the publishers. Select a heading to open or close its list, and select a collection to open it in its tree. Right-click a collection in either list to remove it. QGIS keeps both lists from one session to the next.
+The star next to the name of a collection adds it to **Favorites**. Select the star again to remove it. **Recent** lists the last 10 collections you opened. With an empty search box, the buttons above the list switch between **Publishers**, **Favorites**, and **Recent**. Select a collection to open it in its tree. Right-click a collection in either list to remove it. QGIS keeps both lists from one session to the next.
 
 ## Find a publisher
 
-With an empty search box, the left pane lists the registry's publishers. Each row shows a small map with the catalog's extent, its collection count, size, and licenses, and its logo when the registry has one. A catalog whose extent covers most of the world tints the land instead of drawing a box. Select **In map extent** to keep the catalogs that overlap the map.
+With an empty search box, the panel lists the registry's publishers. Each row shows a small map with the catalog's extent and the organizations that made the data. A wide panel also shows the collection count and the size. A catalog whose extent covers most of the world tints the land instead of drawing a box. Select **In map view** to keep the catalogs that overlap the map.
 
 The list leaves out the catalogs that the registry removed. A **Deprecated** label marks a catalog that its publisher retired. Hold the pointer over the row to see when and why. When the registry records a successor, the tooltip shows its title too.
 
-The list shows 25 publishers at a time. Select **Show 25 more** at the end of the list to see the next ones. Right-click a publisher and select **Open in Portolan browser** to see its catalog in the [Portolan browser](https://browser.portolan-sdi.org/).
+The list adds more publishers as you scroll. Right-click a publisher and select **Open in Portolan browser** to see its catalog in the [Portolan browser](https://browser.portolan-sdi.org/).
 
-Select a publisher to open its catalog. The header shows the catalog, and the tree below lists its collections. Each collection shows its own icon when the catalog publishes one. The tree lists 50 entries at a time, with a **Show 50 more** row for the rest. **All publishers** goes back to the list.
+Select a publisher to open its catalog. The header shows the catalog and its logo, and the tree below lists its collections. The tree lists 50 entries at a time, with a **Show 50 more** row for the rest. When the title of an entry starts with the title of its parent, the tree shows only the rest. **Publishers** at the top left goes back to the list.
 
-A collection whose children are all items, such as a set of image tiles, shows one row such as **240 files** instead of one row per item. Select the collection or that row, then use **Add as one layer** under **Add to map**. **All files** lists the data file of each item, such as a COG or a GeoParquet file, 50 at a time, with a **Show more** row. Select one to add or download that file alone.
+A collection whose children are all items, such as a set of image tiles, shows one row such as **240 files** instead of one row per item. Select the collection or that row, then use **Add as one layer**. **Files** lists the data file of each item, such as a COG or a GeoParquet file, 50 at a time, with a **Show more** row. Select one to add or download that file alone.
 
-Some collections keep their items in sub-catalogs, such as one catalog for each year. The tree shows those sub-catalogs. When the collection has a stac-geoparquet mirror of its items, select the collection and use **Add as one layer** to add the items of every sub-catalog at once. **All files** then lists the items of every sub-catalog too.
+Some collections keep their items in sub-catalogs, such as one catalog for each year. The tree shows those sub-catalogs. When the collection has a stac-geoparquet mirror of its items, select the collection and use **Add as one layer** to add the items of every sub-catalog at once. **Files** then lists the items of every sub-catalog too.
 
 ### List the items in an area
 
-Each row in **All files** can show the date and title of its item, and the ground sample distance when the catalog gives one. An example is **2024-05-12 · North survey · 5 cm**. The rows look like this when a filter applies, or when a stac-geoparquet mirror lists the items. The newest items come first. A line over the rows counts the items.
+Each row in **Files** can show the title and the date of its item, and the ground sample distance when the catalog gives one, as in **2024-05-12, 5 cm**. The rows look like this when a filter applies, or when a stac-geoparquet mirror lists the items. The newest items come first.
 
-To list only the items in an area, choose an area of interest under **Add to map**. **Only items in the area of interest**, at the top of **All files**, then turns on. The line then says which area applies, and the count of all items stays in it, as in **37 items in the map extent, of 19,336**. Select **Show all**, or turn off the checkbox, to list every item again. **Everything** turns the filter off. When the area is the map extent, a move of the map lists the items again. The list also keeps only the items in **Item dates**.
+To list only the items in an area, choose an area at the bottom of the panel. The checkbox at the top of **Files**, such as **Only files in the map view**, then turns on. The line next to it gives the number of files in the area and the number of all files, as in **37 of 19,336**. Turn off the checkbox to list every item again. **Everything** turns the filter off. When the area is the map view, a move of the map lists the items again. Without an area, the checkbox chooses the map view. The list also keeps only the items in **Dates**.
 
-With a stac-geoparquet mirror, DuckDB finds the items in one query, and the list shows the newest 10,000. Without the mirror, or without DuckDB, the plugin reads up to 5,000 item documents, down through the sub-catalogs. The search starts when **All files** is open.
+With a stac-geoparquet mirror, DuckDB finds the items in one query, and the list shows the newest 10,000. Without the mirror, or without DuckDB, the plugin reads up to 5,000 item documents, down through the sub-catalogs. The search starts when **Files** is open.
 
 ## See the details
 
-The right pane shows the name of the chosen node, with two buttons next to it. **Zoom to** moves the map to the node's extent. **Open in Portolan browser ↗** opens the node in the [Portolan browser](https://browser.portolan-sdi.org/), which shows every file and all the STAC metadata that the plugin leaves out.
+A dataset shows its title, the organizations that made it, and the day of its last update. Up to three pages show below:
 
-Select a section's title to close or open it. The window remembers which sections you closed. **All files** starts closed.
-
-- **About** shows the thumbnail, or a map of the extent when there is no thumbnail, and the description.
-- **Add to map** holds the area of interest, then the buttons that add or download the data in it.
+- **Overview** shows the thumbnail, or a map of the extent when there is no thumbnail, and the first lines of the description. **More** shows the rest. The list under it gives the license, the size, the number of map styles, the source, and the guide. The license, the source, and the guide link to the publisher's pages. **Source** is the page the data came from, such as a city's open data portal. A license value of `other` shows as **Custom terms**, and a link that the catalog repeats shows once.
 - **Columns** lists the name, type, and description of each column that the publisher records in `table:columns`, before you load any data.
-- **All files** lists the files QGIS can open, with **Add selected** and **Download selected**. A badge on each file shows its format, and a check mark shows that a layer in the project already reads it.
-- **Details** is one list: **Publisher**, **License**, **Size**, **Documentation**, **Source**, and **More**, which links to the browser. The license, the documentation, and the source link to the publisher's pages. **Source** is the page the data came from, such as a city's open data portal. A license value of `other` shows as **Custom terms**, and a link that the catalog repeats shows once.
+- **Files** lists the files QGIS can open, with the format and the size of each. **✓ On map** marks a file that a layer in the project already reads.
+
+The **⋯** menu acts on the open dataset. **Zoom to this dataset** moves the map to its extent. **Open in Portolan browser ↗** opens it in the [Portolan browser](https://browser.portolan-sdi.org/), which shows every file and all the STAC metadata that the plugin leaves out.
 
 Select the catalog header to see the catalog's own details again.
 
 ## Add data to the map
 
-**Add to map** shows the buttons that fit the node. **View on map** adds the PMTiles, or a COG when there are no PMTiles. When a collection has no data COG of its own, such as a collection of image tiles, it adds the COG with the `overview` role. That file is a preview. It shows the whole dataset at low resolution. Use **View on map** to look at the data, because it reads only the tiles on screen and draws with the publisher's style. **Load full data** adds the GeoParquet, else the FlatGeobuf, GeoJSON, or CSV. Use it for analysis, because it gives every feature with its full attributes. When the collection's `table:columns` name no geometry column, the badge says **Parquet** instead of **GeoParquet**, and the button reads **Load table**. Hold the pointer over a button to see the format it adds and the file.
+The button at the bottom right adds the data to the map. It shows the action that fits the dataset best. The arrow next to it lists every action, with a line that says what each one does.
 
-When the items of the collection give the full data, **View on map** picks the preview or full detail by zoom, and a note under the buttons says so. Zoomed out, it adds the preview, named after the collection with **(preview)** at the end. Zoomed in, the preview looks blurry. The button then adds the item files on screen as one layer, as **Add as one layer** does. That layer ends in **(full detail)**, after the year it keeps from a stack of dates. The preview is too coarse when one of its pixels covers more than 2 pixels of the screen. The plugin reads the pixel size from the `proj:transform` of the preview asset, with its CRS from `proj:code`, `proj:epsg`, or `proj:wkt2`. Without them, it reads the file. Away from the collection, **View on map** adds the preview, and the map moves to it. **View on map** also adds full detail when the dates of the preview fall outside **Item dates**. When you zoom into a preview layer past its pixels, the message bar offers **Show full detail here**. The offer shows once each time you zoom in.
+**View on map** adds the PMTiles, or a COG when there are no PMTiles. When a collection has no data COG of its own, such as a collection of image tiles, it adds the COG with the `overview` role. That file is a preview. It shows the whole dataset at low resolution. Use **View on map** to look at the data, because it reads only the tiles on screen and draws with the publisher's style. **Load full data** adds the GeoParquet, else the FlatGeobuf, GeoJSON, or CSV. Use it for analysis, because it gives every feature with its full attributes. When the collection's `table:columns` name no geometry column, the file row says **Parquet** instead of **GeoParquet**, and the action reads **Load table**. Hold the pointer over an action to see the format it adds and the file.
 
-Some collections store more than one Parquet file, such as a table of census figures and a GeoParquet file of the census tracts. When the collection gives one `table:columns` list for these files, the catalog does not say which file has the geometry. The plugin then reads the metadata of each file, up to 8 files. While it reads, **Load full data** is off and its tooltip says **Checking which file holds the geometry…**. **Load full data** then takes a GeoParquet file before a table, and the badges in **All files** show which file is which.
+When you choose an area, the button reads **Load data in area** and loads only that data. **View on map** stays in the menu, and shows the whole dataset.
 
-To add a different file, open **All files**, select one or more rows, then select **Add selected**. A double-click on a row adds it too. **Add selected** adds each file whole, whatever the area of interest. **All files** lists each file once, and leaves out styles, thumbnails, upstream `source` files, earlier `archive` extracts, and each stac-geoparquet index of items, such as a `collection-mirror` asset. In a collection of items, each row adds the data file of its item. When that file is an index of items, the row adds the item's `overview` COG instead. Each quarter of the Sentinel-2 quarterly cloudless mosaics adds its browse mosaic this way.
+When the items of the collection give the full data, **View on map** picks the preview or full detail by zoom. Zoomed out, it adds the preview, named after the collection with **(preview)** at the end. Zoomed in, the preview looks blurry. The button then adds the item files on screen as one layer, as **Add as one layer** does. That layer ends in **(full detail)**, after the year it keeps from a stack of dates. The preview is too coarse when one of its pixels covers more than 2 pixels of the screen. The plugin reads the pixel size from the `proj:transform` of the preview asset, with its CRS from `proj:code`, `proj:epsg`, or `proj:wkt2`. Without them, it reads the file. Away from the collection, **View on map** adds the preview, and the map moves to it. **View on map** also adds full detail when the dates of the preview fall outside the years in **Dates**. When you zoom into a preview layer past its pixels, the message bar offers **Show full detail here**. The offer shows once each time you zoom in.
+
+Some collections store more than one Parquet file, such as a table of census figures and a GeoParquet file of the census tracts. When the collection gives one `table:columns` list for these files, the catalog does not say which file has the geometry. The plugin then reads the metadata of each file, up to 8 files. While it reads, **Load full data** is off and its tooltip says **Checking which file holds the geometry…**. **Load full data** then takes a GeoParquet file before a table, and the rows in **Files** show which file is which.
+
+To add a different file, open **Files**, select one or more rows, then select **Add to map**. A double-click on a row adds it too. **Add to map** adds each file whole, whatever the area. **Files** lists each file once, and leaves out styles, thumbnails, upstream `source` files, earlier `archive` extracts, and each stac-geoparquet index of items, such as a `collection-mirror` asset. In a collection of items, each row adds the data file of its item. When that file is an index of items, the row adds the item's `overview` COG instead. Each quarter of the Sentinel-2 quarterly cloudless mosaics adds its browse mosaic this way.
 
 | File | Layer |
 |---|---|
@@ -91,54 +95,54 @@ A CSV opens as points in EPSG:4326 when its first line has a longitude column (`
 
 ## Choose the area of interest
 
-The area of interest at the top of the **Load** tab in **Add to map** limits the data that the buttons below it read. The choice shows when the node has GeoParquet or child nodes.
+The **Area** button at the bottom of the panel limits the data that a load or a download reads. It shows when the dataset has GeoParquet or child nodes.
 
 | Choice | Area |
 |---|---|
 | Everything | The whole dataset |
-| Map extent | The rectangle the map shows when the load or download starts |
-| Draw an area | A polygon that you click out on the map |
+| Map view | The rectangle the map shows when the load or download starts |
+| Draw on the map | A polygon that you click out on the map |
 | From a layer | The polygons of a layer in the project, or its selected features only |
 
-To draw an area, select **Draw an area**, then click the map to add each vertex. Right-click or double-click to finish the polygon after three or more vertices. Backspace removes the last vertex, and Esc cancels. The area stays on the map until you choose another area or close the window. **Draw again** replaces it.
+To draw an area, select **Draw on the map**, then click the map to add each vertex. Right-click or double-click to finish the polygon after three or more vertices. Backspace removes the last vertex, and Esc cancels. The area stays on the map until you choose another area or close the panel. **Draw again** replaces it.
 
-When the area is not complete, the window says why under the choice and turns off the buttons that need it. **View on map** reads only the tiles on screen, so it does not use the area.
+When the area is not complete, the panel says why above the button and turns off the actions that need it. **View on map** reads only the tiles on screen, so it does not use the area.
 
 ## Load GeoParquet
 
-DuckDB copies the GeoParquet features into a GeoPackage in the QGIS profile folder, and the layer reads that file. With a map extent or an area, DuckDB copies only the features that intersect it. DuckDB copies a feature that crosses the edge of the area in full. When a file has a GeoParquet `bbox` column, DuckDB uses its statistics to skip row groups outside the area. A drawn or layer polygon then tests each feature against the polygon itself, not its bounding box.
+DuckDB copies the GeoParquet features into a GeoPackage in the QGIS profile folder, and the layer reads that file. With a map view or an area, DuckDB copies only the features that intersect it. DuckDB copies a feature that crosses the edge of the area in full. When a file has a GeoParquet `bbox` column, DuckDB uses its statistics to skip row groups outside the area. A drawn or layer polygon then tests each feature against the polygon itself, not its bounding box.
 
-The bar at the bottom of the window shows how much of the count and the copy DuckDB has done, and the time left. DuckDB reports its progress in steps, so the bar can wait at 0% while DuckDB reads the file metadata. **Cancel** stops the read or the copy.
+The bar at the bottom of the panel shows how much of the count and the copy DuckDB has done, and the time left. DuckDB reports its progress in steps, so the bar can wait at 0% while DuckDB reads the file metadata. **Cancel** stops the read or the copy.
 
-Loads have no feature limit. For an estimate of more than 1,000,000 features, the window asks first, because the copy takes time and disk space. The estimate counts the features in the area's bounding box, so the copy can hold fewer. To stop a read or a copy, select **Cancel** in the QGIS task manager.
+Loads have no feature limit. For an estimate of more than 1,000,000 features, the plugin asks first, because the copy takes time and disk space. The estimate counts the features in the area's bounding box, so the copy can hold fewer. To stop a read or a copy, select **Cancel** in the QGIS task manager.
 
-A layer stores one geometry type. When a feature has another type, it keeps its attributes and has no geometry, and the window reports how many features this affects. A Parquet file with no geometry column loads as a table with every row, whatever the area.
+A layer stores one geometry type. When a feature has another type, it keeps its attributes and has no geometry, and the plugin reports how many features this affects. A Parquet file with no geometry column loads as a table with every row, whatever the area.
 
 The plugin deletes a GeoPackage when you remove the last layer that reads it. A saved project keeps each GeoParquet layer as a link to its source file and its area. When the project opens, the plugin copies the features again. The new copy drops your edits, so export the layer to keep them.
 
 ## Choose rows and columns
 
-For a node with GeoParquet, **Add to map** has two tabs. **Load** holds the area of interest and the buttons. **SQL** chooses what a GeoParquet load keeps, and shows the DuckDB query behind it.
+For a dataset with GeoParquet, select **Choose rows and columns…** in the menu of the main button. A window opens. Its **Choose** page picks what a GeoParquet load keeps, and its **SQL** page shows the DuckDB query behind the choice. **Preview rows** and **Copy SQL** work on both pages.
 
 | Control | Use |
 |---|---|
-| File | The GeoParquet file to query, when the node has more than one |
+| File | The GeoParquet file to query, when the dataset has more than one |
 | Rows | A QGIS expression, such as `"type" = 'school'`. Select **ε** to build it from the file's columns |
-| Columns | A check box for each column. The geometry always loads |
-| Preview rows | The first 100 matching rows, in a table under the query, without a new layer |
+| Columns | A check box for each column. **All** and **None** set every box. The geometry always loads |
+| Preview rows | The first 100 matching rows, in a table, without a new layer |
 | Copy SQL | A script for the DuckDB command line that writes the same GeoPackage |
 
 The filter can use comparisons, `IN`, `LIKE`, `ILIKE`, `IS NULL`, `AND`, `OR`, and `NOT`. The plugin passes each value to DuckDB as a parameter, never as SQL text. The query updates as you type, and reads only the area of interest. The copied script installs the DuckDB extensions and creates the S3 secret that a bucket with a dot in its name needs.
 
-A choice applies at once. The **Load** tab then says what the next load keeps, such as **Loads 2 of 14 columns, only rows where "cod_estado" = 'MT'.**, and **Load full data** reads **Load data**. **Download** writes the chosen file as a GeoPackage of the same rows and columns. Select **Clear** at the end of that line to load every row and column again.
+A choice applies at once. A line above the main button then says what the next load keeps, such as **Loads 2 of 14 columns, only rows where "cod_estado" = 'MT'.**, and the button reads **Load data**. **Download…** writes the chosen file as a GeoPackage of the same rows and columns. Select **Clear** at the end of that line to load every row and column again.
 
-To write the query yourself, check **Write my own SQL**, then edit the `SELECT`. It must return the geometry in a column with the file's own geometry name. The plugin accepts one `SELECT` statement and refuses any other text before DuckDB runs it. Your SQL replaces the rows, the columns, and the area of interest.
+To write the query yourself, open the **SQL** page, check **Write my own SQL**, then edit the `SELECT`. It must return the geometry in a column with the file's own geometry name. The plugin accepts one `SELECT` statement and refuses any other text before DuckDB runs it. Your SQL replaces the rows, the columns, and the area of interest.
 
 A saved project keeps the filter, the columns, and your SQL. SQL in a project can read files on your computer and send them to another host. When the project opens, the plugin shows that SQL in full and asks before it runs it. **Keep empty layer** runs nothing.
 
 ## Repeat a load outside QGIS
 
-The small arrow next to **View on map** for a COG, next to **Load full data** for a FlatGeobuf, GeoJSON, or CSV file, and next to **Add as one layer** opens **Copy as GDAL command**. The command does the same work outside QGIS with `gdal_translate`, `ogr2ogr`, or `gdalbuildvrt` and `gdalwarp`. For a mosaic, the plugin first finds the COGs in the area of interest, as **Add as one layer** does, with the same latest date of a stack. The commands write the area to `clip.geojson` for the cut.
+The menu of the main button holds **Copy as GDAL command** when the dataset adds as a COG, as a FlatGeobuf, GeoJSON, or CSV file, or as one layer of many items. The command does the same work outside QGIS with `gdal_translate`, `ogr2ogr`, or `gdalbuildvrt` and `gdalwarp`. For a mosaic, the plugin first finds the COGs in the area of interest, as **Add as one layer** does, with the same latest date of a stack. The commands write the area to `clip.geojson` for the cut.
 
 ## Load partitioned GeoParquet
 
@@ -150,13 +154,13 @@ PMTiles layers read their tiles from the Portolan tile service at `https://tiles
 
 ## Add the files of many items as one layer
 
-For a collection whose children are all items, **Add to map** shows **Add as one layer**. The button also shows for a catalog or collection with a stac-geoparquet mirror of its items, at any depth below it. The mirror is a `collection-mirror` asset, or a `rel: items` link to a Parquet file. The plugin finds the items that intersect the area of interest and fall in the **Item dates**. From each item, it reads the COG with the `visual` role first. Else it stacks the COGs whose bands have the `eo:common_name` red, green, and blue, as a true-color image. Else it reads the first COG, and then the GeoParquet file. DuckDB copies GeoParquet items into one GeoPackage, as **Load full data** does. For COG items, the plugin builds a GDAL VRT. With a map extent or an area, the VRT clips the mosaic to it. The layer then shows only the pixels inside. The clip keeps the CRS and the pixels of the COGs. QGIS adds the VRT as one raster layer and reads only the tiles on screen.
+A collection whose children are all items has **Add as one layer**. The action also shows for a catalog or collection with a stac-geoparquet mirror of its items, at any depth below it. The mirror is a `collection-mirror` asset, or a `rel: items` link to a Parquet file. The plugin finds the items that intersect the area of interest and fall in the years of **Dates**. From each item, it reads the COG with the `visual` role first. Else it stacks the COGs whose bands have the `eo:common_name` red, green, and blue, as a true-color image. Else it reads the first COG, and then the GeoParquet file. DuckDB copies GeoParquet items into one GeoPackage, as **Load full data** does. For COG items, the plugin builds a GDAL VRT. With a map view or an area, the VRT clips the mosaic to it. The layer then shows only the pixels inside. The clip keeps the CRS and the pixels of the COGs. QGIS adds the VRT as one raster layer and reads only the tiles on screen.
 
 While GDAL opens the COGs, the bar shows the share of files opened and the time left.
 
-When the collection has a stac-geoparquet mirror, DuckDB reads the item extents and dates from it in one query. An item can hold a stac-geoparquet index of other items, such as one index for each quarter of a year. Such an index has `assets` and `links` columns. The plugin reads the columns from the file, or from the collection's `table:columns` when its `partition:glob` names the file. The plugin reads the rows of all those indexes in one DuckDB query, and their items join the mosaic. **View on map** and **Load full data** leave out an index, because its rows are not the data. Without it, or without DuckDB, the plugin reads each item document, down through the sub-catalogs. Above 500 files, the window asks first, because GDAL opens each file to build the VRT.
+When the collection has a stac-geoparquet mirror, DuckDB reads the item extents and dates from it in one query. An item can hold a stac-geoparquet index of other items, such as one index for each quarter of a year. Such an index has `assets` and `links` columns. The plugin reads the columns from the file, or from the collection's `table:columns` when its `partition:glob` names the file. The plugin reads the rows of all those indexes in one DuckDB query, and their items join the mosaic. **View on map** and **Load full data** leave out an index, because its rows are not the data. Without it, or without DuckDB, the plugin reads each item document, down through the sub-catalogs. Above 500 files, the plugin asks first, because GDAL opens each file to build the VRT.
 
-Some collections store one set of tiles at many dates, such as one world map for each year. One layer can show only one date at each place. When an item footprint repeats at different dates, **Add as one layer** keeps the latest date of that footprint in the **Item dates** range. When half of the footprints or more repeat, the message bar names that date and the number of dates. To add another year, set **From** and **To** in **Item dates** to that year. Tiles that each cover their own area, with different dates, all stay in the mosaic.
+Some collections store one set of tiles at many dates, such as one world map for each year. One layer can show only one date at each place. When an item footprint repeats at different dates, **Add as one layer** keeps the latest date of that footprint in the range of **Dates**. When half of the footprints or more repeat, the message bar names that date and the number of dates. To add another year, set both years in **Dates** to that year. Tiles that each cover their own area, with different dates, all stay in the mosaic.
 
 The tiles of one collection can use different CRSs, such as two UTM zones. GDAL leaves a file in another CRS out of a VRT. The plugin warps the files in a less common CRS to the most common CRS, so they stay in the mosaic. The VRT keeps overviews, so QGIS reads small overview tiles for a wide view.
 
@@ -168,7 +172,7 @@ Each layer that the plugin adds carries its credit in **Layer Properties > Metad
 
 The **Copyright Label** decoration under **View > Decorations** and print layouts read this credit. In a layout label, `[% array_to_string(map_credits('Map 1')) %]` shows the credit of each layer in **Map 1**. In the decoration, `[% array_to_string(array_distinct(array_filter(array_foreach(@map_layers, to_string(layer_property(@element, 'attribution'))), @element <> ''))) %]` shows the credit of each layer from the plugin.
 
-**Copy citation** at the end of **Details** copies the publisher, year, title, and URL of the dataset as text. When the collection gives its own citation in `sci:citation`, the button copies that text. When the collection does not give its publication date in `published`, the citation has no year.
+**Copy citation** in the **⋯** menu copies the publisher, year, title, and URL of the dataset as text. When the collection gives its own citation in `sci:citation`, the action copies that text. When the collection does not give its publication date in `published`, the citation has no year.
 
 Each layer also records the files it reads, in two custom properties. A script can use them to find which release of a dataset a map shows.
 
@@ -179,11 +183,11 @@ Each layer also records the files it reads, in two custom properties. A script c
 
 ## Download
 
-**Download** under **Add to map** saves the chosen node and everything below it in the area of interest, after it shows the file count and the known size. It leaves out each item whose extent lies outside the area, and each item outside the **Item dates** of a collection of items. It says how many it left out. With a map extent or an area, it saves each GeoParquet file as a GeoPackage that contains only the features in the area. The GeoPackage takes the file's name with a `.gpkg` extension.
+**Download…** in the menu of the main button saves the chosen node and everything below it in the area of interest, after it shows the file count and the known size. It leaves out each item whose extent lies outside the area, and each item outside the **Dates** of a collection of items. It says how many it left out. With a map view or an area, it saves each GeoParquet file as a GeoPackage that contains only the features in the area. The GeoPackage takes the file's name with a `.gpkg` extension.
 
-**Download selected** under **All files** saves the files you selected, whole, whatever the area.
+**Download…** next to a selection in **Files** saves the files you selected, whole, whatever the area.
 
-A partitioned GeoParquet asset downloads as each file its glob matches, which DuckDB lists first. With a map extent or an area, it downloads as one GeoPackage, named after the folder that contains the partitions.
+A partitioned GeoParquet asset downloads as each file its glob matches, which DuckDB lists first. With a map view or an area, it downloads as one GeoPackage, named after the folder that contains the partitions.
 
 The bar counts the bytes downloaded when the catalog gives the size of every file, and the files otherwise. It shows the time left.
 
@@ -193,11 +197,11 @@ The plugin saves each file in the folder you pick, at the same relative path as 
 
 The QGIS **Browser** panel has a **Portolan** entry. It lists the publishers of the registry. Open a publisher to see its catalog as a tree. When every child of a collection is an item, one entry such as **240 files** stands for all of them. Double-click it to add the files on screen as one layer. The tooltip of an entry gives its URL, which the Processing tools take.
 
-Double-click a dataset, or drag it onto the map, to add it as **View on map** does. A dataset with neither PMTiles nor a COG adds its full data for the area on screen, or its item files. When the map shows none of the dataset, the whole dataset loads. The map moves to a dataset that it does not show, or that is only a speck on it. A load of more than 1,000,000 features asks first. The QGIS status bar shows the progress. The dates, the area of interest, and the SQL of the Portolan Registry window do not apply here.
+Double-click a dataset, or drag it onto the map, to add it as **View on map** does. A dataset with neither PMTiles nor a COG adds its full data for the area on screen, or its item files. When the map shows none of the dataset, the whole dataset loads. The map moves to a dataset that it does not show, or that is only a speck on it. A load of more than 1,000,000 features asks first. The QGIS status bar shows the progress. The dates, the area of interest, and the SQL of the Portolan Registry panel do not apply here.
 
 ## Use the Processing tools
 
-The **Portolan** group of the Processing toolbox has two tools. Both work in models, in batch runs, in Python scripts, and in `qgis_process`, and the Portolan Registry window does not have to be open. **Collection URL** is the address of the `collection.json` file.
+The **Portolan** group of the Processing toolbox has two tools. Both work in models, in batch runs, in Python scripts, and in `qgis_process`, and the Portolan Registry panel does not have to be open. **Collection URL** is the address of the `collection.json` file.
 
 **Load collection** (`portolan:loadcollection`) returns a collection as one layer. **Area of interest** limits GeoParquet and the files of image tiles. QGIS reads the other formats whole. When a collection has several dates of the same tiles, the layer keeps the latest. When a collection has several files of one format, such as one for each state, the tool loads the first, and the log gives its name. In a model, turn off **Add the layer to the project** to keep the layer for the next step only. `qgis_process` drops its layers when it ends, so use this tool there inside a model that saves a file.
 
@@ -219,16 +223,16 @@ layer = processing.run(
 )["OUTPUT"]
 ```
 
-**Download collection** (`portolan:downloadcollection`) saves a collection and everything below it to **Folder**, as **Download** in the window does. Its outputs count the files that it downloaded, skipped, and could not download. The log gives the reason for each file that failed.
+**Download collection** (`portolan:downloadcollection`) saves a collection and everything below it to **Folder**, as **Download…** in the panel does. Its outputs count the files that it downloaded, skipped, and could not download. The log gives the reason for each file that failed.
 
 ## Report a problem
 
-**Report a problem ↗** at the end of **Details** opens the registry's dataset problem form on GitHub. The form arrives with the catalog ID, the STAC document and its browser page, the date of today, and the plugin and QGIS versions. Choose the kind of problem, then say what is wrong, how you found it, and why it matters. The registry then mails the person who registered the catalog. The plugin sends nothing itself. The button shows only for a catalog that has an ID in the registry.
+**Report a problem with this data ↗** in the **⋯** menu opens the registry's dataset problem form on GitHub. The form arrives with the catalog ID, the STAC document and its browser page, the date of today, and the plugin and QGIS versions. Choose the kind of problem, then say what is wrong, how you found it, and why it matters. The registry then mails the person who registered the catalog. The plugin sends nothing itself. The action shows only for a catalog that has an ID in the registry.
 
-**Report a bug** in **Web > Portolan Registry** and in the window header opens the plugin's problem form on GitHub. Its fields cover what went wrong, the steps in QGIS, and why it matters. The **Version** field arrives with the versions of the plugin, QGIS, Qt, Python, GDAL, and DuckDB, and the operating system. You need a GitHub account to submit either form.
+**Report a plugin bug** in **Web > Portolan Registry** and in the **⋯** menu opens the plugin's problem form on GitHub. Its fields cover what went wrong, the steps in QGIS, and why it matters. The **Version** field arrives with the versions of the plugin, QGIS, Qt, Python, GDAL, and DuckDB, and the operating system. You need a GitHub account to submit either form.
 
 ## Use another registry or browser
 
-The plugin reads the Portolan registry at `https://registry.portolan-sdi.org/v0.1/catalogs.json` and links to the browser at `https://browser.portolan-sdi.org/`. To point the plugin at a mirror, open **Settings > Options > Advanced**. Set `PortolanRegistry/registry_url` for the registry or `PortolanRegistry/browser_url` for the browser, then reopen the window. Set `PortolanRegistry/tile_service_url` for the tile service, then restart QGIS. An empty `PortolanRegistry/tile_service_url` turns the tile service off, and every PMTiles layer reads through the loopback server.
+The plugin reads the Portolan registry at `https://registry.portolan-sdi.org/v0.1/catalogs.json` and links to the browser at `https://browser.portolan-sdi.org/`. To point the plugin at a mirror, open **Settings > Options > Advanced**. Set `PortolanRegistry/registry_url` for the registry, `PortolanRegistry/browser_url` for the browser, or `PortolanRegistry/tile_service_url` for the tile service, then restart QGIS. An empty `PortolanRegistry/tile_service_url` turns the tile service off, and every PMTiles layer reads through the loopback server.
 
 The collection search needs a link in the registry document with `rel: "data"` and `type: "application/vnd.apache.parquet"`. The link points to a catalog index in the layout of the [incubating Portolan specification](https://github.com/portolan-sdi/portolan-spec/blob/main/specs/incubating/stac-geoparquet.md). A mirror without that link works, and its search box filters the publishers.

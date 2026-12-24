@@ -1,4 +1,4 @@
-"""The progress bar and Cancel button that the window's long tasks share.
+"""The progress strip and Cancel link that the panel's long tasks share.
 
 Only one task runs at a time. ``busy_changed`` tells the window to sync its buttons.
 """
@@ -11,11 +11,12 @@ from typing import TYPE_CHECKING, Protocol
 
 from qgis.core import Qgis
 from qgis.PyQt.QtCore import pyqtSignal, pyqtSlot
-from qgis.PyQt.QtWidgets import QFrame, QHBoxLayout, QProgressBar, QPushButton, QVBoxLayout
+from qgis.PyQt.QtWidgets import QFrame, QProgressBar, QVBoxLayout
 
 from portolan_registry_qgis.core import download
 from portolan_registry_qgis.core.i18n import _, count
 from portolan_registry_qgis.core.progress import Clock, progress_text
+from portolan_registry_qgis.gui.controls import Elide, hbox, push
 from portolan_registry_qgis.qgis_io.downloader import DownloadJob
 from portolan_registry_qgis.qgis_io.log import log
 from portolan_registry_qgis.qgis_io.network import QtExecutor, run_task
@@ -64,19 +65,20 @@ class TaskController(QFrame):
         # The time left of the task the bar shows, and what the bar says.
         self._clock = Clock()
         self._message = ""
-        self.setFrameShape(QFrame.Shape.StyledPanel)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(8, 6, 8, 6)
-        layout.setSpacing(6)
-        progress_row = QHBoxLayout()
+        layout.setContentsMargins(16, 9, 16, 9)
+        layout.setSpacing(5)
+        self.label = Elide()
         self.progress = QProgressBar()
+        self.progress.setProperty("look", "thin")
+        self.progress.setTextVisible(False)
+        self.progress.setFixedHeight(4)
         self.progress.hide()
-        self.cancel = QPushButton(_("Cancel"))
+        self.cancel = push(_("Cancel"), "link", _("Stop this task"))
         self.cancel.hide()
         self.cancel.clicked.connect(self.stop)
-        progress_row.addWidget(self.progress, 1)
-        progress_row.addWidget(self.cancel)
-        layout.addLayout(progress_row)
+        layout.addLayout(hbox(self.label, self.cancel))
+        layout.addWidget(self.progress)
         self.hide()
 
     def is_busy(self) -> bool:
@@ -196,7 +198,9 @@ class TaskController(QFrame):
             fraction = self._clock.share(fraction)
             left = self._clock.left(fraction, time.monotonic())
             self.progress.setValue(int(fraction * scale))
-        self.progress.setFormat(progress_text(message, fraction, left))
+        text = progress_text(message, fraction, left)
+        self.progress.setFormat(text)
+        self.label.setText(text)
         self.progress.show()
         self.show()
 
@@ -217,6 +221,7 @@ class TaskController(QFrame):
         self.progress.setRange(0, total)
         self.progress.setValue(done)
         self.progress.setFormat(f"{message}  (%v/%m)" if total else message)
+        self.label.setText(f"{message}  ({done}/{total})" if total else message)
         self.progress.show()
         self.show()
 

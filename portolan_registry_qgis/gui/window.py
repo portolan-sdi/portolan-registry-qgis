@@ -1,4 +1,6 @@
-"""The Portolan Registry window: the publisher list and tree, and the details pane.
+"""The Portolan Registry panel: the publishers, the tree of one publisher, and one dataset.
+
+A wide panel shows the tree and the dataset side by side. A narrow one shows one of them at a time.
 
 Background results compare the open document by identity before they show.
 """
@@ -10,19 +12,16 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from qgis.core import QgsSettings
-from qgis.PyQt.QtCore import QByteArray, QEvent, QSize, Qt, pyqtSignal
+from qgis.PyQt.QtCore import QByteArray, QEvent, QSize, Qt, QTimer, pyqtSignal
 from qgis.PyQt.QtGui import QPalette
 from qgis.PyQt.QtWidgets import (
+    QAction,
     QApplication,
-    QDialog,
-    QHBoxLayout,
+    QDockWidget,
     QLabel,
-    QPushButton,
     QSplitter,
     QStackedWidget,
-    QToolButton,
     QVBoxLayout,
-    QWidget,
 )
 
 from portolan_registry_qgis.core import parquet_query, registry
@@ -52,8 +51,10 @@ from portolan_registry_qgis.core.stac import (
     root_href,
     with_schemes,
 )
+from portolan_registry_qgis.gui import style
 from portolan_registry_qgis.gui.catalog_tree import CatalogTree
-from portolan_registry_qgis.gui.details import SETTINGS_GROUP, DetailsPanel
+from portolan_registry_qgis.gui.controls import ActionMenu, Pane, Rule, hbox, scaled, tool
+from portolan_registry_qgis.gui.details import DetailsPanel
 from portolan_registry_qgis.gui.downloads import Downloads
 from portolan_registry_qgis.gui.loading import STACK_COMMANDS, Loader, duckdb_ready
 from portolan_registry_qgis.gui.offers import DetailOffer
@@ -62,7 +63,6 @@ from portolan_registry_qgis.gui.pictures import (
     WorldMap,
     decode,
     logomark,
-    muted,
     pixmap,
 )
 from portolan_registry_qgis.gui.registry_list import RegistryList
@@ -70,7 +70,7 @@ from portolan_registry_qgis.gui.report import bug_label, open_bug_report, open_p
 from portolan_registry_qgis.gui.scope import ScopeError
 from portolan_registry_qgis.gui.tasks import TaskController
 from portolan_registry_qgis.gui.viewer import Viewer
-from portolan_registry_qgis.gui.widgets import open_url, theme_icon
+from portolan_registry_qgis.gui.widgets import EXTERNAL, open_label, open_url
 from portolan_registry_qgis.qgis_io import parquet_layer
 from portolan_registry_qgis.qgis_io.canvas import (
     CanvasError,
@@ -96,17 +96,25 @@ if TYPE_CHECKING:
 
 _LOGOMARK_SIZE = QSize(20, 20)
 _REGISTRY_PAGE, _CATALOG_PAGE = 0, 1
-# The window keeps its size, its splitter, and the open state of each
-# section in these QGIS settings, from one session to the next.
+# The screens of a narrow panel. A wide one shows the last two together.
+HOME, PUBLISHER, DATASET = "home", "publisher", "dataset"
+# A panel at least this wide shows the tree beside the dataset.
+WIDE = 640
+SIDEBAR = 300
+SEARCH_WIDTH = 280
+DOCK_WIDTH = 360
+SETTINGS_GROUP = "PortolanRegistry"
+# QGIS keeps the place of the panel. These settings keep the size of the
+# floating panel and the width of its sidebar.
 GEOMETRY_SETTING = f"{SETTINGS_GROUP}/geometry"
 SPLITTER_SETTING = f"{SETTINGS_GROUP}/splitter"
 DEFAULT_SIZE = QSize(1000, 700)
 
 
-class RegistryWindow(QDialog):
+class RegistryWindow(QDockWidget):
     """Browse the Portolan registry, add its data to the map, and download it.
 
-    The window is not modal, so the user can pan the map while it is open.
+    The panel docks beside the map or floats over it.
     """
 
     # Emits True when the window shows and False when it hides.
@@ -122,8 +130,6 @@ class RegistryWindow(QDialog):
         super().__init__(iface.mainWindow())
         self.setWindowTitle("Portolan Registry")
         self.setObjectName("PortolanRegistryWindow")
-        self.setModal(False)
-        self.resize(DEFAULT_SIZE)
         self._iface = iface
         self._registry_url = registry_url
         self._browser_base = browser_base
@@ -146,10 +152,8 @@ class RegistryWindow(QDialog):
         self.messages = Messages(iface)
         self._documents = DocumentCache()
         self.tasks = TaskController(self.messages, self)
-        self.registry_list = RegistryList(
-            iface, self.images, self.world, self.messages, self.browser_link
-        )
-        self.catalog_tree = CatalogTree(self.world, self.images, self._documents)
+        self.registry_list = RegistryList(iface, self.world, self.messages, self.browser_link)
+        self.catalog_tree = CatalogTree(self.world, self._documents)
         self.details = DetailsPanel(
             iface, self.images, self.world, self._documents, lambda: self._document
         )
@@ -178,138 +182,265 @@ class RegistryWindow(QDialog):
     # ---------- layout ----------
 
     def _build(self) -> None:
+        self._screen = HOME
+        self._narrow: bool | None = None
+        # Whether the last announcement said that the panel shows.
+        self._announced = False
+        self.body = Pane()
+        self.body.setMinimumWidth(300)
         self.pages = QStackedWidget()
-        self.pages.addWidget(self.registry_list)
-        self.pages.addWidget(self.catalog_tree)
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
         self.splitter.setChildrenCollapsible(False)
-        self.splitter.addWidget(self.pages)
+        self.splitter.setHandleWidth(1)
+        self.splitter.addWidget(self.catalog_tree)
         self.splitter.addWidget(self.details)
-        self.splitter.setStretchFactor(0, 2)
-        self.splitter.setStretchFactor(1, 3)
-        self.splitter.setSizes([400, 600])
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(0)
-        layout.addWidget(self._header())
-        layout.addWidget(self.splitter, 1)
-        layout.addWidget(self.tasks)
-        # In a dialog, a push button with focus becomes the default, and an
-        # Enter that the tree or the search box passes on would click it.
-        for button in self.findChildren(QPushButton):
-            button.setAutoDefault(False)
-            button.setDefault(False)
+        self.splitter.setStretchFactor(0, 0)
+        self.splitter.setStretchFactor(1, 1)
+        self.splitter.setSizes([SIDEBAR, DEFAULT_SIZE.width() - SIDEBAR])
+        self.pages.addWidget(self.registry_list)
+        self.pages.addWidget(self.splitter)
+        self._column = QVBoxLayout(self.body)
+        self._column.setContentsMargins(0, 0, 0, 0)
+        self._column.setSpacing(0)
+        self._column.addWidget(self._top_bar())
+        self._column.addWidget(Rule())
+        self._column.addWidget(self.pages, 1)
+        self._column.addWidget(self.tasks)
+        self.setWidget(self.body)
+        self._show_theme()
         self._connect()
+        self._lay_out()
         self._sync_buttons()
 
-    def _header(self) -> QWidget:
-        header = QWidget()
-        layout = QHBoxLayout(header)
-        layout.setContentsMargins(10, 8, 8, 8)
-        layout.setSpacing(8)
+    def _top_bar(self) -> Pane:
+        bar = Pane()
         self.logo = QLabel()
         self.logo.setFixedSize(_LOGOMARK_SIZE)
-        layout.addWidget(self.logo)
-        name = QLabel("Portolan")  # i18n: skip
-        font = name.font()
-        font.setBold(True)
-        font.setPointSizeF(font.pointSizeF() * 1.15)
-        name.setFont(font)
-        layout.addWidget(name)
-        self.tagline = QLabel(_("Open data registry"))
-        layout.addWidget(self.tagline)
-        layout.addStretch(1)
-        self.report_bug = QToolButton()
-        self.report_bug.setText(bug_label())
-        self.report_bug.setAutoRaise(True)
-        self.report_bug.setToolTip(_("Tell the plugin maintainers about a fault, on GitHub"))
-        layout.addWidget(self.report_bug)
-        self.refresh = QToolButton()
-        self.refresh.setIcon(theme_icon("mActionRefresh"))
-        self.refresh.setAutoRaise(True)
-        self.refresh.setToolTip(_("Read the registry again"))
-        layout.addWidget(self.refresh)
-        self._show_logomark()
-        return header
+        self.back = tool("")
+        self.more = tool("\u22ef", tip=_("More"))
+        self.more.setAccessibleName(_("More"))
+        self.more.setFont(scaled(self.font(), 1.25))
+        self.search = self.registry_list.search
+        self._top = hbox(self.logo, self.back, None, self.search, self.more)
+        self._top.setContentsMargins(12, 9, 10, 9)
+        bar.setLayout(self._top)
+        self._more_actions()
+        return bar
 
-    def _show_logomark(self) -> None:
-        """Show the logomark that suits the theme, and mute the tagline."""
+    def _more_actions(self) -> None:
+        """Build the menu of the actions on the open dataset and on the panel."""
+
+        def action(text: str, tip: str) -> QAction:
+            made = QAction(text, self)
+            made.setToolTip(tip)
+            return made
+
+        self.zoom = action(
+            _("Zoom to this dataset"), _("Zoom the map to the extent of this dataset")
+        )
+        self.open_browser = action(
+            open_label(), _("See every file and all metadata of this dataset")
+        )
+        self.cite = action(
+            _("Copy citation"),
+            _("Copy the publisher, year, title, and link of this dataset as text, to cite it"),
+        )
+        self.report = action(
+            # Translators: {arrow} is an arrow that marks a link that leaves QGIS.
+            _("Report a problem with this data {arrow}").format(arrow=EXTERNAL),
+            _("Tell the publisher about wrong or broken data in this dataset, on GitHub"),
+        )
+        self.refresh = action(_("Refresh the registry"), _("Read the registry again"))
+        self.report_bug = action(
+            f"{bug_label()} {EXTERNAL}",
+            _("Tell the plugin maintainers about a fault, on GitHub"),
+        )
+        self.menu = ActionMenu(self.body, 290)
+        self.menu.add_group(self.zoom, self.open_browser, self.cite, self.report)
+        self.menu.add_group(self.refresh, self.report_bug)
+
+    def _show_theme(self) -> None:
+        """Give the panel the style sheet and the logomark that suit the theme."""
         palette = self.palette()
+        sheet = style.sheet(palette)
+        if sheet != self.body.styleSheet():
+            self.body.setStyleSheet(sheet)
         path = logomark(palette)
         self.logomark_file = path
         picture = decode(path.read_bytes())
         if picture is not None:
             text = palette.color(QPalette.ColorRole.Text)
             self.logo.setPixmap(pixmap(picture, _LOGOMARK_SIZE, text, self.devicePixelRatioF()))
-        self.tagline.setStyleSheet(f"color: {muted(palette).name()};")
 
     def changeEvent(self, event: Any) -> None:
-        """Show the logomark again when the theme changes."""
+        """Follow the theme when it changes."""
         super().changeEvent(event)
-        if event.type() == QEvent.Type.PaletteChange and hasattr(self, "tagline"):
-            self._show_logomark()
+        if event.type() == QEvent.Type.PaletteChange and hasattr(self, "logo"):
+            self._show_theme()
+
+    def eventFilter(self, watched: Any, event: Any) -> bool:
+        """Lay the panel out again when its width changes."""
+        if watched is self.body and event.type() == QEvent.Type.Resize:
+            self._lay_out()
+        return bool(super().eventFilter(watched, event))
+
+    def _lay_out(self) -> None:
+        """Show one screen or two, for the width of the panel."""
+        narrow = self.body.width() < WIDE
+        if narrow == self._narrow:
+            return
+        self._narrow = narrow
+        for part in (self.registry_list, self.catalog_tree, self.details):
+            part.set_narrow(narrow=narrow)
+        self._show_screen(self._screen)
+
+    @property
+    def screen_name(self) -> str:
+        """Return the screen that shows: ``HOME``, ``PUBLISHER``, or ``DATASET``."""
+        return self._screen
+
+    def _show_screen(self, screen: str) -> None:
+        """Show ``screen``. A wide panel shows the publisher and the dataset together."""
+        self._screen = screen
+        home, narrow = screen == HOME, bool(self._narrow)
+        self.pages.setCurrentIndex(_REGISTRY_PAGE if home else _CATALOG_PAGE)
+        self.catalog_tree.setVisible(not narrow or screen == PUBLISHER)
+        self.details.setVisible(not narrow or screen == DATASET)
+        self.logo.setVisible(home)
+        self.back.setVisible(not home)
+        self.search.setVisible(home or not narrow)
+        self.search.setMinimumWidth(0 if home else SEARCH_WIDTH)
+        self.search.setMaximumWidth(16777215 if home else SEARCH_WIDTH)
+        # The space between the back button and the search box closes on the home screen.
+        self._top.setStretch(2, 0 if home else 1)
+        self._top.setStretch(3, 1 if home else 0)
+        self._name_back()
+        if not home:
+            # Else the focus goes to the next button, which draws a ring.
+            shown = self.details if narrow and screen == DATASET else self.catalog_tree.tree
+            shown.setFocus()
+        # The progress of a task stays in reach on every screen.
+        below = not home and (not narrow or screen == DATASET) and self._document is not None
+        (self.details.bar.slot if below else self._column).addWidget(self.tasks)
+        self._sync_menu()
+
+    def _name_back(self) -> None:
+        entry = self._catalog
+        if self._narrow and self._screen == DATASET and entry is not None:
+            name, tip = entry.title, _("Back to the datasets of this publisher")
+        elif self.registry_list.searching:
+            name, tip = _("Search results"), _("Back to the search results")
+        else:
+            name, tip = _("Publishers"), _("Back to the publishers")
+        room = 24 if self._narrow else 40
+        width = room * self.fontMetrics().averageCharWidth()
+        name = self.fontMetrics().elidedText(name, style.ELIDE, width)
+        self.back.setText(f"\u2039  {name}")
+        self.back.setToolTip(tip)
+
+    def _go_back(self) -> None:
+        self._show_screen(PUBLISHER if self._narrow and self._screen == DATASET else HOME)
+
+    def _sync_menu(self) -> None:
+        """Show the menu entries that act on what the panel shows."""
+        document, entry = self._document, self._catalog
+        inside = self._screen != HOME
+        link = self.browser_link(self._browser_target()) if inside else None
+        self.zoom.setVisible(inside and document is not None)
+        self.zoom.setEnabled(self._extent() is not None)
+        self.open_browser.setVisible(link is not None)
+        self.cite.setVisible(inside and document is not None and document.kind != "catalog")
+        # The form needs the registry ID of the publisher.
+        self.report.setVisible(
+            inside and document is not None and entry is not None and entry.registered
+        )
 
     def _restore_layout(self) -> None:
-        """Restore the size and splitter that the window had when it last hid."""
-        settings = QgsSettings()
-        geometry = settings.value(GEOMETRY_SETTING)
-        if isinstance(geometry, QByteArray) and not geometry.isEmpty():
-            self.restoreGeometry(geometry)
-        splitter = settings.value(SPLITTER_SETTING)
+        """Restore the width that the sidebar had when the panel last hid."""
+        splitter = QgsSettings().value(SPLITTER_SETTING)
         if isinstance(splitter, QByteArray) and not splitter.isEmpty():
             self.splitter.restoreState(splitter)
+            self.splitter.setHandleWidth(1)
 
     def _save_layout(self) -> None:
         settings = QgsSettings()
-        settings.setValue(GEOMETRY_SETTING, self.saveGeometry())
-        settings.setValue(SPLITTER_SETTING, self.splitter.saveState())
+        if self.isFloating():
+            settings.setValue(GEOMETRY_SETTING, self.size())
+        if not self._narrow and self._screen != HOME:
+            settings.setValue(SPLITTER_SETTING, self.splitter.saveState())
+
+    def _floated(self, floating: bool) -> None:  # noqa: FBT001 - the topLevelChanged(bool) signal gives the value by position
+        """Give the floating panel its last size, unless the user drags it now."""
+        if not floating or QApplication.mouseButtons() != Qt.MouseButton.NoButton:
+            return
+        size = QgsSettings().value(GEOMETRY_SETTING)
+        self.resize(size if isinstance(size, QSize) and not size.isEmpty() else DEFAULT_SIZE)
 
     def _connect(self) -> None:
-        self.refresh.clicked.connect(self.reload)
-        self.report_bug.clicked.connect(open_bug_report)
-        self.registry_list.catalog_chosen.connect(self._catalog_chosen)
+        self.body.installEventFilter(self)
+        self.topLevelChanged.connect(self._floated)
+        self.refresh.triggered.connect(self._refresh)
+        self.report_bug.triggered.connect(open_bug_report)
+        self.more.clicked.connect(lambda: self.menu.open_at(self.more))
+        self.back.clicked.connect(self._go_back)
+        self.search.textEdited.connect(self._searched)
+        self.search.returnPressed.connect(self._searched)
+        self.registry_list.catalog_chosen.connect(self._publisher_chosen)
         self.registry_list.collection_chosen.connect(self._collection_chosen)
         self.registry_list.dates_changed.connect(self._dates_changed)
-        self.catalog_tree.back.clicked.connect(lambda: self.pages.setCurrentIndex(_REGISTRY_PAGE))
-        self.catalog_tree.header.clicked.connect(self._show_catalog_details)
+        self.catalog_tree.header.clicked.connect(self._open_catalog_details)
         self.catalog_tree.node_chosen.connect(self._choose)
+        self.catalog_tree.node_opened.connect(lambda: self._show_screen(DATASET))
         self.tasks.busy_changed.connect(self._sync_buttons)
         details = self.details
         details.state_changed.connect(self._sync_buttons)
         details.assets.itemDoubleClicked.connect(lambda *_args: self._add_selected())
         details.add.clicked.connect(self._add_selected)
-        details.zoom.clicked.connect(self._zoom)
-        details.download_selected.triggered.connect(self._download_selected)
-        details.download_all.triggered.connect(self.start_download)
-        details.view_button.clicked.connect(self._view_on_map)
-        details.load_button.clicked.connect(self._load_full_data)
-        details.mosaic_button.clicked.connect(self.add_mosaic)
-        details.open_browser.clicked.connect(self._open_in_browser)
-        details.report.clicked.connect(self._report_problem)
-        details.cite.clicked.connect(self._copy_citation)
+        self.zoom.triggered.connect(self._zoom)
+        details.download_files.clicked.connect(self._download_selected)
+        details.bar.download.triggered.connect(self.start_download)
+        details.bar.view.triggered.connect(self._view_on_map)
+        details.bar.load.triggered.connect(self._load_full_data)
+        details.bar.mosaic.triggered.connect(self.add_mosaic)
+        self.open_browser.triggered.connect(self._open_in_browser)
+        self.report.triggered.connect(self._report_problem)
+        self.cite.triggered.connect(self._copy_citation)
         details.favorite_clicked.connect(self._toggle_favorite)
         details.dates_changed.connect(self._dates_changed)
         details.sql_tab.files_needed.connect(self._list_sql_files)
         self._iface.mapCanvas().extentsChanged.connect(self._map_moved)
-        details.copy_view_gdal.triggered.connect(self._copy_view_command)
-        details.copy_load_gdal.triggered.connect(self._copy_load_command)
-        details.copy_mosaic_gdal.triggered.connect(self._copy_mosaic_commands)
+        details.bar.copy_view_gdal.triggered.connect(self._copy_view_command)
+        details.bar.copy_load_gdal.triggered.connect(self._copy_load_command)
+        details.bar.copy_mosaic_gdal.triggered.connect(self._copy_mosaic_commands)
 
     def showEvent(self, event: Any) -> None:
-        """Report that the window shows."""
+        """Report that the panel shows."""
         super().showEvent(event)
-        self.visibility_changed.emit(True)
+        self._announce()
 
     def hideEvent(self, event: Any) -> None:
-        """Save the window's layout, and report that the window hides.
+        """Save the layout, and report that the panel hides, unless it only changes its place.
 
-        The drawn area leaves the canvas, and the map tool that was active
-        before the drawing comes back.
+        A dock hides and shows again while it moves between the edge and the float.
         """
         self._save_layout()
-        self.details.scope_picker.clear()
         super().hideEvent(event)
-        self.visibility_changed.emit(False)
+        QTimer.singleShot(0, self._announce)
+
+    def _announce(self) -> None:
+        """Emit ``visibility_changed`` after a change.
+
+        On a close, the drawn area leaves the canvas, and the map tool that
+        was active before the drawing comes back.
+        """
+        shows = not self.isHidden()
+        if shows == self._announced:
+            return
+        self._announced = shows
+        if not shows:
+            self.details.scope_picker.clear()
+            self.details.query_window.hide()
+        self.visibility_changed.emit(shows)
 
     def share_offer(self, offer: DetailOffer) -> None:
         """Continue ``offer``, which the Browser panel made, and answer it here from now on."""
@@ -330,10 +461,27 @@ class RegistryWindow(QDialog):
         """Read the registry and list its catalogs."""
         self.registry_list.reload(self._registry_url)
 
+    def _refresh(self) -> None:
+        self._show_screen(HOME)
+        self.reload()
+
+    def _searched(self) -> None:
+        """Show the results of a search that starts beside a dataset."""
+        if self._screen != HOME:
+            self._show_screen(HOME)
+            self.search.setFocus()
+
     # ---------- the open publisher and document ----------
 
+    def _publisher_chosen(self, entry: CatalogEntry) -> None:
+        self._catalog_chosen(entry)
+        self._show_screen(PUBLISHER)
+
+    def _open_catalog_details(self) -> None:
+        self._show_catalog_details()
+        self._show_screen(DATASET)
+
     def _catalog_chosen(self, entry: CatalogEntry) -> None:
-        self.pages.setCurrentIndex(_CATALOG_PAGE)
         if entry is self._catalog:
             return
         self._catalog = entry
@@ -362,6 +510,7 @@ class RegistryWindow(QDialog):
             entry = registry.unregistered(target.catalog_href, title)
         self._target = target
         self._catalog_chosen(entry)
+        self._show_screen(DATASET)
 
         def revealed(found: bool) -> None:  # noqa: FBT001 - the tree passes one flag
             if self._catalog is not entry or found:
@@ -422,7 +571,8 @@ class RegistryWindow(QDialog):
         """Show the document at ``href`` once it is read."""
         self._document = None
         self._collection = None
-        self.details.show_reading(title, self.browser_link(self._browser_target()))
+        self.details.show_reading(title)
+        self.catalog_tree.mark_header(chosen=item is None)
         self._sync_buttons()
         tree = self.catalog_tree.tree
 
@@ -461,7 +611,10 @@ class RegistryWindow(QDialog):
         self._document = document
         self._loader.dates = self._dates if has_item_files(document) else None
         self.details.show_document(
-            document, self._catalog, self.browser_link(document.href), probing=probing
+            document,
+            self._catalog,
+            self.dataset(document).credit.makers,
+            probing=probing,
         )
         bookmark = self._bookmark(document)
         self.details.show_favorite(
@@ -471,6 +624,7 @@ class RegistryWindow(QDialog):
         if bookmark is not None:
             self.registry_list.remember(bookmark)
         self._sync_buttons()
+        self._show_screen(self._screen)
 
     def known_kinds(self, document: Document) -> dict[str, ParquetKind]:
         """Return the kind of each GeoParquet file of ``document`` that the window read."""
@@ -546,9 +700,8 @@ class RegistryWindow(QDialog):
         return document_extent(document, self._catalog) if document is not None else None
 
     def _sync_buttons(self) -> None:
-        self.details.sync_buttons(
-            self._document, zoomable=self._extent() is not None, busy=self.tasks.is_busy()
-        )
+        self.details.sync_buttons(self._document, busy=self.tasks.is_busy())
+        self._sync_menu()
 
     # ---------- actions ----------
 
@@ -576,7 +729,7 @@ class RegistryWindow(QDialog):
         return replace(dataset, credit=credit_of(item, dataset.document, entry))
 
     def _add_file(self, dataset: Dataset, asset: Asset, *, whole: bool = False) -> None:
-        """Add one file. ``whole`` skips the area, as the All files buttons do."""
+        """Add one file. ``whole`` skips the area, as the buttons of Files do."""
         if asset.format == "parquet":
             self._add_parquet(dataset, asset, whole=whole)
         else:
@@ -681,10 +834,10 @@ class RegistryWindow(QDialog):
         # A table downloads whole. The open document marks the kinds the window read.
         self._downloads.download_all(document, self._root_url(document), wanted, limits)
 
-    # ---------- SQL tab ----------
+    # ---------- rows and columns ----------
 
     def _list_sql_files(self, asset: Asset) -> None:
-        """List the files of the items in the area, for the SQL tab's query of ``asset``."""
+        """List the files of the items in the area, for the query of ``asset``."""
         document = self._document
         if document is None or self.tasks.refuse_when_busy():
             return
@@ -697,7 +850,7 @@ class RegistryWindow(QDialog):
             if self._document is None or self._document.href != document.href:
                 return
             if hrefs is not None and self._quiet_scope() != scoped[0]:
-                # The area changed during the search, so the tab asks for the new files.
+                # The area changed during the search, so the window asks for the new files.
                 self.details.sql_tab.scope_changed()
                 return
             self.details.sql_tab.set_item_files(asset, hrefs)

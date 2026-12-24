@@ -271,46 +271,24 @@ def test_gsd_label(meters, expected):
     assert items.gsd_label(meters) == expected
 
 
-def test_row_text_joins_the_date_the_name_and_the_gsd():
+def test_row_detail_joins_the_date_and_the_gsd():
     moment = datetime(2024, 5, 12, tzinfo=UTC)
-    assert items.row_text(_entry("North", moment, moment, 0.05)) == "2024-05-12 · North · 5 cm"
-    assert items.row_text(_entry("Plain")) == "Plain"
+    assert items.row_detail(_entry("North", moment, moment, 0.05)) == "2024-05-12, 5 cm"
+    assert items.row_detail(_entry("Plain")) == ""
 
 
-@pytest.mark.parametrize(
-    ("area", "years", "expected"),
-    [
-        (None, None, "19,336 items"),
-        ("the map extent", None, "37 items in the map extent, of 19,336"),
-        (None, "2020-2026", "37 items from 2020-2026, of 19,336"),
-        ("the drawn area", "2020", "37 items in the drawn area from 2020, of 19,336"),
-    ],
-)
-def test_heading_names_the_filter_and_the_total(area, years, expected):
+def test_count_text_gives_the_matches_and_the_total():
     found = ItemList(tuple(_entry(str(i)) for i in range(37)), 37, 19336)
-    assert items.heading(found, area, years) == expected
+    assert items.count_text(found) == "37 of 19,336"
+    assert items.limit_note(found) == ""
 
 
-def test_heading_of_one_item_and_of_a_capped_list():
-    one = ItemList((_entry("a"),), 1, 1)
-    assert items.heading(one, None, None) == "1 item"
-    assert items.heading(one, "the map extent", None) == "1 item in the map extent, of 1"
+def test_limit_note_says_why_the_list_is_short():
     capped = ItemList((_entry("a"), _entry("b")), 12000, 19336)
     assert capped.capped
-    assert items.heading(capped, "the map extent", None) == (
-        "12,000 items in the map extent, of 19,336. The list shows the newest 2."
-    )
-    # A paged list has no listed items yet, so it gives the count only.
-    assert items.heading(ItemList((), 2, 2), None, None) == "2 items"
-
-
-def test_heading_says_when_the_walk_stopped_at_its_limit():
-    stopped = ItemList((_entry("a"),), 1, 4950, stopped_after=5000)
-    assert items.heading(stopped, None, None) == (
-        "4,950 items. The plugin stopped after 5,000 documents. The collection can hold more items."
-    )
+    assert items.limit_note(capped) == "The list shows the newest 2."
+    assert items.limit_note(ItemList((), 2, 2)) == ""
+    stopped = "The plugin stopped after 5,000 documents. The collection can hold more items."
+    assert items.limit_note(ItemList((_entry("a"),), 1, 4950, stopped_after=5000)) == stopped
     both = ItemList((_entry("a"),), 3, 4950, stopped_after=5000)
-    assert items.heading(both, "the map extent", None) == (
-        "3 items in the map extent, of 4,950. The list shows the newest 1. "
-        "The plugin stopped after 5,000 documents. The collection can hold more items."
-    )
+    assert items.limit_note(both) == f"The list shows the newest 1. {stopped}"

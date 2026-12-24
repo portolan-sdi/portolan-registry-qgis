@@ -20,7 +20,7 @@ METADATA = Path(__file__).parents[1] / "metadata.txt"  # i18n: skip
 
 def bug_label() -> str:
     """Return the text of the action that opens the plugin problem form."""
-    return _("Report a bug")
+    return _("Report a plugin bug")
 
 
 def versions() -> Versions:

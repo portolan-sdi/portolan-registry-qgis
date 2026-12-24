@@ -13,7 +13,7 @@ from portolan_registry_qgis.qgis_io import mosaic
 from portolan_registry_qgis.qgis_io.documents import DocumentCache
 
 from .conftest import wait_for
-from .test_gui import open_item_files, rows
+from .test_gui import add_whole_mosaic, open_item_files, rows
 
 
 def open_search(iface, server, catalog, name="search-registry.json"):
@@ -61,7 +61,8 @@ def test_typed_text_lists_collections_and_opens_one_in_its_tree(iface, server, c
     assert listed.shown.text() == "2 collections in 1 publisher"
     # The title of the catalog matches too.
     assert search(window, "search catalog") == ["Edifici particellari", "Edifici scomparsi"]
-    assert search(window, "nothing like this") == ["No collection matches these filters."]
+    assert search(window, "nothing like this") == []
+    assert listed.message.text.text() == "No collection matches these filters."
     search(window, "edifici")
     click(listed.catalogs, "Edifici particellari")
     wait_for(lambda: window.details.title.text() == "Edifici particellari")
@@ -117,23 +118,24 @@ def test_dates_filter_the_collections(iface, server, catalog):
     wait_for(lambda: listed.index is not None)
     search(window, "edifici")
     listed.dates_button.start.setValue(2025)
-    assert listed.dates_button.text() == f"Dates: 2025{DASH}"
+    assert listed.dates_button.text().startswith(f"Dates: 2025{DASH}")
     # The collection with no dates stays.
     assert rows(listed.catalogs) == ["Edifici scomparsi"]
     listed.dates_button.keep_undated.setChecked(False)
-    assert rows(listed.catalogs) == ["No collection matches these filters."]
+    assert rows(listed.catalogs) == []
+    assert listed.message.title.text() == "No matches"
     # A range alone lists collections, with no text.
     listed.dates_button.start.setValue(2020)
     assert search(window, "") == ["Edifici particellari"]
     listed.dates_button.clear.click()
-    assert listed.dates_button.text() == "Dates…"
+    assert listed.dates_button.text().startswith("Dates  ")
     assert rows(listed.catalogs) == ["Search catalog"]
     window.disconnect_canvas()
 
 
 def test_columns_show_before_a_load(iface, server, catalog):
     window = open_buildings(iface, server, catalog)
-    assert not window.details.columns_box.isHidden()
+    assert window.details.tabs.is_shown("columns")
     text = window.details.columns.text()
     assert "year_built" in text
     assert "The year of construction" in text
@@ -153,29 +155,20 @@ def test_favorites_and_recent_survive_a_new_window(iface, server, catalog):
 
     again = open_search(iface, server, catalog)
     listed = again.registry_list
-    assert rows(listed.catalogs) == [
-        "Favorites (1)",
-        "Edifici particellari",
-        "Recent (1)",
-        "Search catalog",
-    ]
-    # A click on a heading opens or closes its section.
-    click(listed.catalogs, "Recent (1)")
-    assert rows(listed.catalogs) == [
-        "Favorites (1)",
-        "Edifici particellari",
-        "Recent (1)",
-        "Edifici particellari",
-        "Search catalog",
-    ]
-    click(listed.catalogs, "Favorites (1)")
-    assert rows(listed.catalogs)[:2] == ["Favorites (1)", "Recent (1)"]
+    assert rows(listed.catalogs) == ["Search catalog"]
+    for key in ("favorites", "recent"):
+        listed.tabs.choose(key)
+        assert rows(listed.catalogs) == ["Edifici particellari"]
+    # The map view filters the publishers, not what the user saved.
+    assert listed.in_extent.isHidden()
     click(listed.catalogs, "Edifici particellari")
     wait_for(lambda: again.document is not None and again.document.id == "buildings")
     assert again.catalog_tree.tree.currentItem().text(0) == "Edifici"
     assert again.details.favorite.text() == "★"
     again.details.favorite.click()
     assert listed.favorites == []
+    listed.tabs.choose("favorites")
+    assert listed.message.title.text() == "No favorites yet"
     again.disconnect_canvas()
 
 
@@ -207,7 +200,8 @@ def test_a_broken_index_keeps_the_publisher_filter(iface, server, catalog, name,
     assert listed.index is None
     assert listed.dates_button.isHidden()
     assert search(window, "search") == ["Search catalog"]
-    assert search(window, "edifici") == ["No publisher matches these filters."]
+    assert search(window, "edifici") == []
+    assert listed.message.text.text() == "No publisher matches these filters."
     # Retry reads the file again, and says so while it reads.
     listed.note.linkActivated.emit("retry")
     wait_for(lambda: "not available" in listed.note.text())
@@ -234,15 +228,12 @@ def open_tile_items(iface, server, catalog):
 def test_item_dates_filter_the_item_rows_and_the_mosaic(iface, server, catalog):
     window = open_tile_items(iface, server, catalog)
     details = window.details
-    assert not details.dates_row.isHidden()
+    assert not details.item_dates.isHidden()
     # Item b is from 2020 and item a from 2026.
     details.item_dates.start.setValue(2025)
     wait_for(lambda: details.assets.topLevelItemCount() == 1)
-    assert window.registry_list.dates_button.text() == f"Dates: 2025{DASH}"
-    details.scope_picker.choose(EVERYTHING)
-    details.mosaic_button.click()
-    wait_for(lambda: len(QgsProject.instance().mapLayers()) == 1, timeout=60)
-    (layer,) = QgsProject.instance().mapLayers().values()
+    assert window.registry_list.dates_button.text().startswith(f"Dates: 2025{DASH}")
+    layer = add_whole_mosaic(details)
     assert mosaic.sources(layer) == [f"{catalog['base']}/tiles/a/a.tif"]
     QgsProject.instance().removeAllMapLayers()
     details.item_dates.clear.click()
@@ -256,7 +247,7 @@ def test_the_walk_keeps_the_items_in_the_dates(iface, server, catalog, monkeypat
     monkeypatch.setattr(parquet_query, "duckdb_status", lambda: (False, None))
     window.details.item_dates.end.setValue(2021)
     window.details.scope_picker.choose(EVERYTHING)
-    window.details.mosaic_button.click()
+    window.details.bar.mosaic.trigger()
     wait_for(lambda: len(QgsProject.instance().mapLayers()) == 1, timeout=60)
     (layer,) = QgsProject.instance().mapLayers().values()
     assert mosaic.sources(layer) == [f"{catalog['base']}/tiles/b/b.tif"]

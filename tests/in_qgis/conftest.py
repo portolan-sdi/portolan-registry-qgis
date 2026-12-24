@@ -246,6 +246,13 @@ class FakeIface:
     def messageBar(self):
         return self.bar
 
+    def addDockWidget(self, area, dock):
+        self.window.addDockWidget(area, dock)
+        dock.show()
+
+    def removeDockWidget(self, dock):
+        self.window.removeDockWidget(dock)
+
     def registerCustomDropHandler(self, handler):
         self.drop_handlers.append(handler)
 

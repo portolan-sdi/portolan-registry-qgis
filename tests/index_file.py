@@ -23,6 +23,7 @@ _COLUMNS = (
     ("original", "VARCHAR"),
     ("title", "VARCHAR"),
     ("keywords", "VARCHAR[]"),
+    ("producers", "VARCHAR[]"),
 )
 
 
@@ -41,6 +42,7 @@ class Entry:
     description: str = ""
     license: str | None = "CC-BY-4.0"
     type: str = "Collection"
+    producers: tuple[str, ...] | None = None
     extra: dict[str, Any] = field(default_factory=dict)
 
     def values(self) -> list[object]:
@@ -62,6 +64,7 @@ class Entry:
             json.dumps({"type": self.type, "id": self.id, **self.extra}),
             self.title,
             None if self.keywords is None else list(self.keywords),
+            None if self.producers is None else list(self.producers),
         ]
 
 

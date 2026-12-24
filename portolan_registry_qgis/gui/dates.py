@@ -4,20 +4,13 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from qgis.PyQt.QtCore import pyqtSignal
-from qgis.PyQt.QtWidgets import (
-    QCheckBox,
-    QFormLayout,
-    QMenu,
-    QPushButton,
-    QSpinBox,
-    QToolButton,
-    QWidget,
-    QWidgetAction,
-)
+from qgis.PyQt.QtCore import Qt, pyqtSignal
+from qgis.PyQt.QtWidgets import QCheckBox, QSpinBox, QToolButton, QWidget
 
 from portolan_registry_qgis.core.dates import DateRange
 from portolan_registry_qgis.core.i18n import _
+from portolan_registry_qgis.gui import style
+from portolan_registry_qgis.gui.controls import ARROW, Popover, hbox, push, quiet
 
 # The first year that the boxes offer. The year before it reads "Any".
 FIRST_YEAR = 1800
@@ -38,7 +31,7 @@ def _year(box: QSpinBox) -> int | None:
 
 
 class DatesButton(QToolButton):
-    """A button that opens From, To, and "Keep undated data", and shows the range.
+    """A button that opens a range of years, and shows it.
 
     ``changed`` emits the new ``DateRange``, or None when the range keeps everything.
     """
@@ -47,35 +40,29 @@ class DatesButton(QToolButton):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.setProperty("look", "chip")
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.setToolTip(
             _(
                 "Show only data from these years. Data that gives no dates stays, "
-                "unless you clear Keep undated data."
+                "unless you clear Include data without dates."
             )
         )
-        menu = QMenu(self)
-        panel = QWidget(menu)
-        form = QFormLayout(panel)
+        self.popover = Popover(self)
         self.start = _year_box()
         self.start.setToolTip(_("The first year to show"))
         self.end = _year_box()
         self.end.setToolTip(_("The last year to show"))
-        self.keep_undated = QCheckBox(_("Keep undated data"))
+        self.keep_undated = QCheckBox(_("Include data without dates"))
         self.keep_undated.setChecked(True)
         self.keep_undated.setToolTip(_("Also show data that gives no dates"))
-        self.clear = QPushButton(_("Clear"))
-        self.clear.setToolTip(_("Show data from every year"))
-        # Translators: The first year of a range of years.
-        form.addRow(_("From"), self.start)
-        # Translators: The last year of a range of years.
-        form.addRow(_("To"), self.end)
-        form.addRow(self.keep_undated)
-        form.addRow(self.clear)
-        action = QWidgetAction(menu)
-        action.setDefaultWidget(panel)
-        menu.addAction(action)
-        self.setMenu(menu)
+        self.clear = push(_("Clear"), "link", _("Show data from every year"))
+        # Translators: The word between the first and the last year of a range of years.
+        years = hbox(self.start, quiet(_("to")), self.end, None)
+        self.popover.content.addLayout(years)
+        self.popover.content.addWidget(self.keep_undated)
+        self.popover.content.addLayout(hbox(None, self.clear))
+        self.clicked.connect(lambda: self.popover.open_at(self))
         self._quiet = False
         self.start.valueChanged.connect(self._edited)
         self.end.valueChanged.connect(self._edited)
@@ -117,10 +104,14 @@ class DatesButton(QToolButton):
 
     def _show_label(self) -> None:
         dates = self.dates()
+        style.set_look(self, "chip" if dates is None else "chip-on")
+        self.clear.setEnabled(dates is not None)
         if dates is None:
             # Translators: A button that opens a choice of years.
-            self.setText(_("Dates…"))
+            text = _("Dates")
+            self.setText(f"{text}  {ARROW}")
             return
         label = dates.label() or _("dated only")
         # Translators: A button that shows the chosen years, such as "Dates: 2020-2024".
-        self.setText(_("Dates: {range}").format(range=label))
+        text = _("Dates: {range}").format(range=label)
+        self.setText(f"{text}  {ARROW}")

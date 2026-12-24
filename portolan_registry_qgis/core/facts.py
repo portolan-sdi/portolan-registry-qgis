@@ -1,6 +1,6 @@
-"""Write the facts of a document as the HTML table of the Details section.
+"""Write the facts of a document as rows of a label and an HTML value.
 
-Each fact is one row. A row leaves out what is not known.
+Unknown facts give no row.
 """
 
 from __future__ import annotations
@@ -9,13 +9,12 @@ import html
 from typing import TYPE_CHECKING
 
 from portolan_registry_qgis.core.format import human_size, license_name, link_label
-from portolan_registry_qgis.core.i18n import N_, _
+from portolan_registry_qgis.core.i18n import _, ngettext, number
+from portolan_registry_qgis.core.style import archive_urls
 
 if TYPE_CHECKING:
     from portolan_registry_qgis.core.registry import CatalogEntry
     from portolan_registry_qgis.core.stac import Bbox, Document
-
-BROWSER_LINK = N_("All files and metadata in the Portolan browser")
 
 
 def document_extent(document: Document, catalog: CatalogEntry | None) -> Bbox | None:
@@ -77,32 +76,26 @@ def license_cell(document: Document) -> str | None:
     return html.escape(name) if name else None
 
 
-def facts_html(
-    document: Document,
-    publisher: str | None,
-    size: int | None,
-    label_color: str,
-    browser: str | None = None,
-) -> str:
-    """Return the facts of ``document`` as one two-column table.
+def _styles_text(document: Document) -> str | None:
+    """Return how many styles the publisher made for the vector tiles, and where they are."""
+    styles = len(document.styles)
+    if not styles or not archive_urls(document):
+        return None
+    # Translators: The value of the "Map styles" row. The menu is in the QGIS Layers panel.
+    text = ngettext("{n}, in the layer's Styles menu", "{n}, in the layer's Styles menu", styles)
+    return html.escape(text.format(n=number(styles)))
 
-    ``label_color`` is a CSS color for the labels, such as "#7a7a72".
-    ``browser`` is the document's page in the Portolan browser.
-    """
+
+def fact_rows(document: Document, size: int | None) -> list[tuple[str, str]]:
+    """Return the label and the HTML value of each known fact of ``document``."""
     rows = (
-        (_("Publisher"), html.escape(publisher) if publisher else None),
         (_("License"), license_cell(document)),
         (_("Size"), html.escape(human_size(size)) if size else None),
-        (_("Documentation"), _links_cell(document, "describedby")),
+        # Translators: the label of the row that counts the styles of the vector tiles.
+        (_("Map styles"), _styles_text(document)),
         # Translators: the label of the row that links to where the data comes from.
         (_("Source"), _links_cell(document, "via")),
-        # Translators: the label of the row that links to more about the dataset.
-        (_("More"), _anchor(browser, _(BROWSER_LINK)) if browser else None),
+        # Translators: the label of the row that links to the publisher's documentation.
+        (_("Guide"), _links_cell(document, "describedby")),
     )
-    cells = "".join(
-        f'<tr><td style="color: {label_color}; padding-right: 10px;">{html.escape(key)}</td>'  # i18n: skip
-        f"<td>{value}</td></tr>"
-        for key, value in rows
-        if value is not None
-    )
-    return f"<table>{cells}</table>"
+    return [(label, value) for label, value in rows if value is not None]

@@ -9,7 +9,7 @@ from urllib.parse import urljoin
 from portolan_registry_qgis.core import scope as scopes
 from portolan_registry_qgis.core.dates import from_epoch, in_range
 from portolan_registry_qgis.core.geoparquet import quote
-from portolan_registry_qgis.core.i18n import _, count, decimal, ngettext, number
+from portolan_registry_qgis.core.i18n import _, count, decimal, number
 from portolan_registry_qgis.core.loadable import item_file, with_index_globs
 from portolan_registry_qgis.core.mirror import (
     IndexContext,
@@ -35,8 +35,6 @@ if TYPE_CHECKING:
 MAX_LISTED = 10_000
 # Counts the rows of the index files, whatever the area and the dates.
 TOTAL_QUERY = "SELECT count(*) FROM read_parquet(?, union_by_name = true)"  # i18n: skip - SQL
-# Separates the date, the name, and the resolution in the text of a row.
-_PARTS = " · "
 
 
 @dataclass(frozen=True)
@@ -184,40 +182,22 @@ def gsd_label(meters: float) -> str:
     return _("{value} m").format(value=decimal(meters, digits))
 
 
-def row_text(entry: ListedItem) -> str:
-    """Return the text of an item row: its dates, its name, and its gsd, when known."""
-    parts = [period_label(entry.start, entry.end), entry.title]
+def row_detail(entry: ListedItem) -> str:
+    """Return the second line of an item row: its dates and its gsd, when known."""
+    parts = [period_label(entry.start, entry.end)]
     if entry.gsd is not None:
         parts.append(gsd_label(entry.gsd))
-    return _PARTS.join(part for part in parts if part)
+    return ", ".join(part for part in parts if part)
 
 
-def heading(found: ItemList, area: str | None, years: str | None) -> str:
-    """Return the line over the item list. ``area`` and ``years`` name the active filters.
+def count_text(found: ItemList) -> str:
+    """Return how many items a filter keeps, of all items."""
+    # Translators: {n} files pass the filter, of {total} in the collection.
+    return _("{n} of {total}").format(n=number(found.matching), total=number(found.total))
 
-    With no filter, the line gives the count of all items. With a filter, it
-    names the filter and gives the count of all items after the matches.
-    Notes follow when the list or the walk stopped at its limit.
-    """
-    if area is None and years is None:
-        text = count("{n} item", "{n} items", found.total)
-    else:
-        n = found.matching
-        if area is not None and years is not None:
-            message = ngettext(
-                "{n} item in {area} from {years}, of {total}",
-                "{n} items in {area} from {years}, of {total}",
-                n,
-            )
-        elif area is not None:
-            message = ngettext(
-                "{n} item in {area}, of {total}", "{n} items in {area}, of {total}", n
-            )
-        else:
-            message = ngettext(
-                "{n} item from {years}, of {total}", "{n} items from {years}, of {total}", n
-            )
-        text = message.format(n=number(n), area=area, years=years, total=number(found.total))
+
+def limit_note(found: ItemList) -> str:
+    """Return why the item list is not complete, or "" when it is."""
     notes = []
     if found.capped:
         notes.append(_("The list shows the newest {n}.").format(n=number(len(found.items))))
@@ -229,4 +209,4 @@ def heading(found: ItemList, area: str | None, years: str | None) -> str:
                 found.stopped_after,
             )
         )
-    return " ".join([f"{text}.", *notes]) if notes else text
+    return " ".join(notes)

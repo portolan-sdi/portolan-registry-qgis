@@ -40,21 +40,12 @@ def documents(draw: st.DrawFn) -> stac.Document:
     return stac.read_document(raw, "https://x.test/c/collection.json")
 
 
-@given(
-    documents(),
-    st.one_of(st.none(), strategies.markup),
-    st.one_of(st.none(), strategies.markup),
-)
-def test_hostile_text_adds_no_markup(
-    document: stac.Document, publisher: str | None, browser: str | None
-) -> None:
-    table = facts.facts_html(document, publisher, None, "#7a7a72", browser)
-    assert set(_TAG.findall(table)) <= {"table", "tr", "td", "a"}
+@given(documents())
+def test_hostile_text_adds_no_markup(document: stac.Document) -> None:
+    values = "".join(value for _label, value in facts.fact_rows(document, None))
+    assert set(_TAG.findall(values)) <= {"a"}
     linked = {link.href for link in document.links if link.rel in {"license", "describedby", "via"}}
-    expected = linked | ({browser} if browser else set())
-    assert {html.unescape(href) for href in _ANCHOR.findall(table)} == expected
-    if publisher:
-        assert f"<td>{html.escape(publisher)}</td>" in table
+    assert {html.unescape(href) for href in _ANCHOR.findall(values)} == linked
 
 
 @given(documents(), st.lists(st.one_of(st.none(), st.integers(0, 10**15)), max_size=4))

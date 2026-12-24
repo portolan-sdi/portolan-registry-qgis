@@ -27,6 +27,7 @@ from portolan_registry_qgis.core.loadable import (
     item_cog,
     item_file,
     loadable_tip,
+    main_action,
     needs_probe,
     only_items,
     parquet_name,
@@ -237,15 +238,44 @@ def test_button_state_of_items_while_busy():
 
 def test_files_hint():
     assert files_hint(None, 0) == ""
-    assert "Add as one layer" in files_hint(_children("item"), 3)
     assert files_hint(_collection(), 2) == ""
-    assert "Choose a dataset in the tree" in files_hint(_children("collection"), 0)
+    assert files_hint(_children("item"), 0) == ""
+    assert files_hint(_children("collection"), 0) == ""
     assert files_hint(_collection(), 0) == "This entry lists no files QGIS can open."
-    # A mirror over sub-catalogs offers the layer and the tree.
-    nested = _mirrored()
-    assert "Add as one layer" in files_hint(nested, 0)
-    assert "choose a dataset in the tree" in files_hint(nested, 0)
-    assert files_hint(nested, 1) == ""
+
+
+@pytest.mark.parametrize(
+    ("formats", "area", "query", "expected"),
+    [
+        (("pmtiles", "parquet"), False, False, "view"),
+        (("pmtiles", "parquet"), True, False, "load"),
+        (("pmtiles", "parquet"), False, True, "load"),
+        # The area limits GeoParquet only.
+        (("pmtiles", "geojson"), True, False, "view"),
+        (("geojson",), False, False, "load"),
+        ((), False, False, "download"),
+    ],
+)
+def test_main_action(formats, area, query, expected):
+    types = {
+        "pmtiles": "application/vnd.pmtiles",
+        "parquet": PARQUET,
+        "geojson": "application/geo+json",
+    }
+    assets = {name: {"href": f"./a.{name}", "type": types[name]} for name in formats}
+    document = _collection(assets=assets)
+    targets = pick_targets(document.loadable(), duckdb_ok=True)
+    assert main_action(document, targets, area=area, query=query) == expected
+
+
+def test_main_action_of_items():
+    nothing = Targets(None, None)
+    images = _children("item")
+    assert main_action(images, nothing, area=False, query=False) == "mosaic"
+    preview = Targets(_file("cog"), None)
+    assert main_action(images, preview, area=False, query=False) == "view"
+    assert main_action(images, preview, area=True, query=False) == "mosaic"
+    assert main_action(None, nothing, area=False, query=False) == "download"
 
 
 MIRROR_ASSET = {"href": "./items.parquet", "type": PARQUET, "roles": ["collection-mirror"]}
@@ -457,7 +487,6 @@ def test_view_on_map_adds_the_overview_of_a_collection_of_items():
             "for the area on screen."
         ),
     ]
-    assert files_hint(document, len(document.loadable())).startswith("To add every file")
     assert uses_preview(document, targets.view)
     # Without items, the overview is the whole dataset, so no zoom applies.
     alone = _collection(assets={"overview": OVERVIEW})

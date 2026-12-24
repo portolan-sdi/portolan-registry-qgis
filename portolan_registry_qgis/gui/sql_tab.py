@@ -1,26 +1,28 @@
-"""The SQL tab of "Add to map": the rows, the columns, and the SQL of a GeoParquet load.
+"""The window that chooses the rows and columns of a GeoParquet load, or takes its SQL.
 
 A choice applies to the next load or download as soon as the user makes it.
 """
 
 from __future__ import annotations
 
+import html
 import re
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from qgis.core import QgsProject, QgsVectorLayer
-from qgis.gui import QgsCheckableComboBox, QgsCodeEditorSQL, QgsExpressionLineEdit
-from qgis.PyQt.QtCore import Qt, QTimer, QUrl, pyqtSignal
+from qgis.gui import QgsCodeEditorSQL, QgsExpressionLineEdit
+from qgis.PyQt.QtCore import QSize, Qt, QTimer, QUrl, pyqtSignal
 from qgis.PyQt.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QCheckBox,
     QComboBox,
-    QFormLayout,
-    QHBoxLayout,
+    QDialog,
+    QFrame,
+    QGridLayout,
     QLabel,
-    QPushButton,
+    QScrollArea,
     QTableView,
     QToolButton,
     QVBoxLayout,
@@ -28,18 +30,20 @@ from qgis.PyQt.QtWidgets import (
 )
 
 from portolan_registry_qgis.core import parquet_query
-from portolan_registry_qgis.core.i18n import N_, _, count, ngettext, number
+from portolan_registry_qgis.core.i18n import N_, _, count, number
 from portolan_registry_qgis.core.loadable import parquet_name
 from portolan_registry_qgis.core.query import DEFAULT_QUERY, Query, QueryError, selection
+from portolan_registry_qgis.gui.controls import Pane, Rule, Segments, hbox, push, quiet, scaled
 from portolan_registry_qgis.gui.preview import preview_model
 from portolan_registry_qgis.qgis_io import parquet_layer
 from portolan_registry_qgis.qgis_io.filter_expression import parse_filter
 from portolan_registry_qgis.qgis_io.network import run_task
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable
 
     from qgis.core import QgsTask
+    from qgis.PyQt.QtWidgets import QHBoxLayout
 
     from portolan_registry_qgis.core.geoparquet import ReadPlan
     from portolan_registry_qgis.core.query import Condition
@@ -49,10 +53,11 @@ if TYPE_CHECKING:
 CHECK_DELAY_MS = 300
 # How long Copy SQL says "Copied", in milliseconds.
 COPIED_MS = 1500
-# The lines of SQL the editor shows before it scrolls.
-SQL_LINES = 10
+CHOOSE = "choose"
+SQL = "sql"
+WINDOW_SIZE = QSize(640, 600)
 # The rows the preview table shows before it scrolls.
-PREVIEW_LINES = 9
+PREVIEW_LINES = 6
 # The memory provider's name for each field kind, for the expression builder.
 _FIELD_TYPES = {
     "bool": "boolean",
@@ -66,7 +71,6 @@ ROWS_TIP = N_(
     "Filter rows with a QGIS expression, such as \"type\" = 'school'. "
     "Leave blank to include all rows."
 )
-COLUMNS_TIP = N_("Select columns to include. Geometry is always included.")
 
 
 def fields_layer(plan: ReadPlan) -> QgsVectorLayer:
@@ -84,7 +88,7 @@ def file_stem(name: str) -> str:
 
 
 def parquet_assets(document: Document) -> list[Asset]:
-    """Return the GeoParquet files of ``document`` that the SQL tab can query."""
+    """Return the GeoParquet files of ``document`` that the window can query."""
     return [
         item.asset
         for item in document.loadable()
@@ -92,26 +96,60 @@ def parquet_assets(document: Document) -> list[Asset]:
     ]
 
 
-class ColumnsBox(QgsCheckableComboBox):
-    """A dropdown of check boxes, one per column, that says how many are checked."""
+class ColumnGrid(QScrollArea):
+    """A check box for each column, in three columns. ``changed`` emits after each change."""
+
+    changed = pyqtSignal()
 
     def __init__(self) -> None:
         super().__init__()
-        # The base class writes the checked names after each change. The count replaces them later.
-        # The model signals every change, also one that code makes.
-        self.model().dataChanged.connect(lambda *_args: QTimer.singleShot(0, self.show_count))
+        self._boxes: list[QCheckBox] = []
+        self.setWidgetResizable(True)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setMinimumHeight(self.fontMetrics().height() * 6)
+        self.set_names(())
 
-    def show_count(self) -> None:
-        """Write "2 of 14 columns" in the closed dropdown."""
-        total = self.count()
-        checked = len(self.checkedItems())
-        text = ngettext("{kept} of {n} column", "{kept} of {n} columns", total)
-        self.lineEdit().setText(text.format(kept=number(checked), n=number(total)))
+    def set_names(self, names: tuple[str, ...]) -> None:
+        """Show a checked box for each of ``names``, in place of the old ones."""
+        body = QWidget()
+        body.setProperty("look", "clear")
+        grid = QGridLayout(body)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setVerticalSpacing(7)
+        self._boxes = []
+        for index, name in enumerate(names):
+            # Qt reads one & as the mark of a shortcut.
+            box = QCheckBox(name.replace("&", "&&"))
+            box.setProperty("column", name)
+            box.setToolTip(html.escape(name))
+            box.setChecked(True)
+            box.toggled.connect(self.changed)
+            # A long name must not make the window wider.
+            box.setMinimumWidth(1)
+            grid.addWidget(box, index // 3, index % 3)
+            self._boxes.append(box)
+        for column in range(3):
+            grid.setColumnStretch(column, 1)
+        grid.setRowStretch(len(names) // 3 + 1, 1)
+        self.setWidget(body)
 
-    def resizeEvent(self, event: object) -> None:
-        """Keep the count after the base class writes the checked names on a resize."""
-        super().resizeEvent(event)
-        QTimer.singleShot(0, self.show_count)
+    def names(self) -> list[str]:
+        """Return the name of each column."""
+        return [str(box.property("column")) for box in self._boxes]
+
+    def checked(self) -> list[str]:
+        """Return the names of the checked columns."""
+        return [str(box.property("column")) for box in self._boxes if box.isChecked()]
+
+    def check(self, names: Iterable[str]) -> None:
+        """Check the columns in ``names``, and clear the others."""
+        wanted = set(names)
+        self.blockSignals(True)
+        for box in self._boxes:
+            box.setChecked(str(box.property("column")) in wanted)
+        self.blockSignals(False)
+        self.changed.emit()
 
 
 def _error_label() -> QLabel:
@@ -121,7 +159,7 @@ def _error_label() -> QLabel:
     return label
 
 
-class SqlTab(QWidget):
+class SqlTab(Pane):
     """Filter the rows and pick the columns of a GeoParquet file, or write the SQL by hand."""
 
     # Emits when the query, or a problem with it, changes.
@@ -146,32 +184,66 @@ class SqlTab(QWidget):
         self._check.setInterval(CHECK_DELAY_MS)
         self._check.timeout.connect(self.check_now)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 6, 0, 0)
-        layout.addLayout(self._form())
-        self.status = _error_label()
-        layout.addWidget(self.status)
-        layout.addWidget(self._sql_box())
-        layout.addLayout(self._buttons())
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        body = QVBoxLayout()
+        body.setContentsMargins(20, 16, 20, 12)
+        body.setSpacing(12)
+        body.addLayout(self._file_row())
+        self.status = quiet(wrap=True)
+        self.status.hide()
+        body.addWidget(self.status)
+        body.addWidget(self._choices(), 1)
+        body.addWidget(self._sql_box(), 1)
+        self.footer = QLabel()
+        self.footer.setProperty("look", "heading")
+        self.footer.hide()
+        body.addWidget(self.footer)
         self.table = QTableView()
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setAlternatingRowColors(True)
         self.table.setMinimumHeight(
             self.table.verticalHeader().defaultSectionSize() * PREVIEW_LINES
         )
+        self.table.verticalHeader().hide()
+        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.setShowGrid(False)
+        self.table.setFrameShape(QFrame.Shape.NoFrame)
         self.table.hide()
-        layout.addWidget(self.table)
-        self.footer = QLabel()
-        self.footer.hide()
-        layout.addWidget(self.footer)
+        body.addWidget(self.table)
+        layout.addLayout(body, 1)
+        layout.addWidget(Rule())
+        layout.addWidget(self._buttons())
+        self._show_page()
 
     # ---------- layout ----------
 
-    def _form(self) -> QFormLayout:
-        form = QFormLayout()
+    def _file_row(self) -> QHBoxLayout:
+        self.pages = Segments()
+        # Translators: the page that picks the rows and the columns of a load.
+        self.pages.add(CHOOSE, _("Choose"), _("Choose the rows and columns to load."))
+        self.pages.add(SQL, _("SQL"), _("View the DuckDB query used to load the layer."))
+        self.pages.changed.connect(lambda _key: self._show_page())
         self.file = QComboBox()
         self.file.setToolTip(_("Choose the GeoParquet file to query."))
+        self.file.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+        self.file.setMaximumWidth(320)
         self.file.currentIndexChanged.connect(lambda _index: self._file_chosen())
-        form.addRow(self._label(_("File"), _("Choose the GeoParquet file to query.")), self.file)
+        return hbox(self.pages, None, quiet(_("File")), self.file)
+
+    @staticmethod
+    def _heading(text: str, tip: str) -> QLabel:
+        label = QLabel(text)
+        label.setFont(scaled(label.font(), strong=True))
+        label.setToolTip(tip)
+        return label
+
+    def _choices(self) -> QWidget:
+        self.choices = QWidget()
+        layout = QVBoxLayout(self.choices)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+        layout.addWidget(self._heading(_("Rows"), _(ROWS_TIP)))
         self.filter = QgsExpressionLineEdit()
         self.filter.setExpressionDialogTitle(_("Filter rows"))
         self.filter.setToolTip(_(ROWS_TIP))
@@ -179,36 +251,37 @@ class SqlTab(QWidget):
         builder = self.filter.findChild(QToolButton)
         if builder is not None:
             builder.setToolTip(_("Open the expression builder."))
+        layout.addWidget(self.filter)
         self.filter_error = _error_label()
-        rows = QVBoxLayout()
-        rows.setSpacing(2)
-        rows.addWidget(self.filter)
-        rows.addWidget(self.filter_error)
-        form.addRow(self._label(_("Rows"), _(ROWS_TIP)), rows)
-        self.columns = ColumnsBox()
-        self.columns.setToolTip(_(COLUMNS_TIP))
-        self.columns.model().dataChanged.connect(lambda *_args: self._check.start())
-        form.addRow(self._label(_("Columns"), _(COLUMNS_TIP)), self.columns)
-        return form
-
-    @staticmethod
-    def _label(text: str, tip: str) -> QLabel:
-        label = QLabel(text)
-        label.setToolTip(tip)
-        return label
+        layout.addWidget(self.filter_error)
+        layout.addSpacing(6)
+        tip = _("Select columns to include. Geometry is always included.")
+        self.columns_line = quiet()
+        # Translators: a button that checks every column.
+        self.all = push(_("All"), "link", _("Include every column"))
+        # Translators: a button that clears every column.
+        self.none = push(_("None"), "link", _("Include no column but the geometry"))
+        heading = self._heading(_("Columns"), tip)
+        layout.addLayout(hbox(heading, self.columns_line, None, self.all, self.none, gap=12))
+        self.columns = ColumnGrid()
+        self.columns.setToolTip(tip)
+        self.columns.changed.connect(self._columns_changed)
+        self.all.clicked.connect(lambda: self.columns.check(self.columns.names()))
+        self.none.clicked.connect(lambda: self.columns.check(()))
+        layout.addWidget(self.columns, 1)
+        return self.choices
 
     def _sql_box(self) -> QWidget:
-        box = QWidget()
-        layout = QVBoxLayout(box)
+        self.sql_box = QWidget()
+        layout = QVBoxLayout(self.sql_box)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(2)
+        layout.setSpacing(8)
         self.sql = QgsCodeEditorSQL()
         self.sql.setReadOnly(True)
         self.sql.setLineNumbersVisible(False)
         self.sql.setToolTip(_("View the DuckDB query used to load the layer."))
-        self.sql.setFixedHeight(self.sql.fontMetrics().lineSpacing() * SQL_LINES)
         self.sql.textChanged.connect(self._sql_typed)
-        layout.addWidget(self.sql)
+        layout.addWidget(self.sql, 1)
         self.sql_error = _error_label()
         layout.addWidget(self.sql_error)
         self.own_sql = QCheckBox(_("Write my own SQL"))
@@ -217,26 +290,56 @@ class SqlTab(QWidget):
         )
         self.own_sql.toggled.connect(self._set_editing)
         layout.addWidget(self.own_sql)
-        return box
+        layout.addWidget(quiet(_("Your SQL replaces the rows, the columns, and the area.")))
+        return self.sql_box
 
-    def _buttons(self) -> QHBoxLayout:
-        row = QHBoxLayout()
-        self.preview = QPushButton(_("Preview rows"))
-        self.preview.setToolTip(
-            count(
+    def _buttons(self) -> QWidget:
+        bar = Pane("bar")
+        self.preview = push(
+            _("Preview rows"),
+            tip=count(
                 "Preview the first {n} matching row without loading the layer.",
                 "Preview the first {n} matching rows without loading the layer.",
                 parquet_query.PREVIEW_ROWS,
-            )
+            ),
         )
         self.preview.clicked.connect(self._start_preview)
-        self.copy = QPushButton(_("Copy SQL"))
-        self.copy.setToolTip(_("Copy a DuckDB command-line script to export the same layer."))
+        self.copy = push(
+            _("Copy SQL"),
+            tip=_("Copy a DuckDB command-line script to export the same layer."),
+        )
         self.copy.clicked.connect(self._copy_sql)
-        row.addWidget(self.preview)
-        row.addWidget(self.copy)
-        row.addStretch(1)
-        return row
+        self.reset = push(_("Clear"), "link", _("Remove all row and column selections."))
+        self.reset.clicked.connect(self.clear)
+        self.done = push(_("Done"), "solo", _("Close this window and keep the choice"))
+        layout = QVBoxLayout(bar)
+        layout.setContentsMargins(20, 12, 20, 12)
+        layout.addLayout(hbox(self.preview, self.copy, None, self.reset, self.done, gap=10))
+        return bar
+
+    def _show_page(self) -> None:
+        """Show the choices, or the SQL."""
+        sql = self.pages.current() == SQL
+        self.choices.setVisible(not sql)
+        self.sql_box.setVisible(sql)
+
+    def showEvent(self, event: object) -> None:
+        """Read the columns of the chosen file when the window opens."""
+        super().showEvent(event)
+        self.opened()
+
+    def _columns_changed(self) -> None:
+        self._show_columns_line()
+        self._check.start()
+
+    def _show_columns_line(self) -> None:
+        """Say how many columns the load keeps."""
+        names = self.columns.names()
+        # Translators: {kept} columns of the {total} in the file go into the load.
+        text = _("{kept} of {total}. Geometry always loads.").format(
+            kept=number(len(self.columns.checked())), total=number(len(names))
+        )
+        self.columns_line.setText(text if names else "")
 
     # ---------- what the tab shows ----------
 
@@ -259,6 +362,8 @@ class SqlTab(QWidget):
         self.own_sql.blockSignals(True)
         self.own_sql.setChecked(False)
         self.own_sql.blockSignals(False)
+        self.sql.setReadOnly(True)
+        self.pages.choose(CHOOSE)
         self._clear_choice()
 
     def has_files(self) -> bool:
@@ -303,7 +408,7 @@ class SqlTab(QWidget):
             return
         if hrefs is None:
             self._show_status(
-                _("The search for the files stopped. Open this tab again to repeat it.")
+                _("The search for the files stopped. Open this window again to repeat it.")
             )
             return
         if not hrefs:
@@ -366,13 +471,9 @@ class SqlTab(QWidget):
 
     def _fill_columns(self) -> None:
         planned = self._plan()
-        self.columns.blockSignals(True)
-        self.columns.clear()
-        if planned is not None:
-            for column in planned.plan.columns:
-                self.columns.addItemWithCheckState(column.name, Qt.CheckState.Checked, column.name)
-        self.columns.blockSignals(False)
-        self.columns.show_count()
+        names = () if planned is None else tuple(c.name for c in planned.plan.columns)
+        self.columns.set_names(names)
+        self._show_columns_line()
         self._fields = fields_layer(planned.plan) if planned is not None else None
         self.filter.setLayer(self._fields)
 
@@ -383,10 +484,11 @@ class SqlTab(QWidget):
     def _show_state(self) -> None:
         ready = self._plan() is not None
         editing = self.own_sql.isChecked()
-        for widget in (self.filter, self.columns):
+        for widget in (self.filter, self.columns, self.all, self.none):
             widget.setEnabled(ready and not editing)
         self.own_sql.setEnabled(ready)
         ok = ready and self.problem() is None
+        self.reset.setEnabled(editing or not self.query().is_default)
         self.preview.setEnabled(ok)
         self.copy.setEnabled(ok)
         if ready:
@@ -405,7 +507,7 @@ class SqlTab(QWidget):
         planned = self._plan()
         if planned is None:
             return None
-        checked = set(self.columns.checkedItemsData())
+        checked = set(self.columns.checked())
         names = tuple(column.name for column in planned.plan.columns if column.name in checked)
         return None if len(names) == len(planned.plan.columns) else names
 
@@ -490,6 +592,8 @@ class SqlTab(QWidget):
 
     def _set_editing(self, editing: bool) -> None:  # noqa: FBT001 - the toggled(bool) signal gives the value by position
         self.sql.setReadOnly(not editing)
+        if editing:
+            self.pages.choose(SQL)
         self.check_now()
         if editing:
             self.sql.setFocus()
@@ -552,3 +656,25 @@ class SqlTab(QWidget):
         task, self._preview_task = self._preview_task, None
         if task is not None:
             task.cancel()
+
+
+class QueryWindow(QDialog):
+    """The window around ``SqlTab``. It is not modal, so the map stays in reach."""
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setModal(False)
+        self.resize(WINDOW_SIZE)
+        self.tab = SqlTab()
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.tab)
+        self.tab.done.clicked.connect(self.hide)
+
+    def open_for(self, title: str) -> None:
+        """Open the window for the dataset ``title``."""
+        self.setWindowTitle(_("Rows and columns of {title}").format(title=title))
+        self.show()
+        self.raise_()
+        self.activateWindow()
+        self.tab.filter.setFocus()

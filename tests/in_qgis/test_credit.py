@@ -23,9 +23,9 @@ from qgis.core import (
 )
 from qgis.PyQt.QtWidgets import QApplication, QPushButton
 
-from portolan_registry_qgis.core.stac import read_document
+from portolan_registry_qgis.core.stac import Loadable, read_document
 from portolan_registry_qgis.gui.loading import Loader
-from portolan_registry_qgis.gui.widgets import BADGE_ROLE
+from portolan_registry_qgis.gui.widgets import ROLE
 from portolan_registry_qgis.qgis_io.canvas import mark_preview
 from portolan_registry_qgis.qgis_io.credit import COLLECTION_PROPERTY
 from tests.in_qgis.conftest import BOX, COG, PMTILES, data, files_of, publish, wait_for
@@ -66,10 +66,10 @@ def check_points(layer, catalog):
 
 
 @pytest.mark.parametrize(
-    ("button", "name"), [("view_button", "points.pmtiles"), ("load_button", "points.parquet")]
+    ("action", "name"), [("view", "points.pmtiles"), ("load", "points.parquet")]
 )
-def test_a_layer_keeps_its_credit_and_its_file(window, catalog, button, name):
-    getattr(window.details, button).click()
+def test_a_layer_keeps_its_credit_and_its_file(window, catalog, action, name):
+    getattr(window.details.bar, action).trigger()
     layer = added_layer()
     check_points(layer, catalog)
     (file,) = files_of(layer)
@@ -104,7 +104,7 @@ def test_an_open_item_takes_the_credit_of_its_collection(iface, server, catalog)
     tree = window.catalog_tree
     tree.node_chosen.emit(f"{catalog['base']}/tiles/a/a.json", "a", tree.tree.currentItem())
     wait_for(lambda: window.document is not None and window.document.kind == "item")
-    window.details.view_button.click()
+    window.details.bar.view.trigger()
     layer = added_layer()
     assert layer.metadata().rights() == ["Tile Survey (CC-BY-4.0)"]
     assert layer.customProperty(COLLECTION_PROPERTY) == f"{catalog['base']}/tiles/collection.json"
@@ -187,7 +187,7 @@ def test_an_item_row_takes_the_credit_of_its_item(iface, server, catalog):
     wait_for(
         lambda: (
             [
-                rows.topLevelItem(i).data(0, BADGE_ROLE) is not None
+                isinstance(rows.topLevelItem(i).data(0, ROLE), Loadable)
                 for i in range(rows.topLevelItemCount())
             ]
             == [True, True]
@@ -203,7 +203,7 @@ def test_an_item_row_takes_the_credit_of_its_item(iface, server, catalog):
 
 
 def test_the_credit_stays_with_a_saved_project(window, catalog, tmp_path):
-    window.details.view_button.click()
+    window.details.bar.view.trigger()
     layer = added_layer()
     files = files_of(layer)
     project = QgsProject.instance()
@@ -216,7 +216,7 @@ def test_the_credit_stays_with_a_saved_project(window, catalog, tmp_path):
 
 
 def test_every_style_keeps_the_source_files(window, catalog):
-    window.details.view_button.click()
+    window.details.bar.view.trigger()
     layer = added_layer()
     files = files_of(layer)
     manager = layer.styleManager()
@@ -240,7 +240,7 @@ def test_full_detail_of_an_earlier_preview_takes_its_publisher_from_the_registry
 
 
 def test_a_layout_label_shows_the_credit(window):
-    window.details.view_button.click()
+    window.details.bar.view.trigger()
     layer = added_layer()
     project = QgsProject.instance()
     layout = QgsPrintLayout(project)
@@ -277,10 +277,10 @@ def test_a_layout_label_shows_the_credit(window):
 
 
 def test_copy_citation(window, catalog):
-    assert not window.details.cite.isHidden()
-    window.details.cite.click()
+    assert window.cite.isVisible()
+    window.cite.trigger()
     url = f"{catalog['base']}/points/collection.json"
     assert QApplication.clipboard().text() == f"City of Bologna. Test points. {url}"
     window.catalog_tree.header.clicked.emit()
     wait_for(lambda: window.document is not None and window.document.kind == "catalog")
-    assert window.details.cite.isHidden()
+    assert not window.cite.isVisible()

@@ -634,14 +634,13 @@ class RegistryWindow(QDockWidget):
                 self.details.show_failure(title, href, error)
                 return
 
-            def held(collection: Document | None) -> None:
+            def held(whole: Document) -> None:
                 if choice == self._choice:
-                    whole = document if collection is None else as_part(document, collection)
                     self.show_document(whole)
 
             parent = collection_href(document)
             if parent is None:
-                self._find_collection(document, held)
+                self._place_in_collection(document, held)
                 return
 
             def with_parent(read: object, _error: BaseException | None) -> None:
@@ -656,6 +655,14 @@ class RegistryWindow(QDockWidget):
             self._documents.open(parent, with_parent, quiet=True)
 
         self._documents.open(href, opened)
+
+    def _place_in_collection(self, document: Document, then: Callable[[Document], None]) -> None:
+        """Call ``then`` with ``document``, as a part of the collection that holds it, if any."""
+
+        def found(collection: Document | None) -> None:
+            then(document if collection is None else as_part(document, collection))
+
+        self._find_collection(document, found)
 
     def _find_collection(
         self, document: Document, then: Callable[[Document | None], None], left: int = MAX_PARENTS
@@ -949,7 +956,13 @@ class RegistryWindow(QDockWidget):
             return
 
         def opened(document: object, error: BaseException | None) -> None:
-            if not isinstance(document, Document) or not has_item_files(document):
+            if isinstance(document, Document):
+                self._place_in_collection(document, lambda whole: placed(whole, None))
+            else:
+                placed(None, error)
+
+        def placed(document: Document | None, error: BaseException | None) -> None:
+            if document is None or not has_item_files(document):
                 self.messages.warn(
                     _("Could not find the full-detail files of {title}: {error}").format(
                         title=title, error=error or _("the catalog lists no items")

@@ -1,5 +1,5 @@
 ---
-source_sha256: 584a26a2b57c97af8453d10a2bfdc416f54ec8bcf146ff0046700376bb388e27
+source_sha256: 749d33a215bc5be490b5bdc668c41ba197897a96536a743e819f43ea2e73b0b7
 ---
 
 <!-- vale off -->
@@ -48,7 +48,7 @@ Seleccione un publicador para abrir su catálogo. El encabezado muestra el catá
 
 Una colección cuyos hijos son todos ítems, como un conjunto de teselas de imagen, muestra una fila como **240 archivos** en lugar de una fila por ítem. Seleccione la colección o esa fila y luego use **Añadir como una capa**. **Archivos** lista el archivo de datos de cada ítem, como un COG o un archivo GeoParquet, 50 cada vez, con una fila **Mostrar más**. Seleccione uno para añadir o descargar solo ese archivo.
 
-Algunas colecciones guardan sus ítems en subcatálogos, como un catálogo por año. El árbol muestra esos subcatálogos. Cuando la colección tiene un espejo stac-geoparquet de sus ítems, seleccione la colección y use **Añadir como una capa** para añadir a la vez los ítems de todos los subcatálogos. Para añadir un solo subcatálogo, como todas las teselas de un año, selecciónelo y use **Añadir como una capa**. **Archivos** lista entonces también los ítems de todos los subcatálogos.
+Algunas colecciones guardan sus ítems en subcatálogos, como un catálogo por año. El árbol muestra esos subcatálogos. Cuando la colección tiene un espejo stac-geoparquet de sus ítems, seleccione la colección y use **Añadir como una capa** para añadir a la vez los ítems de todos los subcatálogos. **Archivos** lista entonces también los ítems de todos los subcatálogos. Para añadir un solo subcatálogo, como todas las teselas de un año, selecciónelo y use **Añadir como una capa**.
 
 ### Listar los ítems de un área
 

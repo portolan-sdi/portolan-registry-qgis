@@ -54,7 +54,10 @@ def find_items(
             if found is not None:
                 urls, context = found
             if found is not None or not part:
-                return _indexed(con, urls, wanted, cancelled, context)
+                listed = _indexed(con, urls, wanted, cancelled, context)
+                # Only the walk knows whether a GeoParquet file is an index of more items.
+                if not part or all(entry.file.format != "parquet" for entry in listed.items):
+                    return listed
         except (duckdb.Error, OSError, ValueError) as error:
             if cancelled is not None and cancelled():
                 return ItemList((), 0, 0)

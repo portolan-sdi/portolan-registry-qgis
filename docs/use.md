@@ -42,7 +42,7 @@ Select a publisher to open its catalog. The header shows the catalog and its log
 
 A collection whose children are all items, such as a set of image tiles, shows one row such as **240 files** instead of one row per item. Select the collection or that row, then use **Add as one layer**. **Files** lists the data file of each item, such as a COG or a GeoParquet file, 50 at a time, with a **Show more** row. Select one to add or download that file alone.
 
-Some collections keep their items in sub-catalogs, such as one catalog for each year. The tree shows those sub-catalogs. When the collection has a stac-geoparquet mirror of its items, select the collection and use **Add as one layer** to add the items of every sub-catalog at once. To add one sub-catalog, such as all the tiles of one year, select it and use **Add as one layer**. **Files** then lists the items of every sub-catalog too.
+Some collections keep their items in sub-catalogs, such as one catalog for each year. The tree shows those sub-catalogs. When the collection has a stac-geoparquet mirror of its items, select the collection and use **Add as one layer** to add the items of every sub-catalog at once. **Files** then lists the items of every sub-catalog too. To add one sub-catalog, such as all the tiles of one year, select it and use **Add as one layer**.
 
 ### List the items in an area
 

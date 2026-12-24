@@ -1,5 +1,5 @@
 ---
-source_sha256: 584a26a2b57c97af8453d10a2bfdc416f54ec8bcf146ff0046700376bb388e27
+source_sha256: 749d33a215bc5be490b5bdc668c41ba197897a96536a743e819f43ea2e73b0b7
 ---
 
 <!-- vale off -->
@@ -48,7 +48,7 @@ Sélectionnez un éditeur pour ouvrir son catalogue. L'en-tête affiche le catal
 
 Une collection dont les enfants sont tous des items, comme un ensemble de tuiles d'images, affiche une seule ligne comme **240 fichiers** au lieu d'une ligne par item. Sélectionnez la collection ou cette ligne, puis utilisez **Ajouter en une seule couche**. **Fichiers** liste le fichier de données de chaque item, comme un COG ou un fichier GeoParquet, 50 à la fois, avec une ligne **Afficher plus**. Sélectionnez-en un pour ajouter ou télécharger ce seul fichier.
 
-Certaines collections rangent leurs items dans des sous-catalogues, comme un catalogue par année. L'arborescence affiche ces sous-catalogues. Quand la collection a un miroir stac-geoparquet de ses items, sélectionnez la collection et utilisez **Ajouter en une seule couche** pour ajouter d'un coup les items de tous les sous-catalogues. Pour ajouter un seul sous-catalogue, comme toutes les tuiles d'une année, sélectionnez-le et utilisez **Ajouter en une seule couche**. **Fichiers** liste alors aussi les items de tous les sous-catalogues.
+Certaines collections rangent leurs items dans des sous-catalogues, comme un catalogue par année. L'arborescence affiche ces sous-catalogues. Quand la collection a un miroir stac-geoparquet de ses items, sélectionnez la collection et utilisez **Ajouter en une seule couche** pour ajouter d'un coup les items de tous les sous-catalogues. **Fichiers** liste alors aussi les items de tous les sous-catalogues. Pour ajouter un seul sous-catalogue, comme toutes les tuiles d'une année, sélectionnez-le et utilisez **Ajouter en une seule couche**.
 
 ### Lister les items d'une zone
 

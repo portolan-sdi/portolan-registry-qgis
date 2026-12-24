@@ -133,7 +133,7 @@ def _part_files(
     try:
         con = parquet_query.connection(parquet_layer.extension_directory())
         found = part_context(con, part, fetch_json, executor, cancelled)
-        return mirrors.listed_files(con, found[0], wanted, cancelled, found[1]) if found else None
+        files = mirrors.listed_files(con, found[0], wanted, cancelled, found[1]) if found else None
     except (duckdb.Error, OSError, ValueError) as error:
         if cancelled is None or not cancelled():
             log(
@@ -143,6 +143,8 @@ def _part_files(
                 Qgis.MessageLevel.Info,
             )
         return None
+    # A GeoParquet file can be an index of more items, which only the walk follows.
+    return None if files is None or any(file.table for file in files) else files
 
 
 def _once(files: list[mirrors.ItemFile]) -> list[mirrors.ItemFile]:

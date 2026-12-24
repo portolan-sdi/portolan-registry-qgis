@@ -12,6 +12,7 @@ from portolan_registry_qgis.core import parquet_query
 from portolan_registry_qgis.core.dates import DateRange
 from portolan_registry_qgis.core.loadable import has_item_files
 from portolan_registry_qgis.core.scope import Everything, Wanted
+from portolan_registry_qgis.gui.viewer import Viewer
 from portolan_registry_qgis.qgis_io import items, mosaic, network
 from portolan_registry_qgis.qgis_io.blocking import open_dataset
 from portolan_registry_qgis.qgis_io.items import find_items
@@ -34,11 +35,14 @@ def _write(folder, name, document):
 
 
 @pytest.fixture
-def zoned(catalog):
-    """Write a collection of years, whose zones hold one tile each, and return its folder URL."""
+def zoned(catalog, tmp_path):
+    """Write a collection of years, whose zones hold one tile each, and return its folder URL.
+
+    Each test has a folder of its own, because DuckDB caches a remote file by its URL.
+    """
     import duckdb
 
-    folder = catalog["root"] / "zoned"
+    folder = catalog["root"] / tmp_path.name
     rows = []
     for year in YEARS:
         start, end = f"{year}-01-01T00:00:00Z", f"{year}-12-31T23:59:59Z"
@@ -85,7 +89,7 @@ def zoned(catalog):
         },
     )
     _write(folder, "collection.json", collection)
-    return f"{catalog['base']}/zoned"
+    return f"{catalog['base']}/{folder.name}"
 
 
 @pytest.fixture
@@ -114,8 +118,8 @@ def test_a_year_takes_its_files_from_the_mirror_of_the_collection(catalog, year,
     assert _found(year.document, Wanted(Everything(), DateRange(2022, 2022))) == []
 
 
-def test_a_year_walks_its_items_when_the_mirror_cannot_answer(catalog, year, monkeypatch):
-    mirror = catalog["root"] / "zoned" / "items.parquet"
+def test_a_year_walks_its_items_when_the_mirror_cannot_answer(catalog, year, tmp_path, monkeypatch):
+    mirror = catalog["root"] / tmp_path.name / "items.parquet"
     mirror.unlink()
     assert _found(year.document, Wanted(Everything())) == _tiles(catalog, "a", "b")
     monkeypatch.setattr(parquet_query, "duckdb_status", lambda: (False, None))
@@ -148,6 +152,41 @@ def test_a_year_has_the_credit_of_its_collection(year):
     assert year.credit.title == "Land cover 2020"
     assert year.credit.makers == ("Land Institute",)
     assert year.credit.license == "CC-BY-4.0"
+
+
+def test_a_year_follows_an_index_of_items_that_an_item_holds(catalog, year, tmp_path):
+    """Turn one tile into the index of a quarter, in its item and in the mirror."""
+    import duckdb
+
+    index = f"{catalog['base']}/quarters/quarter=2025.Q4/items.parquet"
+    path = catalog["root"] / tmp_path.name / "2020" / "a" / "2020-a" / "2020-a.json"
+    item = json.loads(path.read_text())
+    media = "application/vnd.apache.parquet"
+    item["assets"]["data"].update(href=index, type=media)
+    path.write_text(json.dumps(item))
+    mirror = catalog["root"] / tmp_path.name / "items.parquet"
+    changed = mirror.with_name("changed.parquet")
+    duckdb.connect().execute(
+        f"COPY (SELECT * REPLACE (CASE WHEN id = '2020-a' THEN "
+        f"{{'data': {{'href': '{index}', 'type': '{media}', 'roles': ['data']}}}} "
+        f"ELSE assets END AS assets) FROM '{mirror}') TO '{changed}' (FORMAT parquet)"
+    )
+    changed.replace(mirror)
+    # The quarter lists the tile b of the tiles collection.
+    expected = [f"{catalog['base']}/tiles/b/b.tif", *_tiles(catalog, "b")]
+    assert _found(year.document, Wanted(Everything())) == expected
+
+
+def test_the_offer_of_full_detail_finds_the_collection_of_a_year(
+    iface, server, catalog, zoned, monkeypatch
+):
+    window = open_window(iface, server, catalog)
+    added = []
+    monkeypatch.setattr(Viewer, "add_detail", lambda _self, dataset, *_args: added.append(dataset))
+    window.offer.show_detail(f"{zoned}/2020/catalog.json", "Land cover 2020")
+    wait_for(lambda: added)
+    assert added[0].document.part_of is not None
+    window.disconnect_canvas()
 
 
 def test_the_window_adds_a_year_as_one_layer(iface, server, catalog, zoned):

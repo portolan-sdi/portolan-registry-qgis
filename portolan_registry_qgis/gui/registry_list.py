@@ -87,6 +87,8 @@ class RegistryList(Pane):
     collection_chosen = pyqtSignal(object)
     # Emits the new DateRange, or None, when the user changes the dates.
     dates_changed = pyqtSignal(object)
+    # The publishers of the registry are in the list.
+    registry_read = pyqtSignal()
 
     def __init__(
         self,
@@ -283,6 +285,7 @@ class RegistryList(Pane):
         entries, index_url = result
         self._index_url = index_url
         self.entries = entries
+        self.registry_read.emit()
         self.read_index()
 
     def read_index(self) -> None:

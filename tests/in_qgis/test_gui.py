@@ -41,7 +41,7 @@ from portolan_registry_qgis.gui import registry_list as registry_list_module
 from portolan_registry_qgis.gui import tasks as tasks_module
 from portolan_registry_qgis.gui import widgets as widgets_module
 from portolan_registry_qgis.gui import window as window_module
-from portolan_registry_qgis.gui.scope import EVERYTHING, FROM_LAYER, MAP_VIEW
+from portolan_registry_qgis.gui.scope import DRAW, EVERYTHING, FROM_LAYER, MAP_VIEW
 from portolan_registry_qgis.gui.widgets import DETAIL_ROLE, ON_MAP_ROLE, ROLE
 from portolan_registry_qgis.gui.window import SETTINGS_GROUP, RegistryWindow
 from portolan_registry_qgis.qgis_io import layers as layer_io
@@ -413,7 +413,8 @@ def test_a_read_that_ends_leaves_the_focus(iface, server, catalog):
     window.disconnect_canvas()
 
 
-def test_saved_collections_open_without_the_registry(iface, server, catalog):
+def open_favorites_offline(iface, server, catalog):
+    """Return a window that lists one favorite and cannot read its registry."""
     window = open_window(iface, server, catalog)
     open_collection(window)
     window.details.favorite.click()
@@ -421,11 +422,44 @@ def test_saved_collections_open_without_the_registry(iface, server, catalog):
     listed.reload(f"{catalog['base']}/no-registry.json")
     wait_for(lambda: listed.message.title.text() == "Can't reach the registry")
     listed.tabs.choose("favorites")
+    return window
+
+
+def test_saved_collections_open_without_the_registry(iface, server, catalog):
+    window = open_favorites_offline(iface, server, catalog)
+    listed = window.registry_list
     assert rows(listed.catalogs) == ["Test points"]
     assert listed.message.isHidden()
     listed.tabs.choose("publishers")
     assert listed.message.title.text() == "Can't reach the registry"
     assert listed.message.button.text() == "Try again"
+    listed.toggle_favorite(listed.favorites[0])
+    window.disconnect_canvas()
+
+
+def test_a_drawing_during_an_open_leaves_the_filter_on(iface, server, catalog):
+    window = open_item_files(iface, server, catalog)
+    details = window.details
+    details.scope_picker.choose(DRAW)
+    window.show_document(window.document)
+    assert not details.items_filter.isEnabled()
+    details.scope_picker.choose(EVERYTHING)
+    assert details.items_filter.isEnabled()
+    assert not details.items_filter.isChecked()
+    window.disconnect_canvas()
+
+
+def test_the_open_catalog_gets_its_entry_when_the_registry_arrives(iface, server, catalog):
+    window = open_favorites_offline(iface, server, catalog)
+    listed = window.registry_list
+    window._catalog = None  # noqa: SLF001 - a new panel has no open catalog
+    listed.catalogs.itemClicked.emit(listed.catalogs.item(0))
+    wait_for(lambda: window.document is not None and window.document.kind == "collection")
+    assert not window.report.isVisible()
+    listed.reload(f"{catalog['base']}/registry.json")
+    wait_for(window.report.isVisible)
+    assert window.catalog_tree.header.title.text() == "Test catalog"
+    assert rows(window.catalog_tree.tree) == ["Test points", "Missing"]
     listed.toggle_favorite(listed.favorites[0])
     window.disconnect_canvas()
 
@@ -2382,6 +2416,16 @@ def test_the_item_filter_keeps_the_items_in_the_area(iface, server, catalog):
     wait_for(lambda: rows(details.assets) == [ROW_A])
     assert details.items_line.text() == "1 of 2"
     # A move of the map lists the items again.
+    iface.canvas.setExtent(QgsRectangle(11.9, 43.9, 12.5, 44.7))
+    wait_for(lambda: rows(details.assets) == [ROW_B])
+    # A drawing that stops brings the filter back, also when the map moved.
+    details.scope_picker.choose(DRAW)
+    assert not details.items_filter.isEnabled()
+    iface.canvas.setExtent(QgsRectangle(10.9, 43.9, 11.5, 44.7))
+    details.scope_picker.choose(MAP_VIEW)
+    assert details.items_filter.isEnabled()
+    assert details.items_filter.isChecked()
+    wait_for(lambda: rows(details.assets) == [ROW_A])
     iface.canvas.setExtent(QgsRectangle(11.9, 43.9, 12.5, 44.7))
     wait_for(lambda: rows(details.assets) == [ROW_B])
     # The user can turn the filter off, and the area stays.

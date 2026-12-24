@@ -431,6 +431,7 @@ class DetailsPanel(Pane):
         self.scope_picker.changed.connect(self.state_changed)
         self.scope_picker.drawing_changed.connect(self.state_changed)
         self.scope_picker.changed.connect(self._scope_changed)
+        self.scope_picker.drawing_changed.connect(self._scope_changed)
         self.items_filter.toggled.connect(self._filter_toggled)
         self._items_timer.timeout.connect(self._items_changed)
         self.bar.query_cleared.connect(self.sql_tab.clear)
@@ -580,6 +581,18 @@ class DetailsPanel(Pane):
             facts.insert(1, (_("Files"), number(self._items_total)))
         self.facts.show_facts(facts)
 
+    def show_credit(
+        self, document: Document, catalog: CatalogEntry | None, makers: tuple[str, ...]
+    ) -> None:
+        """Show what the registry and the providers say about ``document``."""
+        self.byline.setText(self._byline(document, catalog, makers))
+        self.byline.setVisible(bool(self.byline.text()))
+        self._size = document_size(document, catalog)
+        root = catalog is not None and catalog.url == document.href
+        named = catalog.licenses if catalog is not None and root else ()
+        self._licenses = tuple(dict.fromkeys(license_name(name) for name in named))
+        self._show_facts(document)
+
     def show_document(
         self,
         document: Document,
@@ -596,13 +609,8 @@ class DetailsPanel(Pane):
         self._shown += 1
         self._probing = probing
         self._show_about(document, catalog)
-        self.byline.setText(self._byline(document, catalog, makers))
-        self.byline.setVisible(bool(self.byline.text()))
+        self.show_credit(document, catalog, makers)
         self.columns.show_columns(document.columns)
-        self._size = document_size(document, catalog)
-        root = catalog is not None and catalog.url == document.href
-        named = catalog.licenses if catalog is not None and root else ()
-        self._licenses = tuple(dict.fromkeys(license_name(name) for name in named))
         # Only the files QGIS can open show, and an archive that is a link
         # and an asset shows once.
         loadable = document.loadable()
@@ -968,6 +976,10 @@ class DetailsPanel(Pane):
 
         "Everything" turns the filter off. A move of the map lists the items again.
         """
+        if self.scope_picker.drawing():
+            # The list keeps its files until the user finishes the area.
+            self._name_filter()
+            return
         choice = (self.scope_picker.choice(), self._area_ready())
         if choice != self._choice:
             self._choice = choice

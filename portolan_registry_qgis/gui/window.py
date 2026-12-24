@@ -394,6 +394,7 @@ class RegistryWindow(QDockWidget):
         self.registry_list.catalog_chosen.connect(self._publisher_chosen)
         self.registry_list.collection_chosen.connect(self._collection_chosen)
         self.registry_list.dates_changed.connect(self._dates_changed)
+        self.registry_list.registry_read.connect(self._registry_read)
         self.catalog_tree.header.clicked.connect(self._open_catalog_details)
         self.catalog_tree.node_chosen.connect(self._choose)
         self.catalog_tree.node_opened.connect(lambda: self._show_screen(DATASET))
@@ -497,7 +498,7 @@ class RegistryWindow(QDockWidget):
         self._show_catalog_details()
 
         def opened(document: object, error: BaseException | None) -> None:
-            if self._catalog is not entry:
+            if not self._opens(entry):
                 return
             if not isinstance(document, Document):
                 self.details.show_failure(entry.title, entry.url, error)
@@ -507,6 +508,33 @@ class RegistryWindow(QDockWidget):
             self.catalog_tree.fill(None, document)
 
         self._documents.open(entry.url, opened)
+
+    def _opens(self, entry: CatalogEntry) -> bool:
+        """Return whether the catalog of ``entry`` is the open one."""
+        return self._catalog is not None and same_href(self._catalog.url, entry.url)
+
+    def _registry_read(self) -> None:
+        """Give the open catalog its registry entry, when it opened before the registry was read."""
+        opened = self._catalog
+        entry = None if opened is None else self.registry_list.entry_for(opened.url)
+        if opened is None or opened.registered or entry is None:
+            return
+
+        def icon(read: object, _error: BaseException | None) -> None:
+            if isinstance(read, Document) and read.icon:
+                self.images.request(read.icon, self._catalog_logo(entry))
+
+        self._catalog = entry
+        self.catalog_tree.header.show_entry(entry)
+        if entry.logo_url:
+            self.images.request(entry.logo_url, self._catalog_logo(entry))
+        else:
+            self._documents.open(entry.url, icon, quiet=True)
+        document = self._document
+        if document is not None:
+            self.details.show_credit(document, entry, self.dataset(document).credit.makers)
+        self._name_back()
+        self._sync_menu()
 
     def _collection_chosen(self, target: IndexRow | Bookmark) -> None:
         """Open the catalog of ``target``, then open the tree down to the collection."""
@@ -561,7 +589,7 @@ class RegistryWindow(QDockWidget):
 
     def _catalog_logo(self, entry: CatalogEntry) -> Callable[[Picture | None], None]:
         def show(picture: Picture | None) -> None:
-            if self._catalog is entry:
+            if self._opens(entry):
                 self.catalog_tree.header.set_logo(picture)
 
         return show

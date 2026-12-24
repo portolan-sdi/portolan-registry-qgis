@@ -274,7 +274,8 @@ def test_more_rows_keep_the_scroll_position(iface, server, catalog):
     click_more(tree)
     QgsApplication.processEvents()
     assert tree.currentItem() is window.catalog_tree.open_row
-    assert tree.verticalScrollBar().value() > 0
+    bar = tree.verticalScrollBar()
+    assert bar.value() > bar.maximum() / 2
     window.disconnect_canvas()
 
 

@@ -542,14 +542,14 @@ def layer(plugin, iface, catalog, tmp_path):
     return added
 
 
-def _shrink(catalog, layer):
+def _shrink(catalog, layer, columns="*"):
     """Give the source file of ``layer`` 7 rows."""
     from portolan_registry_qgis.core import parquet_query
 
     con = parquet_query.connection(parquet_layer.extension_directory()).cursor()
     name = str(layer.customProperty(parquet_layer.SOURCE_PROPERTY)).rsplit("/", 1)[-1]
     source, small = catalog["root"] / "points.parquet", catalog["root"] / f"small_{name}"
-    con.execute(f"COPY (SELECT * FROM '{source}' LIMIT 7) TO '{small}' (FORMAT parquet)")
+    con.execute(f"COPY (SELECT {columns} FROM '{source}' LIMIT 7) TO '{small}' (FORMAT parquet)")
     small.replace(catalog["root"] / name)
 
 
@@ -619,12 +619,14 @@ def test_a_new_column_is_an_edit(plugin, layer):
     assert parquet_layer.is_edited(_source(layer))
 
 
-def test_refresh_says_when_the_filter_fails(plugin, layer, iface, monkeypatch):
-    assert layer.setSubsetString('"fid" <= 3')
-    monkeypatch.setattr(type(layer), "setSubsetString", lambda *_: False)
+def test_refresh_says_when_the_filter_fails(plugin, layer, iface, catalog):
+    column = _first_field(layer)
+    assert layer.setSubsetString(f'"{column}" IS NULL')
+    _shrink(catalog, layer, f"* EXCLUDE ({column})")
     plugin.refresh_action.trigger()
     wait_for(lambda: "The filter of points does not work" in _texts(iface), timeout=60)
-    monkeypatch.undo()
+    assert layer.subsetString() == ""
+    assert layer.featureCount() == 7
 
 
 @pytest.mark.parametrize("accept", [True, False])

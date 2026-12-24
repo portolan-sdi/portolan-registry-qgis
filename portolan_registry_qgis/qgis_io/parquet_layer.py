@@ -99,9 +99,11 @@ _SUFFIXES = (".gpkg", ".vrt", ".parquet")
 _SCRATCH_FILE = re.compile(
     r"portolan_registry/layers/(session-[^/]+)/([0-9a-f]{32}\.(?:gpkg|vrt))(\|.*)?$"
 )
+# The file with this suffix keeps what a copy held when it was new, from ``_contents``.
+_NEW = ".new"  # i18n: skip - a file suffix
 # SQLite keeps the first four next to a GeoPackage while a connection is
-# open. GDAL writes raster statistics to the last.
-_SIDECARS = ("", "-wal", "-shm", "-journal", ".aux.xml")  # i18n: skip - file suffixes
+# open. GDAL writes raster statistics to the fifth.
+_SIDECARS = ("", "-wal", "-shm", "-journal", ".aux.xml", _NEW)  # i18n: skip - file suffixes
 # Reentrant, because a layer that the garbage collector deletes calls _let_go.
 _lock = threading.RLock()
 _session: Path | None = None
@@ -110,8 +112,6 @@ EDITED_PROPERTY = "portolan/parquet_edited"
 # The modification time of each new copy, in 2000. An edit changes it, and so does a layer filter.
 # Opening and reading a GeoPackage keeps it.
 _UNEDITED = 946_684_800
-# What each copy of this QGIS session held when it was new, from ``_contents``.
-_new_contents: dict[Path, str] = {}
 # A copy has this suffix until it is complete.
 _PART = ".part.gpkg"  # i18n: skip - a file suffix
 # A map that crosses this many degrees of longitude shows the world.
@@ -484,7 +484,7 @@ def prepare(
         part.rename(path)
         contents = _contents(path)
         if contents is not None:
-            _new_contents[path] = contents
+            Path(f"{path}{_NEW}").write_text(contents, encoding="utf-8")
     except BaseException:
         _remove(part)
         discard_path(path)
@@ -708,6 +708,7 @@ def reopen(layer: QgsVectorLayer, prepared: Prepared) -> bool:
     """
     source = f"{prepared.path}|layername={LAYER}"
     old_source, old, subset = layer.source(), source_path(layer), layer.subsetString()
+    names = [field.name() for field in layer.dataProvider().fields()]
     opens = QgsVectorLayer(source, layer.name(), "ogr").isValid()
     if opens:
         layer.setDataSource(source, layer.name(), "ogr")
@@ -718,11 +719,19 @@ def reopen(layer: QgsVectorLayer, prepared: Prepared) -> bool:
         raise OSError(_("QGIS could not open {path}").format(path=prepared.path))
     hold_path(prepared.path, layer)
     layer.removeCustomProperty(EDITED_PROPERTY)
-    filtered = not subset or layer.setSubsetString(subset)
+    # GDAL accepts a filter on a column that is gone, and the layer then shows the wrong features.
+    kept = {field.name() for field in layer.dataProvider().fields()}
+    gone = any(name not in kept and _mentions(subset, name) for name in names)
+    filtered = not subset or (not gone and layer.setSubsetString(subset))
     if old is not None and _is_unused(old):
         _remove(old)
     layer.triggerRepaint()
     return filtered
+
+
+def _mentions(subset: str, name: str) -> bool:
+    """Return whether the filter ``subset`` holds the column ``name``."""
+    return re.search(rf"(?<!\w){re.escape(name)}(?!\w)", subset, re.IGNORECASE) is not None
 
 
 def _own_prefix() -> str:
@@ -787,7 +796,7 @@ def mark_unedited(path: Path) -> None:
 
 
 def is_edited(path: Path) -> bool:
-    """Return whether a copy may hold edits. One of an earlier session counts once it changes."""
+    """Return whether a copy may hold edits. A layer filter is no edit."""
     if path.suffix != ".gpkg" or path.name == _PLACEHOLDER or path.name.endswith(_PART):
         return False
     try:
@@ -795,8 +804,10 @@ def is_edited(path: Path) -> bool:
             return False
     except OSError:
         return False
-    new = _new_contents.get(path)
-    return new is None or _contents(path) != new
+    try:
+        return _contents(path) != Path(f"{path}{_NEW}").read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return True
 
 
 def _contents(path: Path) -> str | None:
@@ -834,7 +845,6 @@ def _remove(path: Path) -> None:
     Windows refuses to delete a file that is still open. The next sweep, or
     ``remove_stale`` in a later session, deletes it then.
     """
-    _new_contents.pop(path, None)
     for suffix in _SIDECARS:
         with contextlib.suppress(OSError):
             Path(f"{path}{suffix}").unlink(missing_ok=True)

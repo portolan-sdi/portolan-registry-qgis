@@ -98,8 +98,8 @@ class IndexContext:
     schemes: Mapping[str, Any] = field(default_factory=dict)
     # True when only the rows of ``items`` count, because the index lists other items too.
     only_items: bool = False
-    # True when the index is small enough to download in one request.
-    whole: bool = False
+    # The path of the local copy of each index URL that has one.
+    copies: Mapping[str, str] = field(default_factory=dict)
     # The globs of the collection that mark an index file, as in ``loadable.index_globs``.
     globs: tuple[str, ...] = ()
 
@@ -107,6 +107,14 @@ class IndexContext:
     def ids(self) -> list[str] | None:
         """The IDs of the rows that count, or None for every row."""
         return list(self.items) if self.only_items else None
+
+    def sources(self, urls: Iterable[str]) -> list[str]:
+        """Return what DuckDB reads for ``urls``: the local copy of each, else the URL."""
+        return [self.copies.get(url, url) for url in urls]
+
+    def url_of(self, source: str) -> str:
+        """Return the URL of a file that ``sources`` gave, against which its hrefs resolve."""
+        return next((url for url, path in self.copies.items() if path == source), source)
 
 
 @dataclass(frozen=True)
@@ -511,18 +519,17 @@ def listed_files(
     One query reads all the files. The columns of the first file set the query.
     A relative href resolves as in ``mirror_files``, against the file of its row.
     """
-    plan = parquet_query.read_plan(con, urls[0], cancelled)
-    ids = context.ids if context is not None else None
-    sql, params = wanted_query(plan, wanted, ids)
+    context = context or IndexContext()
+    sources = context.sources(urls)
+    plan = parquet_query.read_plan(con, sources[0], cancelled)
+    sql, params = wanted_query(plan, wanted, context.ids)
     found: dict[str, ItemFile] = {}
     # The cursor stops the running query when ``cancelled`` returns True.
     with parquet_query.cursor(con, cancelled) as cursor:
-        if context is not None and context.whole:
-            parquet_query.read_whole_files(cursor)
-        result = cursor.execute(sql, [urls, *params])
+        result = cursor.execute(sql, [sources, *params])
         while rows := result.fetchmany(_BATCH_ROWS):
             for *row, source in rows:
-                file = row_file(tuple(row), source, wanted, context)
+                file = row_file(tuple(row), context.url_of(source), wanted, context)
                 if file is not None:
                     found.setdefault(file.href, file)
     return list(found.values())
@@ -541,9 +548,9 @@ def lists_once(
         f"FROM read_parquet(?, union_by_name = true) WHERE {_ID_TEST}"
     )
     with parquet_query.cursor(con, cancelled) as cursor:
-        if context.whole:
-            parquet_query.read_whole_files(cursor)
-        return bool(cursor.execute(sql, [urls, ids]).fetchone() == (len(ids), len(ids)))
+        return bool(
+            cursor.execute(sql, [context.sources(urls), ids]).fetchone() == (len(ids), len(ids))
+        )
 
 
 def row_json(value: object) -> object:

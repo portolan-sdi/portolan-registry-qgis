@@ -24,7 +24,7 @@ from portolan_registry_qgis.core import parquet_query
 from portolan_registry_qgis.core.i18n import _
 from portolan_registry_qgis.core.query import QueryError
 from portolan_registry_qgis.core.tile_service import ServedTiles
-from portolan_registry_qgis.qgis_io import mosaic, parquet_layer
+from portolan_registry_qgis.qgis_io import mirror_copy, mosaic, parquet_layer
 from portolan_registry_qgis.qgis_io.layers import (
     PMTILES_PROPERTY,
     LayerError,
@@ -172,6 +172,7 @@ class PortolanRegistryPlugin:
             self.provider = None
         self.server.stop()
         parquet_query.close()
+        mirror_copy.clear()
         parquet_layer.close_session()
 
     @staticmethod

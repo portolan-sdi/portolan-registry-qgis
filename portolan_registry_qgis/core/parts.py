@@ -8,12 +8,11 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from portolan_registry_qgis.core import mirror as mirrors
-from portolan_registry_qgis.core import parquet_query
 from portolan_registry_qgis.core.loadable import index_globs
 from portolan_registry_qgis.core.stac import parent_href, read_fetched
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
     from concurrent.futures import Executor
 
     from portolan_registry_qgis.core.download import FetchJson
@@ -21,8 +20,6 @@ if TYPE_CHECKING:
 
 # The most parents that a search for the collection reads.
 MAX_PARENTS = 8
-# The largest mirror, in bytes, that DuckDB downloads in one request.
-MAX_WHOLE = 16_000_000
 
 
 def holding_collection(document: Document, fetch_json: FetchJson) -> Document | None:
@@ -79,36 +76,18 @@ def linked_items(
 
 
 def part_context(
-    con: parquet_query.Connection,
-    document: Document,
-    fetch_json: FetchJson,
-    executor: Executor | None = None,
-    cancelled: Callable[[], bool] | None = None,
-) -> tuple[list[str], mirrors.IndexContext] | None:
-    """Return the mirror of the collection that holds ``document``, and the context of its rows.
+    document: Document, items: Mapping[str, str], copies: Mapping[str, str]
+) -> mirrors.IndexContext:
+    """Return what resolves the rows of ``items``, which ``document`` links, in a mirror.
 
-    Return None when the mirror does not list each item below ``document`` once.
+    ``copies`` maps the URL of a mirror of the collection to its local copy.
     """
-    urls = list(mirrors.mirror_hrefs(document.part_of)) if document.part_of is not None else []
-    if not urls:
-        return None
-    items = linked_items(document, fetch_json, executor, cancelled)
-    if not items:
-        return None
-    context = mirrors.IndexContext(
+    return mirrors.IndexContext(
         items,
         nested=True,
         names=mirrors.band_names(document),
         schemes=document.storage,
         only_items=True,
-        whole=_is_small(document.part_of, urls),
+        copies=copies,
         globs=index_globs(document.part_of) if document.part_of is not None else (),
     )
-    return (urls, context) if mirrors.lists_once(con, urls, context, cancelled) else None
-
-
-def _is_small(collection: Document | None, urls: list[str]) -> bool:
-    """Return whether ``collection`` declares a size up to ``MAX_WHOLE`` for each of ``urls``."""
-    assets = collection.assets if collection is not None else ()
-    sizes = {asset.href: asset.size for asset in assets if asset.size is not None}
-    return all(url in sizes and sizes[url] <= MAX_WHOLE for url in urls)

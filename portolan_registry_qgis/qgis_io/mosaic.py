@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import uuid
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
@@ -24,7 +24,6 @@ from portolan_registry_qgis.core.dates import in_range
 from portolan_registry_qgis.core.download import Walk, walk
 from portolan_registry_qgis.core.i18n import _, ngettext, number
 from portolan_registry_qgis.core.loadable import index_globs, with_index_globs
-from portolan_registry_qgis.core.parts import part_context
 from portolan_registry_qgis.core.provenance import source_files
 from portolan_registry_qgis.core.stac import read_fetched, with_schemes
 from portolan_registry_qgis.qgis_io import parquet_layer
@@ -37,6 +36,7 @@ from portolan_registry_qgis.qgis_io.layers import (
     remote_reads,
 )
 from portolan_registry_qgis.qgis_io.log import log
+from portolan_registry_qgis.qgis_io.mirror_copy import local_copies, part_rows
 from portolan_registry_qgis.qgis_io.network import run_task
 
 if TYPE_CHECKING:
@@ -91,6 +91,7 @@ def item_files_in(
             con = parquet_query.connection(parquet_layer.extension_directory())
             found: list[mirrors.ItemFile] = []
             rows = mirrors.index_context(start, context.names)
+            rows = replace(rows, copies=local_copies(start, list(indexes)))
             for url in indexes:
                 found += mirrors.listed_files(con, [url], wanted, cancelled, rows)
             return _once(found)
@@ -132,7 +133,7 @@ def _part_files(
 
     try:
         con = parquet_query.connection(parquet_layer.extension_directory())
-        found = part_context(con, part, fetch_json, executor, cancelled)
+        found = part_rows(con, part, fetch_json, executor, cancelled)
         files = mirrors.listed_files(con, found[0], wanted, cancelled, found[1]) if found else None
     except mirrors.NestedIndexError:
         return None

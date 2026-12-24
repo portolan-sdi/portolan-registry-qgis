@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Add as one layer** works on a sub-catalog of a collection. In GLC_FCS30D, select **Land cover 2022** to add all the tiles of that year in the area of interest. Before, only the innermost catalogs, which hold 10° of longitude each, had the action. The Processing tool **Load collection** takes the URL of such a sub-catalog too.
+- **Add as one layer** and **Files** find the items of a collection faster. The plugin downloads a small stac-geoparquet mirror once for each session. In GLC_FCS30D, a second search takes less than 0.1 seconds.
 - The registry opens as a panel that docks beside the map. Float it, and it becomes a window. A wide panel shows the collections and the open dataset side by side, and a narrow one shows one of them at a time.
 - One button adds a dataset to the map. Its menu lists the other actions, such as **Load full data** and **Download…**, and says what each one does. When you choose an area, the button reads **Load data in area**.
 - A dataset opens on an **Overview** page. **Columns** and **Files** are pages of their own, and the area and the dates sit next to the button. The line under the title names the organizations that made the data and the day of the last update.

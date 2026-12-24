@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -11,9 +13,10 @@ from qgis.core import QgsProject
 from portolan_registry_qgis.core import parquet_query
 from portolan_registry_qgis.core.dates import DateRange
 from portolan_registry_qgis.core.loadable import has_item_files
+from portolan_registry_qgis.core.mirror import mirror_hrefs
 from portolan_registry_qgis.core.scope import Everything, Wanted
 from portolan_registry_qgis.gui.viewer import Viewer
-from portolan_registry_qgis.qgis_io import items, mosaic, network
+from portolan_registry_qgis.qgis_io import items, mirror_copy, mosaic, network
 from portolan_registry_qgis.qgis_io.blocking import open_dataset
 from portolan_registry_qgis.qgis_io.items import find_items
 from portolan_registry_qgis.qgis_io.network import fetch_json
@@ -101,8 +104,8 @@ def _tiles(catalog, *keys, of=2020):
     return [f"{catalog['base']}/yearly/{of}/{key}/{key}.tif" for key in keys]
 
 
-def _found(document, wanted):
-    return sorted(file.href for file in mosaic.item_files_in(document, wanted, fetch_json))
+def _found(document, wanted, fetch=fetch_json):
+    return sorted(file.href for file in mosaic.item_files_in(document, wanted, fetch))
 
 
 def _no_walk(*_args, **_kwargs):
@@ -239,3 +242,45 @@ def test_a_group_of_collections_does_not_merge(iface, server, catalog):
     assert window.document.part_of is None
     assert not window.details.bar.mosaic.isVisible()
     window.disconnect_canvas()
+
+
+def test_searches_share_one_download_of_the_mirror(catalog, year, monkeypatch):
+    reads = []
+
+    def counted(url):
+        reads.append(url)
+        return network.fetch_bytes(url)
+
+    monkeypatch.setattr(mirror_copy, "fetch_bytes", counted)
+    executor = network.QtExecutor(4)
+    try:
+        for scope in (Everything(), WEST_VIEW):
+            found = mosaic.item_files_in(year.document, Wanted(scope), fetch_json, executor)
+            assert found
+    finally:
+        executor.shutdown()
+    # The second search reads no catalog either, and the collection has the same mirror.
+    assert _found(year.document, Wanted(Everything()), _no_walk) == _tiles(catalog, "a", "b")
+    assert len(mosaic.item_files_in(year.document.part_of, Wanted(Everything()), fetch_json)) == 4
+    assert find_items(year.document.part_of, Wanted(Everything()), fetch_json).total == 4
+    assert reads == list(mirror_hrefs(year.document.part_of))
+
+
+def test_a_new_version_of_the_mirror_downloads_again(year):
+    collection = year.document.part_of
+    (url,) = mirror_hrefs(collection)
+    first = mirror_copy.local_copies(collection, [url])
+    assert mirror_copy.local_copies(collection, [url]) == first
+    changed = replace(collection, assets=(replace(collection.assets[0], checksum="1220ff"),))
+    second = mirror_copy.local_copies(changed, [url])
+    assert second != first
+    mirror_copy.clear()
+    assert not Path(second[url]).exists()
+
+
+@pytest.mark.parametrize("size", [None, mirror_copy.MAX_COPY + 1])
+def test_a_large_mirror_or_one_of_unknown_size_gets_no_copy(year, size):
+    collection = year.document.part_of
+    (url,) = mirror_hrefs(collection)
+    large = replace(collection, assets=(replace(collection.assets[0], size=size),))
+    assert mirror_copy.local_copies(large, [url]) == {}

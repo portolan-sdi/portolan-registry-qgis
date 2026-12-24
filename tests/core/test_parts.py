@@ -14,7 +14,6 @@ from portolan_registry_qgis.core.items import listed_item
 from portolan_registry_qgis.core.loadable import has_item_files
 from portolan_registry_qgis.core.mirror import wanted_query
 from portolan_registry_qgis.core.parts import (
-    MAX_WHOLE,
     holding_collection,
     linked_items,
     part_context,
@@ -153,47 +152,33 @@ def test_linked_items_refuses_two_items_with_one_file_name():
         (("2022-a", "2022-b", "2022-b"), False),
     ],
 )
-def test_part_context_needs_a_mirror_that_lists_each_item_once(tmp_path, ids, listed):
-    path = tmp_path / "items.parquet"
+def test_lists_once_reads_the_local_copy_of_a_mirror(tmp_path, ids, listed):
+    path = (tmp_path / "copy.parquet").as_posix()
     con = parquet_query.connection()
     rows = ", ".join(f"('{ident}')" for ident in ids)
     con.execute(f"COPY (SELECT * FROM (VALUES {rows}) t(id)) TO '{path}' (FORMAT parquet)")
     documents = _documents()
     part = _part(documents)
-    mirror = part.part_of.assets[0]
-    object.__setattr__(mirror, "href", str(path))
-    found = part_context(con, part, documents.__getitem__)
-    assert (found is not None) is listed
-    if found is not None:
-        urls, context = found
-        assert urls == [str(path)]
-        assert context.ids == ["2022-a", "2022-b"]
+    items = linked_items(part, documents.__getitem__)
+    assert items is not None
+    url = f"{BASE}/items.parquet"
+    context = part_context(part, items, {url: path})
+    assert context.ids == ["2022-a", "2022-b"]
+    assert mirror_module.lists_once(con, [url], context) is listed
 
 
-@pytest.mark.parametrize(
-    ("size", "whole"), [(None, False), (MAX_WHOLE, True), (MAX_WHOLE + 1, False)]
-)
-def test_part_context_downloads_a_small_mirror_whole(monkeypatch, size, whole):
-    monkeypatch.setattr(mirror_module, "lists_once", lambda *_args: True)
-    documents = _documents(**({} if size is None else {"file:size": size}))
-    found = part_context(parquet_query.connection(), _part(documents), documents.__getitem__)
-    assert found is not None
-    assert found[1].whole is whole
-
-
-def test_read_whole_files_changes_one_cursor_only():
+def test_the_hrefs_of_a_local_copy_resolve_against_the_url_of_the_mirror(tmp_path):
+    path = (tmp_path / "copy.parquet").as_posix()
     con = parquet_query.connection()
-    query = "SELECT current_setting('force_download')"
-    with parquet_query.cursor(con) as cur:
-        parquet_query.read_whole_files(cur)
-        assert cur.execute(query).fetchone() == (True,)
-    with parquet_query.cursor(con) as cur:
-        assert cur.execute(query).fetchone() == (False,)
-
-
-def test_part_context_needs_a_mirror():
-    documents = _documents(roles=["data"])
-    assert part_context(parquet_query.connection(), _part(documents), documents.__getitem__) is None
+    con.execute(
+        "COPY (SELECT 'a' AS id, [0, 0, 1, 1]::DOUBLE[] AS bbox, "
+        "{'data': {'href': './a.tif', 'type': 'image/tiff; application=geotiff'}} AS assets, "
+        f"[{{'rel': 'self', 'href': './a/a.json'}}] AS links) TO '{path}' (FORMAT parquet)"
+    )
+    url = f"{BASE}/items.parquet"
+    context = mirror_module.IndexContext(copies={url: path})
+    (file,) = mirror_module.listed_files(con, [url], Wanted(Everything()), None, context)
+    assert file.href == f"{BASE}/a/a.tif"
 
 
 BBOX = "STRUCT(xmin DOUBLE, ymin DOUBLE, xmax DOUBLE, ymax DOUBLE)"

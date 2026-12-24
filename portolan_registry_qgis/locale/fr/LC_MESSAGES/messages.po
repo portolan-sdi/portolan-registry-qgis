@@ -556,6 +556,7 @@ msgstr "Impossible de lire {url}, l'extension lit donc chaque item : {error}"
 
 #: portolan_registry_qgis/gui/details.py
 #: portolan_registry_qgis/qgis_io/blocking.py
+#: portolan_registry_qgis/qgis_io/mirror_copy.py
 #: portolan_registry_qgis/qgis_io/mosaic.py
 #: portolan_registry_qgis/qgis_io/tileserver.py
 #, python-brace-format

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from portolan_registry_qgis.core import items as entries
@@ -11,10 +12,10 @@ from portolan_registry_qgis.core.download import Walk, walk
 from portolan_registry_qgis.core.i18n import _, ngettext, number
 from portolan_registry_qgis.core.items import ItemList
 from portolan_registry_qgis.core.loadable import index_globs
-from portolan_registry_qgis.core.parts import part_context
 from portolan_registry_qgis.core.scope import Everything
 from portolan_registry_qgis.qgis_io import parquet_layer
 from portolan_registry_qgis.qgis_io.log import log
+from portolan_registry_qgis.qgis_io.mirror_copy import local_copies, part_rows
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -50,11 +51,12 @@ def find_items(
 
         try:
             con = parquet_query.connection(parquet_layer.extension_directory())
-            found = part_context(con, document, fetch_json, executor, cancelled) if part else None
+            if part:
+                found = part_rows(con, document, fetch_json, executor, cancelled)
+            else:
+                found = urls, replace(context, copies=local_copies(document, urls))
             if found is not None:
-                urls, context = found
-            if found is not None or not part:
-                return _indexed(con, urls, wanted, cancelled, context)
+                return _indexed(con, found[0], wanted, cancelled, found[1])
         except (duckdb.Error, OSError, ValueError) as error:
             if cancelled is not None and cancelled():
                 return ItemList((), 0, 0)
@@ -75,26 +77,25 @@ def _indexed(
 ) -> ItemList:
     """Return the ``wanted`` items that the index files at ``urls`` list, in three queries."""
     ids = context.ids
-    plan = parquet_query.read_plan(con, urls[0], cancelled)
+    sources = context.sources(urls)
+    plan = parquet_query.read_plan(con, sources[0], cancelled)
     listed_sql, listed_params = entries.list_query(plan, wanted, ids)
     filtered = not isinstance(wanted.scope, Everything) or (
         wanted.dates is not None and wanted.dates.active
     )
     with parquet_query.cursor(con, cancelled) as cursor:
-        if context.whole:
-            parquet_query.read_whole_files(cursor)
         if ids is None:
-            total = _count(cursor.execute(entries.TOTAL_QUERY, [urls]).fetchone())
+            total = _count(cursor.execute(entries.TOTAL_QUERY, [sources]).fetchone())
         else:
             total = len(ids)
         matching = total
         if filtered:
             counted_sql, counted_params = entries.count_query(plan, wanted, ids)
-            matching = _count(cursor.execute(counted_sql, [urls, *counted_params]).fetchone())
-        rows = cursor.execute(listed_sql, [urls, *listed_params]).fetchall()
+            matching = _count(cursor.execute(counted_sql, [sources, *counted_params]).fetchone())
+        rows = cursor.execute(listed_sql, [sources, *listed_params]).fetchall()
     found: dict[str, entries.ListedItem] = {}
     for *row, source in rows:
-        entry = entries.listed_item(tuple(row), source, context)
+        entry = entries.listed_item(tuple(row), context.url_of(source), context)
         if entry is not None:
             found.setdefault(entry.file.href, entry)
     # A row without a file to add leaves the count of matches.

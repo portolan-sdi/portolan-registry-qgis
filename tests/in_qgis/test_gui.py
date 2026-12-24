@@ -22,7 +22,7 @@ from qgis.core import (
     QgsVectorLayer,
     QgsVectorTileLayer,
 )
-from qgis.PyQt.QtCore import QSize, Qt
+from qgis.PyQt.QtCore import QEvent, QSize, Qt
 from qgis.PyQt.QtGui import QColor, QDesktopServices, QPalette
 from qgis.PyQt.QtWidgets import QComboBox, QFileDialog, QMessageBox, QPushButton
 
@@ -549,6 +549,14 @@ def test_a_publisher_opens_on_its_own_page_again(iface, server, catalog):
     QgsApplication.processEvents()
     assert window.catalog_tree.tree.hasFocus()
     assert window.document.kind == "catalog"
+    window.disconnect_canvas()
+
+
+def test_a_cleared_panel_takes_the_last_events(iface, server, catalog):
+    window = open_window(iface, server, catalog)
+    body = window.__dict__.pop("body")
+    assert not window.eventFilter(body, QEvent(QEvent.Type.Resize))
+    window.body = body
     window.disconnect_canvas()
 
 

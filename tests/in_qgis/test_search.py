@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import pytest
 from qgis.core import QgsApplication, QgsProject
+from qgis.PyQt.QtCore import QSignalBlocker
+from qgis.PyQt.QtWidgets import QTreeWidgetItem
 
 from portolan_registry_qgis.core import parquet_query
 from portolan_registry_qgis.core.dates import DASH
 from portolan_registry_qgis.gui.scope import EVERYTHING
+from portolan_registry_qgis.gui.widgets import ROLE, More
 from portolan_registry_qgis.gui.window import RegistryWindow
 from portolan_registry_qgis.qgis_io import mosaic
 from portolan_registry_qgis.qgis_io.documents import DocumentCache
@@ -172,37 +175,82 @@ def test_favorites_and_recent_survive_a_new_window(iface, server, catalog):
     again.disconnect_canvas()
 
 
-@pytest.mark.parametrize("choice", ["row", "header"])
-def test_a_page_chosen_during_a_reveal_stays(iface, server, catalog, monkeypatch, choice):
-    window = open_search(iface, server, catalog)
-    wait_for(lambda: window.registry_list.index is not None)
-    search(window, "edifici")
+def hold_themes(window, monkeypatch):
+    """Hold the reads of the themes catalog, and return a function that ends them."""
     held = []
-    read = window._documents.open  # noqa: SLF001 - the test ends the read itself
+    documents = window._documents  # noqa: SLF001 - the test ends the reads itself
+    read = documents.open
 
     def hold(href, then, *, quiet=False):
-        if href.endswith(("/themes/catalog.json", "/themes/collection.json")):
+        if href.endswith("/themes/catalog.json"):
             held.append((href, then, quiet))
         else:
             read(href, then, quiet=quiet)
 
-    monkeypatch.setattr(window._documents, "open", hold)  # noqa: SLF001 - as above
+    def release():
+        monkeypatch.setattr(documents, "open", read)
+        for href, then, quiet in held:
+            read(href, then, quiet=quiet)
+
+    monkeypatch.setattr(documents, "open", hold)
+    return release
+
+
+def start_reveal(iface, server, catalog, monkeypatch):
+    """Choose a nested search result, and return its window and a function that ends the reads."""
+    window = open_search(iface, server, catalog)
+    wait_for(lambda: window.registry_list.index is not None)
+    search(window, "edifici")
+    release = hold_themes(window, monkeypatch)
     click(window.registry_list.catalogs, "Edifici particellari")
+    wait_for(lambda: window.catalog_tree.tree.topLevelItemCount() > 0)
+    wait_for(lambda: window.document is not None)
+    return window, release
+
+
+@pytest.mark.parametrize("opened", ["themes", "search"])
+def test_a_page_chosen_during_a_reveal_stays(iface, server, catalog, monkeypatch, opened):
+    window, release = start_reveal(iface, server, catalog, monkeypatch)
     tree = window.catalog_tree.tree
-    wait_for(lambda: held and tree.topLevelItemCount() > 0)
-    if choice == "header":
+    row = tree.topLevelItem(0) if opened == "themes" else None
+    if row is None:
         window.catalog_tree.header.clicked.emit()
     else:
-        tree.setCurrentItem(tree.topLevelItem(tree.topLevelItemCount() - 1))
-    title = window.details.title.text()
-    monkeypatch.setattr(window._documents, "open", read)  # noqa: SLF001 - as above
-    done = []
-    for href, then, quiet in held:
-        read(href, then, quiet=quiet)
-        read(href, lambda *_: done.append(1), quiet=True)
-    wait_for(lambda: len(done) == len(held))
-    assert title != "Edifici particellari"
-    assert window.document is None or window.document.id != "buildings"
+        tree.setCurrentItem(row)
+    release()
+    wait_for(lambda: tree.topLevelItem(0).child(0).text(0) == "Edifici")
+    wait_for(lambda: window.document is not None)
+    assert tree.currentItem() is row
+    assert window.document.id == opened
+    window.disconnect_canvas()
+
+
+def test_a_click_on_the_open_row_stops_a_reveal(iface, server, catalog, monkeypatch):
+    window, release = start_reveal(iface, server, catalog, monkeypatch)
+    tree = window.catalog_tree.tree
+    row = tree.topLevelItem(0)
+    with QSignalBlocker(tree):
+        # The row was current before the user chose the search result.
+        tree.setCurrentItem(row)
+    tree.itemClicked.emit(row, 0)
+    release()
+    wait_for(lambda: row.child(0).text(0) == "Edifici")
+    wait_for(lambda: window.document is not None)
+    assert tree.currentItem() is row
+    window.disconnect_canvas()
+
+
+def test_more_rows_do_not_stop_a_reveal(iface, server, catalog, monkeypatch):
+    window, release = start_reveal(iface, server, catalog, monkeypatch)
+    tree = window.catalog_tree.tree
+    more = QTreeWidgetItem(["Show 1 more"])
+    more.setData(0, ROLE, More(()))
+    tree.addTopLevelItem(more)
+    tree.setCurrentItem(more)
+    tree.itemClicked.emit(more, 0)
+    assert tree.currentItem() is None
+    release()
+    wait_for(lambda: window.document is not None and window.document.id == "buildings")
     window.disconnect_canvas()
 
 

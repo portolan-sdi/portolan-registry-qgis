@@ -284,7 +284,9 @@ class RegistryWindow(QDockWidget):
 
     def eventFilter(self, watched: Any, event: Any) -> bool:
         """Lay the panel out again when its width changes."""
-        if watched is self.body and event.type() == QEvent.Type.Resize:
+        # Python can clear a closed panel before Qt sends its last events.
+        body = getattr(self, "body", None)
+        if body is not None and watched is body and event.type() == QEvent.Type.Resize:
             self._lay_out()
         return bool(super().eventFilter(watched, event))
 

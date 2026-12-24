@@ -353,8 +353,13 @@ class CatalogTree(Pane):
         more = item.data(0, ROLE)
         if not isinstance(more, More):
             if isinstance(more, (Node, ItemFiles)):
+                # A click on the open row is a choice too.
+                self.stop_reveal()
                 self.node_opened.emit()
             return
+        if self.tree.currentItem() is item:
+            # Else Qt moves to the row beside it, which opens that dataset.
+            self.tree.setCurrentItem(None)
         parent = item.parent()
         if parent is None:
             self.tree.takeTopLevelItem(self.tree.indexOfTopLevelItem(item))

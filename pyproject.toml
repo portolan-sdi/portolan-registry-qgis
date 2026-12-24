@@ -164,6 +164,7 @@ ignore = [
 "portolan_registry_qgis/gui/registry_list.py" = ["ANN401"]
 "portolan_registry_qgis/gui/scope.py" = ["ANN401"]
 "portolan_registry_qgis/gui/style.py" = ["ANN401"]
+"portolan_registry_qgis/gui/title_drag.py" = ["ANN401"]
 "portolan_registry_qgis/gui/widgets.py" = ["ANN401"]
 "portolan_registry_qgis/gui/window.py" = ["ANN401"]
 "portolan_registry_qgis/qgis_io/canvas.py" = ["ANN401"]

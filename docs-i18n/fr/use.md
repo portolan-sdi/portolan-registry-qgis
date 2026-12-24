@@ -1,12 +1,12 @@
 ---
-source_sha256: 8870597db92d62cb61ca6ebd9cf65aa4803ce3fafc286b21135604a3431d6ea1
+source_sha256: 34ac6c90b43c43988ad53c50b6575498917e3a98e90355b9d234ee8ce27d5f74
 ---
 
 <!-- vale off -->
 
 # Utilisation
 
-Ouvrez le panneau depuis **Internet > Portolan Registry** ou le bouton de la barre d'outils. Il s'ancre à droite de la carte. Faites glisser sa barre de titre pour l'ancrer ailleurs ou pour le laisser flotter comme une fenêtre. QGIS garde sa place d'une session à l'autre.
+Ouvrez le panneau depuis **Internet > Portolan Registry** ou le bouton de la barre d'outils. Il s'ancre à droite de la carte. Faites glisser sa barre de titre pour l'ancrer ailleurs ou pour le laisser flotter comme une fenêtre. Double-cliquez sur la barre de titre du panneau flottant pour l'ancrer à nouveau. QGIS garde sa place d'une session à l'autre.
 
 Un panneau large montre les collections d'un éditeur à côté du jeu de données ouvert. Un panneau étroit montre une seule des deux parties à la fois, et le bouton en haut à gauche revient en arrière.
 

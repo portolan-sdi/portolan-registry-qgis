@@ -1,6 +1,6 @@
 # Use
 
-Open the panel from **Web > Portolan Registry** or the toolbar button. It docks at the right of the map. Drag its title bar to dock it elsewhere or to float it as a window. QGIS keeps its place from one session to the next.
+Open the panel from **Web > Portolan Registry** or the toolbar button. It docks at the right of the map. Drag its title bar to dock it elsewhere or to float it as a window. Double-click the title bar of the floating panel to dock it again. QGIS keeps its place from one session to the next.
 
 A wide panel shows the collections of a publisher beside the open dataset. A narrow panel shows one of them at a time, and the button at its top left goes back.
 

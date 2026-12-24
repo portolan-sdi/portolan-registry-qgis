@@ -1,12 +1,12 @@
 ---
-source_sha256: 8870597db92d62cb61ca6ebd9cf65aa4803ce3fafc286b21135604a3431d6ea1
+source_sha256: 34ac6c90b43c43988ad53c50b6575498917e3a98e90355b9d234ee8ce27d5f74
 ---
 
 <!-- vale off -->
 
 # Uso
 
-Abra el panel desde **Web > Portolan Registry** o con el botón de la barra de herramientas. Se acopla a la derecha del mapa. Arrastre su barra de título para acoplarlo en otro lugar o para dejarlo flotar como una ventana. QGIS conserva su lugar de una sesión a la siguiente.
+Abra el panel desde **Web > Portolan Registry** o con el botón de la barra de herramientas. Se acopla a la derecha del mapa. Arrastre su barra de título para acoplarlo en otro lugar o para dejarlo flotar como una ventana. Haga doble clic en la barra de título del panel flotante para volver a acoplarlo. QGIS conserva su lugar de una sesión a la siguiente.
 
 Un panel ancho muestra las colecciones de un publicador junto al conjunto de datos abierto. Un panel estrecho muestra una cosa cada vez, y el botón de arriba a la izquierda vuelve atrás.
 

@@ -69,6 +69,7 @@ from portolan_registry_qgis.gui.registry_list import RegistryList
 from portolan_registry_qgis.gui.report import bug_label, open_bug_report, open_problem_report
 from portolan_registry_qgis.gui.scope import ScopeError
 from portolan_registry_qgis.gui.tasks import TaskController
+from portolan_registry_qgis.gui.title_drag import TitleDrag
 from portolan_registry_qgis.gui.viewer import Viewer
 from portolan_registry_qgis.gui.widgets import EXTERNAL, open_label, open_url
 from portolan_registry_qgis.qgis_io import parquet_layer
@@ -390,6 +391,7 @@ class RegistryWindow(QDockWidget):
 
     def _connect(self) -> None:
         self.body.installEventFilter(self)
+        self.title_drag = TitleDrag(self)
         self.topLevelChanged.connect(self._floated)
         self.refresh.triggered.connect(self._refresh)
         self.report_bug.triggered.connect(open_bug_report)

@@ -747,7 +747,7 @@ def _field_names(layer: QgsVectorLayer) -> tuple[str, ...]:
     saved = columns_from_text(str(layer.customProperty(FIELDS_PROPERTY) or "")) or ()
     path = source_path(layer)
     # The provider leaves out each column that a SELECT filter does not return.
-    sql = f"SELECT name FROM pragma_table_info('{LAYER}')"  # noqa: S608 # i18n: skip
+    sql = f"SELECT name FROM pragma_table_info('{LAYER}')"  # noqa: S608 # nosec B608 # i18n: skip
     table = _ask(path, sql) if path is not None and path.exists() else None
     return (*saved, *(table or ()))
 
@@ -772,9 +772,9 @@ def _accepts(path: Path, subset: str, columns: Iterable[str]) -> bool:
 
     checked = _QUOTED.sub(bracket, subset)
     if not _SELECT.match(subset):
-        checked = f"SELECT 1 FROM {LAYER} WHERE ({checked}\n)"  # noqa: S608 # i18n: skip
+        checked = f"SELECT 1 FROM {LAYER} WHERE ({checked}\n)"  # noqa: S608 # nosec B608 # i18n: skip
     # The line end closes a comment at the end of the filter.
-    sql = f"SELECT 1 FROM ({checked.rstrip().rstrip(';')}\n) LIMIT 0"  # noqa: S608 # i18n: skip
+    sql = f"SELECT 1 FROM ({checked.rstrip().rstrip(';')}\n) LIMIT 0"  # noqa: S608 # nosec B608 # i18n: skip
     return _ask(path, sql) is not None
 
 

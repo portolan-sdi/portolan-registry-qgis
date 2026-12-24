@@ -1017,6 +1017,34 @@ def test_a_layer_outside_the_project_keeps_its_file(catalog, kind):
     assert not path.exists()
 
 
+def test_sweep_keeps_a_copy_with_edits(catalog):
+    project = QgsProject.instance()
+    _, prepared = _load(_parquet_url(catalog))
+    layer, _ = parquet_layer.build(prepared, "edited")
+    project.addMapLayer(layer)
+    list(layer.getFeatures())
+    assert not parquet_layer.is_edited(prepared.path)
+    assert layer.startEditing()
+    assert layer.deleteFeature(next(layer.getFeatures()).id())
+    assert layer.commitChanges()
+    assert parquet_layer.is_edited(prepared.path)
+    project.removeAllMapLayers()
+    parquet_layer.sweep(project)
+    assert prepared.path.exists()
+    parquet_layer.discard_path(prepared.path)
+
+
+def test_sweep_keeps_a_copy_that_is_being_written():
+    path = parquet_layer.new_path(".gpkg")
+    part = path.with_suffix(".part.gpkg")
+    part.write_bytes(b"x")
+    parquet_layer.sweep()
+    assert part.exists()
+    parquet_layer.discard_path(path)
+    parquet_layer.sweep()
+    assert not part.exists()
+
+
 def test_sweep_covers_earlier_plugin_loads(catalog, monkeypatch):
     """A plugin reload forgets its session folder. The sweep still finds the files."""
     project = QgsProject.instance()
@@ -1048,10 +1076,23 @@ def test_remove_stale(tmp_path, monkeypatch):
     other = tmp_path / "duckdb"
     other.mkdir()
     week_ago = (recent / "b.gpkg").stat().st_mtime - parquet_layer.STALE_SECONDS - 60
-    for path in (old / "a.gpkg", own / "c.gpkg"):
+    # A copy that a crash cut off is not complete, so it holds no edits.
+    (old / "cut.part.gpkg").write_bytes(b"x")
+    edited = tmp_path / "session-1-edited"
+    edited.mkdir()
+    for name in ("edited.gpkg", "plain.gpkg", "mosaic.vrt"):
+        (edited / name).write_bytes(b"x")
+    parquet_layer.mark_unedited(old / "a.gpkg")
+    parquet_layer.mark_unedited(edited / "plain.gpkg")
+    for path in (old, own, edited):
         os.utime(path, (week_ago, week_ago))
+    for path in (old / "cut.part.gpkg", *edited.iterdir()):
+        if path.name != "plain.gpkg":
+            os.utime(path, (week_ago, week_ago))
     parquet_layer.remove_stale()
     assert not old.exists()
+    # The copy with edits stays, and the other files of its session go.
+    assert [path.name for path in edited.iterdir()] == ["edited.gpkg"]
     assert recent.exists()
     # This QGIS's folder stays, however old its files are.
     assert own.exists()
@@ -1062,6 +1103,7 @@ def test_discard_session_deletes_the_files_of_this_process(tmp_path, monkeypatch
     session = tmp_path / "session-1-a"
     session.mkdir()
     (session / "copy.gpkg").touch()
+    parquet_layer.mark_unedited(session / "copy.gpkg")
     monkeypatch.setattr(parquet_layer, "_session", session)
     parquet_layer.discard_session()
     assert not session.exists()
@@ -1559,6 +1601,7 @@ def _attribute_table(path, rows):
 def test_build_opens_a_table_without_geometry():
     path = parquet_layer.new_path(".gpkg")
     _attribute_table(path, 30)
+    parquet_layer.mark_unedited(path)
     prepared = parquet_layer.Prepared(
         "https://x.test/plain.parquet", path, parquet_query.Written(30, "None", 0)
     )

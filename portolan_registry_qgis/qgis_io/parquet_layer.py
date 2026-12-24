@@ -103,6 +103,11 @@ _SIDECARS = ("", "-wal", "-shm", "-journal", ".aux.xml")  # i18n: skip - file su
 # Reentrant, because a layer that the garbage collector deletes calls _let_go.
 _lock = threading.RLock()
 _session: Path | None = None
+# The modification time of each new copy, in 2000. An edit changes it, so any other time marks a
+# copy with edits. Opening and reading a GeoPackage keeps it.
+_UNEDITED = 946_684_800
+# A copy has this suffix until it is complete.
+_PART = ".part.gpkg"  # i18n: skip - a file suffix
 # A map that crosses this many degrees of longitude shows the world.
 _WORLD_SPAN = 300.0
 # A map this wide can lie outside the area that the CRS of a file covers.
@@ -463,10 +468,14 @@ def prepare(
     """
     con = parquet_query.connection(extension_dir)
     path = new_path(".gpkg")
+    part = path.with_suffix(_PART)
     try:
-        target = parquet_query.Target(str(path), planned.clip, _srs(planned), planned.query)
+        target = parquet_query.Target(str(part), planned.clip, _srs(planned), planned.query)
         written = parquet_query.write_gpkg(con, planned.url, planned.plan, target, watch)
+        mark_unedited(part)
+        part.rename(path)
     except BaseException:
+        _remove(part)
         discard_path(path)
         raise
     return Prepared(planned.url, path, written, planned.clip, planned.query)
@@ -712,6 +721,21 @@ def hold_path(path: Path, layer: QgsMapLayer) -> None:
     layer.willBeDeleted.connect(lambda: _let_go(path), Qt.ConnectionType.DirectConnection)
 
 
+def mark_unedited(path: Path) -> None:
+    """Give a new copy the time that ``is_edited`` looks for."""
+    os.utime(path, (_UNEDITED, _UNEDITED))
+
+
+def is_edited(path: Path) -> bool:
+    """Return whether a copy may hold edits. A cancelled edit counts too."""
+    if path.suffix != ".gpkg" or path.name == _PLACEHOLDER or path.name.endswith(_PART):
+        return False
+    try:
+        return int(path.stat().st_mtime) != _UNEDITED
+    except OSError:
+        return False
+
+
 def _let_go(path: Path) -> None:
     with _lock:
         _held[path] -= 1
@@ -753,7 +777,7 @@ def _in_use(project: QgsProject) -> set[Path]:
 
 
 def sweep(project: QgsProject | None = None) -> None:
-    """Delete this QGIS's GeoPackages and mosaics that no layer reads.
+    """Delete this QGIS's GeoPackages and mosaics that no layer reads, except copies with edits.
 
     A copy that the user made of a layer in ``project`` reads the same file, so
     the file stays until the last layer that reads it is gone. The sweep also covers the folders
@@ -765,7 +789,8 @@ def sweep(project: QgsProject | None = None) -> None:
     for session in _own_sessions():
         for suffix in _SUFFIXES:
             for path in session.glob(f"*{suffix}"):
-                if path not in keep:
+                complete = path.with_name(path.name.replace(_PART, ".gpkg"))
+                if complete not in keep and not is_edited(path):
                     _remove(path)
 
 
@@ -787,15 +812,27 @@ def discard_session() -> None:
     QGIS has deleted the project by then, so the function uses no QGIS object.
     """
     if _session is not None:
-        shutil.rmtree(_session, ignore_errors=True)
+        _remove_session(_session)
+
+
+def _remove_session(session: Path) -> None:
+    """Delete a session folder, but keep it with each copy that holds edits."""
+    if not any(is_edited(path) for path in session.glob("*.gpkg")):
+        shutil.rmtree(session, ignore_errors=True)
+        return
+    for suffix in _SUFFIXES:
+        for path in session.glob(f"*{suffix}"):
+            if not is_edited(path):
+                _remove(path)
 
 
 def _newest(folder: Path) -> float:
-    times = []
+    # A new copy has the time of _UNEDITED, but its creation changes the time of the folder.
+    times = [folder.stat().st_mtime]
     for entry in folder.iterdir():
         with contextlib.suppress(OSError):
             times.append(entry.stat().st_mtime)
-    return max(times, default=folder.stat().st_mtime)
+    return max(times)
 
 
 def remove_stale(now: float | None = None) -> None:
@@ -817,4 +854,4 @@ def remove_stale(now: float | None = None) -> None:
         except OSError:
             continue
         if stale:
-            shutil.rmtree(session, ignore_errors=True)
+            _remove_session(session)

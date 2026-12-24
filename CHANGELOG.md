@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.5.0 - 2026-12-24
+
 - **Check a download for updates…** in **Web > Portolan Registry** compares a download folder with its catalog. It lists the changed, new, missing, and removed files, and **Update** downloads only the ones that differ. The check reads the catalog and a record that each download now saves, not the contents of your files.
 - **Refresh from source** in the menu of a GeoParquet layer copies its features again and keeps the style of the layer.
 - A project keeps the edits that you make to a GeoParquet layer. Before, the layer dropped them when the project opened. The edits stay on your computer, and the plugin warns you when a project opens without them.

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -9,6 +10,7 @@ from portolan_registry_qgis.core import parquet_query
 from portolan_registry_qgis.core.credits import credit_of
 from portolan_registry_qgis.core.dates import DateRange
 from portolan_registry_qgis.core.geoparquet import plan_read
+from portolan_registry_qgis.core.items import listed_item
 from portolan_registry_qgis.core.loadable import has_item_files
 from portolan_registry_qgis.core.mirror import wanted_query
 from portolan_registry_qgis.core.parts import (
@@ -22,6 +24,8 @@ from portolan_registry_qgis.core.stac import as_part, parent_href, read_document
 from tests.stac_builders import make_catalog, make_collection, make_item
 
 BASE = "https://x.test/lc"
+PARQUET = "application/vnd.apache.parquet"
+COG = "image/tiff; application=geotiff; profile=cloud-optimized"
 ROOT = "https://x.test/catalog.json"
 YEAR = f"{BASE}/2022/catalog.json"
 ZONE = f"{BASE}/2022/east/catalog.json"
@@ -211,3 +215,47 @@ def test_wanted_query_keeps_the_given_ids(scope, dates, word):
     assert sql.count(" WHERE ") == 1
     assert params[-1] == ["a"]
     assert sql.count("?") == len(params) + 1
+
+
+def _quarter_row(**parquet):
+    """Return a mirror row of an item that holds a COG and a file of GeoParquet."""
+    assets = {
+        "data": {"href": "./items.parquet", "type": PARQUET, "roles": ["data"], **parquet},
+        "image": {"href": "./a.tif", "type": COG, "roles": ["overview", "visual"]},
+        "scene": {"href": "./scene.tif", "type": COG, "roles": ["data"]},
+    }
+    return assets, (0.0, 0.0, 1.0, 1.0, None, None, json.dumps(assets), None, "a", None)
+
+
+def _quarter_context(*globs):
+    items = {"a": f"{BASE}/quarter=1/a.json"}
+    return mirror_module.IndexContext(items, nested=True, only_items=True, globs=globs)
+
+
+def test_a_row_with_an_index_that_the_collection_marks_needs_a_walk():
+    url, wanted = f"{BASE}/items.parquet", Wanted(Everything())
+    _assets, row = _quarter_row()
+    plain = mirror_module.row_file(row, url, wanted, _quarter_context())
+    assert plain is not None
+    assert plain.href == f"{BASE}/quarter=1/scene.tif"
+    glob = f"{BASE}/quarter=*/items.parquet"
+    with pytest.raises(mirror_module.NestedIndexError):
+        mirror_module.row_file(row, url, wanted, _quarter_context(glob))
+    columns = [{"name": name} for name in ("id", "bbox", "assets", "links")]
+    _assets, described = _quarter_row(**{"table:columns": columns})
+    with pytest.raises(mirror_module.NestedIndexError):
+        mirror_module.row_file(described, url, wanted, _quarter_context())
+
+
+def test_a_listed_row_gives_the_overview_beside_an_index_that_the_collection_marks():
+    assets, _row = _quarter_row()
+    del assets["scene"]
+    corners, no_credit = (0.0, 0.0, 1.0, 1.0), (None,) * 5
+    row = (*corners, None, None, json.dumps(assets), None, "a", None, *no_credit)
+    url = f"{BASE}/items.parquet"
+    plain = listed_item(row, url, _quarter_context())
+    assert plain is not None
+    assert plain.file.href == f"{BASE}/quarter=1/items.parquet"
+    marked = listed_item(row, url, _quarter_context(f"{BASE}/quarter=*/items.parquet"))
+    assert marked is not None
+    assert marked.file.href == f"{BASE}/quarter=1/a.tif"

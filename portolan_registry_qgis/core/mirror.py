@@ -19,7 +19,7 @@ from portolan_registry_qgis.core.geoparquet import (
     quote,
     shape,
 )
-from portolan_registry_qgis.core.hrefs import asset_href
+from portolan_registry_qgis.core.hrefs import asset_href, glob_matches
 from portolan_registry_qgis.core.i18n import _
 from portolan_registry_qgis.core.provenance import source_files
 from portolan_registry_qgis.core.stac import (
@@ -576,7 +576,7 @@ def row_file(
         return None
     base, raw = row_item(assets, links, item_id, url, context)
     found = assets_of(raw, base or url)
-    if context.only_items and any(asset.index for asset in found):
+    if context.only_items and any(_is_index(asset, context.globs) for asset in found):
         raise NestedIndexError(base or url)
     href = item_href(found, context.names, tables=wanted.tables)
     if href is None:
@@ -600,6 +600,14 @@ def row_file(
         is_table(href, found),
         _row_terms(links, row[10:], base or url),
     )
+
+
+def _is_index(asset: Asset, globs: Iterable[str]) -> bool:
+    """Return whether ``asset`` is an index of items, by its columns or by one of ``globs``."""
+    if asset.index:
+        return True
+    unknown = asset.format == "parquet" and not asset.described
+    return unknown and any(glob_matches(asset.href, glob) for glob in globs)
 
 
 def _row_terms(links: object, credit: tuple[Any, ...], url: str) -> Terms | None:

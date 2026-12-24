@@ -1,5 +1,5 @@
 ---
-source_sha256: 2c1e7bb78f7ba3bb43f7ac5dec60f40ebf242c5ba4c9fa7be64a8b292feaabb8
+source_sha256: e03cf7dd9046d4e3dfb2586b1cfb90f8efac914b501518f867d4ea055175f474
 ---
 
 <!-- vale off -->
@@ -128,7 +128,7 @@ L'extension supprime un GeoPackage quand vous retirez la dernière couche qui le
 
 Une couche que vous avez modifiée s'ouvre avec vos modifications. Elles restent dans le dossier de profil QGIS de votre ordinateur, et l'extension le signale quand vous enregistrez le projet. Sur un autre ordinateur, la couche affiche son fichier source, et l'extension vous avertit. Pour partager les modifications, exportez la couche.
 
-Quand le fichier source change, faites un clic droit sur la couche et sélectionnez **Actualiser depuis la source**. L'extension copie à nouveau les entités, et la couche garde son style et sa place dans le projet. Si la couche a des modifications, l'extension demande avant de les abandonner.
+Quand le fichier source change, faites un clic droit sur la couche et sélectionnez **Actualiser depuis la source**. L'extension copie à nouveau les entités, et la couche garde son style, son filtre et sa place dans le projet. Si la couche a des modifications, l'extension demande avant de les abandonner.
 
 ## Choisir les lignes et les colonnes
 
@@ -214,7 +214,7 @@ La fenêtre liste chaque fichier qui diffère, avec la raison :
 | Modifié dans le catalogue | La somme de contrôle, la taille ou la date de mise à jour est différente | Télécharge à nouveau le fichier |
 | Nouveau dans le catalogue | Le catalogue a ajouté le fichier après votre téléchargement | Télécharge le fichier |
 | Absent du dossier | Vous avez déplacé ou supprimé le fichier | Télécharge à nouveau le fichier |
-| Non vérifié | Le catalogue ne donne ni somme de contrôle ni date de mise à jour, et la taille est la même | Rien |
+| Non vérifié | Le catalogue ne donne ni somme de contrôle ni date de mise à jour, ou l'extension n'a pas trouvé le fichier dans le catalogue | Rien |
 | N'est plus dans le catalogue | Le catalogue a retiré le fichier | Rien. Votre copie est conservée. |
 
 **Mettre à jour** ne télécharge que ces fichiers. Un fichier n'est remplacé que lorsque le nouveau est complet, donc un téléchargement en échec laisse votre copie telle quelle. Si vous avez modifié un fichier sur votre ordinateur, l'extension demande avant de le remplacer.

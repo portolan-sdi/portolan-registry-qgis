@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 from dataclasses import asdict, replace
@@ -90,7 +91,8 @@ def place(prepared: parquet_layer.Prepared, target: Path) -> None:
     except OSError as error:
         raise TargetError(str(error)) from error
     finally:
-        part.unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            part.unlink()
         parquet_layer.discard_path(prepared.path)
 
 

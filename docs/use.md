@@ -122,7 +122,7 @@ The plugin deletes a GeoPackage when you remove the last layer that reads it, un
 
 A layer that you edited opens with your edits. The edits stay in the QGIS profile folder of your computer, and the plugin says so when you save the project. On another computer, the layer shows its source file, and the plugin warns you. To share the edits, export the layer.
 
-When the source file changes, right-click the layer and select **Refresh from source**. The plugin copies the features again, and the layer keeps its style and its place in the project. If the layer has edits, the plugin asks before it discards them.
+When the source file changes, right-click the layer and select **Refresh from source**. The plugin copies the features again, and the layer keeps its style, its filter, and its place in the project. If the layer has edits, the plugin asks before it discards them.
 
 ## Choose rows and columns
 
@@ -208,7 +208,7 @@ The window lists each file that differs, with the reason:
 | Changed in the catalog | The checksum, the size, or the update time is different | Downloads the file again |
 | New in the catalog | The catalog added the file after your download | Downloads the file |
 | Missing from the folder | You moved or deleted the file | Downloads the file again |
-| Not checked | The catalog gives no checksum and no update time, and the size is the same | Nothing |
+| Not checked | The catalog gives no checksum and no update time, or the plugin did not find the file in the catalog | Nothing |
 | Not in the catalog any more | The catalog removed the file | Nothing. Your copy stays. |
 
 **Update** downloads only those files. It replaces a file after the new one is complete, so a failed download leaves your copy as it was. When you changed a file on your computer, the plugin asks before it replaces it.

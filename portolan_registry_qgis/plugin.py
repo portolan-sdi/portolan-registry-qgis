@@ -124,15 +124,15 @@ class PortolanRegistryPlugin:
         self.iface.addWebToolBarIcon(self.action)
         from portolan_registry_qgis.gui.report import bug_label, open_bug_report
 
-        self.bug_action = QAction(bug_label(), self.iface.mainWindow())
-        self.bug_action.triggered.connect(open_bug_report)
-        self.iface.addPluginToWebMenu(MENU, self.bug_action)
         self.update_action = QAction(_("Check a download for updates…"), self.iface.mainWindow())
         self.update_action.setToolTip(
             _("Compare the files of a download folder with the catalog, and update them")
         )
         self.update_action.triggered.connect(self._check_download)
         self.iface.addPluginToWebMenu(MENU, self.update_action)
+        self.bug_action = QAction(bug_label(), self.iface.mainWindow())
+        self.bug_action.triggered.connect(open_bug_report)
+        self.iface.addPluginToWebMenu(MENU, self.bug_action)
         self.refresh_action = QAction(_("Refresh from source"), self.iface.mainWindow())
         self.refresh_action.setToolTip(_("Copy the features of this layer from its source again"))
         self.refresh_action.triggered.connect(self._refresh)

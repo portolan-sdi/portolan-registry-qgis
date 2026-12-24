@@ -1151,7 +1151,11 @@ def test_plugin_lifecycle(iface, catalog):
     iface.window.show()
     plugin = portolan_registry_qgis.classFactory(iface)
     plugin.initGui()
-    assert [action.text() for action in iface.menu] == ["Portolan Registry", "Report a plugin bug"]
+    assert [action.text() for action in iface.menu] == [
+        "Portolan Registry",
+        "Check a download for updates…",
+        "Report a plugin bug",
+    ]
     assert Path(portolan_registry_qgis.__file__).with_name("icon.svg").is_file()
     assert plugin.action is not None
     plugin.action.setChecked(True)

@@ -1424,6 +1424,10 @@ msgid "Not checked: the catalog gives no date or checksum"
 msgstr "Non vérifié : le catalogue ne donne ni date ni somme de contrôle"
 
 #: portolan_registry_qgis/gui/updates.py
+msgid "Not checked: the plugin did not find it in the catalog"
+msgstr "Non vérifié : l'extension ne l'a pas trouvé dans le catalogue"
+
+#: portolan_registry_qgis/gui/updates.py
 msgid "Not in the catalog any more. Your copy stays."
 msgstr "N'est plus dans le catalogue. Votre copie est conservée."
 
@@ -2179,6 +2183,15 @@ msgstr "Impossible d’analyser le filtre : {error}"
 #: portolan_registry_qgis/qgis_io/filter_expression.py
 msgid "The filter is empty"
 msgstr "Le filtre est vide"
+
+#: portolan_registry_qgis/gui/refresh.py
+#, python-brace-format
+msgid ""
+"The filter of {name} does not work with the new features. The layer shows "
+"them all."
+msgstr ""
+"Le filtre de {name} ne fonctionne pas avec les nouvelles entités. La couche "
+"les affiche toutes."
 
 #: portolan_registry_qgis/gui/dates.py
 msgid "The first year to show"

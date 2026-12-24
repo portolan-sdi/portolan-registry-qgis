@@ -1,5 +1,5 @@
 ---
-source_sha256: 2c1e7bb78f7ba3bb43f7ac5dec60f40ebf242c5ba4c9fa7be64a8b292feaabb8
+source_sha256: e03cf7dd9046d4e3dfb2586b1cfb90f8efac914b501518f867d4ea055175f474
 ---
 
 <!-- vale off -->
@@ -128,7 +128,7 @@ El complemento elimina un GeoPackage cuando usted quita la última capa que lo l
 
 Una capa que usted editó se abre con sus ediciones. Las ediciones quedan en la carpeta del perfil de QGIS de su equipo, y el complemento lo indica al guardar el proyecto. En otro equipo, la capa muestra su archivo de origen, y el complemento se lo advierte. Para compartir las ediciones, exporte la capa.
 
-Cuando cambie el archivo de origen, haga clic derecho en la capa y seleccione **Actualizar desde el origen**. El complemento vuelve a copiar los objetos espaciales, y la capa conserva su estilo y su lugar en el proyecto. Si la capa tiene ediciones, el complemento pregunta antes de descartarlas.
+Cuando cambie el archivo de origen, haga clic derecho en la capa y seleccione **Actualizar desde el origen**. El complemento vuelve a copiar los objetos espaciales, y la capa conserva su estilo, su filtro y su lugar en el proyecto. Si la capa tiene ediciones, el complemento pregunta antes de descartarlas.
 
 ## Elegir filas y columnas
 
@@ -214,7 +214,7 @@ La ventana muestra cada archivo que difiere, con el motivo:
 | Cambió en el catálogo | La suma de comprobación, el tamaño o la fecha de actualización es distinta | Descarga el archivo de nuevo |
 | Nuevo en el catálogo | El catálogo añadió el archivo después de su descarga | Descarga el archivo |
 | Falta en la carpeta | Usted movió o eliminó el archivo | Descarga el archivo de nuevo |
-| Sin comprobar | El catálogo no da suma de comprobación ni fecha de actualización, y el tamaño es el mismo | Nada |
+| Sin comprobar | El catálogo no da suma de comprobación ni fecha de actualización, o el complemento no encontró el archivo en el catálogo | Nada |
 | Ya no está en el catálogo | El catálogo quitó el archivo | Nada. Su copia se conserva. |
 
 **Actualizar** descarga solo esos archivos. Reemplaza un archivo cuando el nuevo está completo, así que una descarga fallida deja su copia como estaba. Si usted cambió un archivo en su equipo, el complemento pregunta antes de reemplazarlo.

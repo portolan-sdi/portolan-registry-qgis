@@ -1351,6 +1351,10 @@ msgid "Not checked: the catalog gives no date or checksum"
 msgstr ""
 
 #: portolan_registry_qgis/gui/updates.py
+msgid "Not checked: the plugin did not find it in the catalog"
+msgstr ""
+
+#: portolan_registry_qgis/gui/updates.py
 msgid "Not in the catalog any more. Your copy stays."
 msgstr ""
 
@@ -2053,6 +2057,13 @@ msgstr ""
 
 #: portolan_registry_qgis/qgis_io/filter_expression.py
 msgid "The filter is empty"
+msgstr ""
+
+#: portolan_registry_qgis/gui/refresh.py
+#, python-brace-format
+msgid ""
+"The filter of {name} does not work with the new features. The layer shows "
+"them all."
 msgstr ""
 
 #: portolan_registry_qgis/gui/dates.py

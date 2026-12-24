@@ -8,6 +8,8 @@ import pathlib
 import shutil
 import time
 from dataclasses import replace
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 from qgis.core import QgsProject, QgsVectorLayer
@@ -20,6 +22,7 @@ from portolan_registry_qgis.core.parquet_query import Watch
 from portolan_registry_qgis.gui import refresh as refresh_module
 from portolan_registry_qgis.gui import sql_prompt
 from portolan_registry_qgis.gui import updates as window_module
+from portolan_registry_qgis.gui.tasks import TaskController
 from portolan_registry_qgis.gui.widgets import DETAIL_ROLE
 from portolan_registry_qgis.qgis_io import clipped, credit, downloader, parquet_layer, updates
 from portolan_registry_qgis.qgis_io.downloader import (
@@ -352,6 +355,32 @@ def test_a_clipped_folder_is_current_and_updates(tools, catalog, tmp_path):
     assert set(_found(_check(folder)).values()) == {Status.CURRENT}
 
 
+def test_a_folder_holds_a_whole_and_a_clipped_copy(tools, catalog, tmp_path):
+    folder = tmp_path / "copy"
+    name = f"both_{tmp_path.name}"
+    asset = data("../points.parquet", updated=OLD_TIME)
+    url = publish(catalog, name, assets={"data": asset})
+    tools(DOWNLOAD, url, FOLDER=str(folder))
+    tools(DOWNLOAD, url, FOLDER=str(folder), EXTENT=WEST)
+    found = _found(_check(folder))
+    assert found["points.parquet"] is Status.CURRENT
+    assert found["points.gpkg"] is Status.CURRENT
+    publish(catalog, name, assets={"data": {**asset, "updated": NEW_TIME}})
+    found = _found(_check(folder))
+    assert found["points.parquet"] is Status.CHANGED
+    assert found["points.gpkg"] is Status.CHANGED
+
+
+def test_a_copy_that_cannot_be_placed_leaves_nothing(tmp_path):
+    scratch = parquet_layer.new_path(".gpkg")
+    scratch.write_bytes(b"copy")
+    (tmp_path / "file").write_bytes(b"")
+    prepared = SimpleNamespace(path=scratch)
+    with pytest.raises(clipped.TargetError):
+        clipped.place(cast("Any", prepared), tmp_path / "file" / "points.gpkg")
+    assert not scratch.exists()
+
+
 def test_an_update_skips_sql_that_the_user_declined(tools, catalog, tmp_path):
     name = f"sql_{tmp_path.name}"
     url = publish(catalog, name, assets={"data": data("../points.parquet", updated=OLD_TIME)})
@@ -407,6 +436,28 @@ def test_the_window_lists_and_updates(opened, tmp_path):
     assert opened.update_button.isHidden()
     (local,) = tmp_path.rglob("edit.csv")
     assert local.read_text() == "lon,lat\n9,9\n"
+
+
+def test_escape_stops_the_check(changed, iface, tmp_path, monkeypatch):
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *_: str(tmp_path))
+    window = _opened_window(iface)
+    stopped = []
+    monkeypatch.setattr(window.tasks, "retire", lambda: stopped.append(True))
+    window.reject()
+    assert stopped
+    TaskController.retire(window.tasks)
+
+
+def test_the_window_tells_why_a_file_was_not_checked(changed, iface, tmp_path, monkeypatch):
+    (request, *_others) = _known(tmp_path).requests.values()
+    found = updates.Check((updates.Row("lost.csv", Status.UNKNOWN, request),))
+    monkeypatch.setattr(updates, "check", lambda *_: found)
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *_: str(tmp_path))
+    window = _opened_window(iface)
+    wait_for(lambda: not window.tasks.is_busy(), timeout=60)
+    reason = "Not checked: the plugin did not find it in the catalog"
+    assert _listed(window) == [("lost.csv", reason)]
+    window.close()
 
 
 def test_the_window_has_the_look_of_the_panel(opened):
@@ -526,6 +577,54 @@ def test_refresh_reads_the_source_again(plugin, layer, iface, catalog, tmp_path)
     QgsProject.instance().removeMapLayer(layer.id())
     parquet_layer.sweep()
     assert not new.exists()
+
+
+def _first_field(layer):
+    return next(f.name() for f in layer.fields() if f.name() != "fid")
+
+
+def test_refresh_keeps_the_filter(plugin, layer, iface, catalog):
+    subset = f'"{_first_field(layer)}" IS NOT NULL AND "fid" <= 3'
+    assert layer.setSubsetString(subset)
+    old = _source(layer)
+    _shrink(catalog, layer)
+    plugin.refresh_action.trigger()
+    wait_for(lambda: "Refreshed points: 7 features." in _texts(iface), timeout=60)
+    assert layer.subsetString() == subset
+    assert layer.featureCount() == 3
+    assert not old.exists()
+
+
+def test_a_filter_or_a_cancelled_edit_is_no_edit(plugin, layer):
+    path = _source(layer)
+    assert layer.setSubsetString('"fid" > 3')
+    assert not parquet_layer.is_edited(path)
+    assert layer.startEditing()
+    assert layer.deleteFeature(next(layer.getFeatures()).id())
+    assert layer.rollBack()
+    assert not parquet_layer.is_edited(path)
+    # SQLite can write this edit to a second file.
+    before = parquet_layer.stamp(layer)
+    _edit(layer)
+    assert parquet_layer.is_edited(path)
+    assert parquet_layer.stamp(layer) != before
+    assert layer.setSubsetString("")
+    assert parquet_layer.is_edited(path)
+
+
+def test_a_new_column_is_an_edit(plugin, layer):
+    assert layer.startEditing()
+    assert layer.renameAttribute(layer.fields().count() - 1, "renamed")
+    assert layer.commitChanges()
+    assert parquet_layer.is_edited(_source(layer))
+
+
+def test_refresh_says_when_the_filter_fails(plugin, layer, iface, monkeypatch):
+    assert layer.setSubsetString('"fid" <= 3')
+    monkeypatch.setattr(type(layer), "setSubsetString", lambda *_: False)
+    plugin.refresh_action.trigger()
+    wait_for(lambda: "The filter of points does not work" in _texts(iface), timeout=60)
+    monkeypatch.undo()
 
 
 @pytest.mark.parametrize("accept", [True, False])

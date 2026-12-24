@@ -52,6 +52,8 @@ def _reason(row: updates.Row) -> str:
     """Return the second line of a file row: why the window lists it."""
     if row.status is Status.CHANGED and row.edited:
         return _("Changed in the catalog and on this computer")
+    if row.status is Status.UNKNOWN and row.planned is None:
+        return _("Not checked: the plugin did not find it in the catalog")
     return {
         Status.CHANGED: _("Changed in the catalog"),
         Status.NEW: _("New in the catalog"),
@@ -133,6 +135,11 @@ class UpdateWindow(QDialog):
         row.setContentsMargins(style.WIDE_MARGIN, 12, style.WIDE_MARGIN, 12)
         bar.setLayout(row)
         return bar
+
+    def done(self, result: int) -> None:
+        """Stop the running task, then close. The Escape key comes here."""
+        self.tasks.retire()
+        super().done(result)
 
     def closeEvent(self, event: Any) -> None:
         """Stop the running task, then close."""

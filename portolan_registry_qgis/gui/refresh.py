@@ -93,11 +93,17 @@ def _swap(
 ) -> None:
     """Let ``layer`` read the new copy, and record the ``files`` it comes from."""
     try:
-        parquet_layer.reopen(layer, prepared)
+        filtered = parquet_layer.reopen(layer, prepared)
     except OSError as error:
         messages.warn(str(error))
         return
     credit.set_files(layer, files)
+    if not filtered:
+        messages.warn(
+            _(
+                "The filter of {name} does not work with the new features. The layer shows them all."
+            ).format(name=layer.name())
+        )
     features = prepared.written.features
     messages.info(
         ngettext(

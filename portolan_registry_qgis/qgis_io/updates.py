@@ -116,11 +116,16 @@ def _list_all(
     except (OSError, ValueError, StacError) as error:
         return _Listing([], {}, [(request.start, str(error))], complete=False)
     document = with_schemes(document, request.schemes)
-    # A file that the first download took whole stays whole, whatever its kind.
+
+    def is_whole(asset: Asset) -> bool:
+        record = known.files.get(download.local_path(asset.href, request.root))
+        return record is not None and record.request == request.id
+
+    # A file that this request took whole stays whole, whatever its kind.
     clip = [
         asset
         for asset in parquet_to_clip(document, request.scope, request.queried)
-        if download.local_path(asset.href, request.root) not in known.files
+        if not is_whole(asset)
     ]
     how = download.Walk(
         cancelled=cancelled,

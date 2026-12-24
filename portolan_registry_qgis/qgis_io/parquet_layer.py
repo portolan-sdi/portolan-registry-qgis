@@ -21,6 +21,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, TypeGuard
 
+from osgeo import gdal
 from qgis.core import (
     Qgis,
     QgsApplication,
@@ -106,9 +107,11 @@ _lock = threading.RLock()
 _session: Path | None = None
 # True when a saved project had edits in the copy, which stay on that computer.
 EDITED_PROPERTY = "portolan/parquet_edited"
-# The modification time of each new copy, in 2000. An edit changes it, so any other time marks a
-# copy with edits. Opening and reading a GeoPackage keeps it.
+# The modification time of each new copy, in 2000. An edit changes it, and so does a layer filter.
+# Opening and reading a GeoPackage keeps it.
 _UNEDITED = 946_684_800
+# What each copy of this QGIS session held when it was new, from ``_contents``.
+_new_contents: dict[Path, str] = {}
 # A copy has this suffix until it is complete.
 _PART = ".part.gpkg"  # i18n: skip - a file suffix
 # A map that crosses this many degrees of longitude shows the world.
@@ -479,6 +482,9 @@ def prepare(
         written = parquet_query.write_gpkg(con, planned.url, planned.plan, target, watch)
         mark_unedited(part)
         part.rename(path)
+        contents = _contents(path)
+        if contents is not None:
+            _new_contents[path] = contents
     except BaseException:
         _remove(part)
         discard_path(path)
@@ -619,13 +625,10 @@ def needs_restore(layer: object) -> TypeGuard[QgsVectorLayer]:
     return path is not None and is_lost_copy(path)
 
 
-def stamp(layer: QgsVectorLayer) -> tuple[Path | None, int | None]:
-    """Return the file of ``layer`` and its modification time, which an edit changes."""
+def stamp(layer: QgsVectorLayer) -> tuple[Path | None, str | None]:
+    """Return the file of ``layer`` and a text that changes with each saved edit."""
     path = source_path(layer)
-    try:
-        return path, path.stat().st_mtime_ns if path is not None else None
-    except OSError:
-        return path, None
+    return path, _contents(path) if path is not None else None
 
 
 @dataclass(frozen=True)
@@ -697,14 +700,14 @@ def saved_copy(layer: QgsVectorLayer) -> SavedCopy:
     )
 
 
-def reopen(layer: QgsVectorLayer, prepared: Prepared) -> None:
-    """Point ``layer`` at a new copy, and delete the old copy. Call on the main thread.
+def reopen(layer: QgsVectorLayer, prepared: Prepared) -> bool:
+    """Point ``layer`` at a new copy. Return False when the copy refuses the filter of the layer.
 
     Raises:
         OSError: QGIS cannot open the new copy. The layer keeps the old one.
     """
     source = f"{prepared.path}|layername={LAYER}"
-    old_source, old = layer.source(), source_path(layer)
+    old_source, old, subset = layer.source(), source_path(layer), layer.subsetString()
     opens = QgsVectorLayer(source, layer.name(), "ogr").isValid()
     if opens:
         layer.setDataSource(source, layer.name(), "ogr")
@@ -715,9 +718,11 @@ def reopen(layer: QgsVectorLayer, prepared: Prepared) -> None:
         raise OSError(_("QGIS could not open {path}").format(path=prepared.path))
     hold_path(prepared.path, layer)
     layer.removeCustomProperty(EDITED_PROPERTY)
+    filtered = not subset or layer.setSubsetString(subset)
     if old is not None and _is_unused(old):
         _remove(old)
     layer.triggerRepaint()
+    return filtered
 
 
 def _own_prefix() -> str:
@@ -782,13 +787,38 @@ def mark_unedited(path: Path) -> None:
 
 
 def is_edited(path: Path) -> bool:
-    """Return whether a copy may hold edits. A cancelled edit counts too."""
+    """Return whether a copy may hold edits. One of an earlier session counts once it changes."""
     if path.suffix != ".gpkg" or path.name == _PLACEHOLDER or path.name.endswith(_PART):
         return False
     try:
-        return int(path.stat().st_mtime) != _UNEDITED
+        if int(path.stat().st_mtime) == _UNEDITED:
+            return False
     except OSError:
         return False
+    new = _new_contents.get(path)
+    return new is None or _contents(path) != new
+
+
+def _contents(path: Path) -> str | None:
+    """Return the time of the last change to the rows of a GeoPackage, and its table definitions.
+
+    The time of the file does not show each edit. SQLite writes some of them to a second file.
+    """
+    sql = (
+        "SELECT (SELECT group_concat(last_change) FROM gpkg_contents)"  # i18n: skip
+        " || (SELECT group_concat(sql) FROM sqlite_master)"  # i18n: skip
+    )
+    try:
+        # QGIS and GDAL share one SQLite library, so this does not release the locks of a layer.
+        source = gdal.OpenEx(str(path), gdal.OF_VECTOR | gdal.OF_READONLY, ["GPKG"])
+        rows = source.ExecuteSQL(sql) if source is not None else None
+    except RuntimeError:
+        return None
+    if rows is None:
+        return None
+    text = str(rows.GetNextFeature().GetField(0))
+    source.ReleaseResultSet(rows)
+    return text
 
 
 def _let_go(path: Path) -> None:
@@ -804,6 +834,7 @@ def _remove(path: Path) -> None:
     Windows refuses to delete a file that is still open. The next sweep, or
     ``remove_stale`` in a later session, deletes it then.
     """
+    _new_contents.pop(path, None)
     for suffix in _SIDECARS:
         with contextlib.suppress(OSError):
             Path(f"{path}{suffix}").unlink(missing_ok=True)

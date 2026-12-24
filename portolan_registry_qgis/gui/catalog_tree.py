@@ -9,7 +9,7 @@ import contextlib
 import html
 from typing import TYPE_CHECKING
 
-from qgis.PyQt.QtCore import QRect, QSize, Qt, pyqtSignal
+from qgis.PyQt.QtCore import QRect, QSignalBlocker, QSize, Qt, pyqtSignal
 from qgis.PyQt.QtGui import QIcon, QPainter, QPalette
 from qgis.PyQt.QtWidgets import (
     QFrame,
@@ -187,6 +187,8 @@ class CatalogTree(Pane):
         # another catalog replaces its tree, or when a newer reveal starts.
         self._shown = 0
         self._header_chosen = False
+        # The row of the open dataset. A row that lists more pages can be current instead.
+        self.open_row: QTreeWidgetItem | None = None
 
     def set_narrow(self, *, narrow: bool) -> None:
         """Draw the tree as a screen of its own, or as a sidebar."""
@@ -207,6 +209,7 @@ class CatalogTree(Pane):
         """Show ``entry`` in the header, and empty the tree for its catalog."""
         self._shown += 1
         self.header.show_entry(entry)
+        self.open_row = None
         self.tree.clear()
 
     def reveal(self, root: str, path: tuple[str, ...], done: Callable[[bool], None]) -> None:
@@ -359,7 +362,8 @@ class CatalogTree(Pane):
             return
         if self.tree.currentItem() is item:
             # Else Qt moves to the row beside it, which opens that dataset.
-            self.tree.setCurrentItem(None)
+            with QSignalBlocker(self.tree):
+                self.tree.setCurrentItem(self.open_row)
         parent = item.parent()
         if parent is None:
             self.tree.takeTopLevelItem(self.tree.indexOfTopLevelItem(item))
@@ -409,6 +413,9 @@ class CatalogTree(Pane):
 
     def _node_chosen(self, item: QTreeWidgetItem | None, _previous: object = None) -> None:
         node = item.data(0, ROLE) if item is not None else None
+        if item is None:
+            self.open_row = None
         if isinstance(node, (Node, ItemFiles)):
+            self.open_row = item
             self.stop_reveal()
             self.node_chosen.emit(node.href, node.title, item)

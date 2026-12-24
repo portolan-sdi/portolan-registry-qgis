@@ -240,14 +240,32 @@ def test_a_click_on_the_open_row_stops_a_reveal(iface, server, catalog, monkeypa
     window.disconnect_canvas()
 
 
-def test_more_rows_do_not_stop_a_reveal(iface, server, catalog, monkeypatch):
-    window, release = start_reveal(iface, server, catalog, monkeypatch)
-    tree = window.catalog_tree.tree
+def click_more(tree):
+    """Click a row that lists no further rows, and that is current."""
     more = QTreeWidgetItem(["Show 1 more"])
     more.setData(0, ROLE, More(()))
     tree.addTopLevelItem(more)
     tree.setCurrentItem(more)
     tree.itemClicked.emit(more, 0)
+
+
+def test_a_favorite_keeps_its_place_after_more_rows(iface, server, catalog):
+    window = open_buildings(iface, server, catalog)
+    tree = window.catalog_tree.tree
+    row = tree.currentItem()
+    window._target = None  # noqa: SLF001 - as after a click on the row
+    click_more(tree)
+    assert tree.currentItem() is row
+    window.details.favorite.click()
+    (favorite,) = window.registry_list.favorites
+    assert [href.rsplit("/", 2)[1] for href in favorite.path] == ["themes", "buildings"]
+    window.disconnect_canvas()
+
+
+def test_more_rows_do_not_stop_a_reveal(iface, server, catalog, monkeypatch):
+    window, release = start_reveal(iface, server, catalog, monkeypatch)
+    tree = window.catalog_tree.tree
+    click_more(tree)
     assert tree.currentItem() is None
     release()
     wait_for(lambda: window.document is not None and window.document.id == "buildings")

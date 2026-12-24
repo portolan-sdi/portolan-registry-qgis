@@ -565,8 +565,7 @@ class RegistryWindow(QDockWidget):
         entry = self._catalog
         if entry is None or document.kind != "collection":
             return None
-        item = self.catalog_tree.tree.currentItem()
-        path = self.catalog_tree.path_of(item)
+        path = self.catalog_tree.path_of(self.catalog_tree.open_row)
         target = self._target
         if not path or not same_href(path[-1], document.href):
             matches = target is not None and same_href(target.href, document.href)

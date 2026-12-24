@@ -11,13 +11,12 @@ from portolan_registry_qgis.core.dates import in_range
 from portolan_registry_qgis.core.format import format_label, human_size
 from portolan_registry_qgis.core.hrefs import (
     folder_name,
-    glob_matches,
     glob_root,
     plain_vsicurl_path,
     vsicurl_path,
 )
 from portolan_registry_qgis.core.i18n import N_, _, count, ngettext, number
-from portolan_registry_qgis.core.mirror import mirror_href
+from portolan_registry_qgis.core.mirror import marked_index, mirror_href
 from portolan_registry_qgis.core.scope import Everything
 from portolan_registry_qgis.core.stac import PREFERRED_FORMATS, with_schemes
 
@@ -287,11 +286,7 @@ def with_index_globs(item: Document, globs: Iterable[str]) -> Document:
     """
     patterns = tuple(globs)
     kinds: dict[str, ParquetKind] = {
-        asset.href: "index"
-        for asset in item.assets
-        if asset.format == "parquet"
-        and not asset.described
-        and any(glob_matches(asset.href, glob) for glob in patterns)
+        asset.href: "index" for asset in item.assets if marked_index(asset, patterns)
     }
     return with_kinds(item, kinds)
 

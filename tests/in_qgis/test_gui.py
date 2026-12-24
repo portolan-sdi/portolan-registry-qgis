@@ -426,6 +426,16 @@ def open_favorites_offline(iface, server, catalog):
     return window
 
 
+def open_a_favorite_offline(iface, server, catalog):
+    """Return a window that shows a favorite, and that has no registry entry for its catalog."""
+    window = open_favorites_offline(iface, server, catalog)
+    window._catalog = None  # noqa: SLF001 - a new panel has no open catalog
+    listed = window.registry_list.catalogs
+    listed.itemClicked.emit(listed.item(0))
+    wait_for(lambda: window.document is not None and window.document.kind == "collection")
+    return window
+
+
 def test_saved_collections_open_without_the_registry(iface, server, catalog):
     window = open_favorites_offline(iface, server, catalog)
     listed = window.registry_list
@@ -451,11 +461,8 @@ def test_a_drawing_during_an_open_leaves_the_filter_on(iface, server, catalog):
 
 
 def test_the_open_catalog_gets_its_entry_when_the_registry_arrives(iface, server, catalog):
-    window = open_favorites_offline(iface, server, catalog)
+    window = open_a_favorite_offline(iface, server, catalog)
     listed = window.registry_list
-    window._catalog = None  # noqa: SLF001 - a new panel has no open catalog
-    listed.catalogs.itemClicked.emit(listed.catalogs.item(0))
-    wait_for(lambda: window.document is not None and window.document.kind == "collection")
     assert not window.report.isVisible()
     listed.reload(f"{catalog['base']}/registry.json")
     wait_for(window.report.isVisible)
@@ -493,6 +500,40 @@ def test_the_registry_arrives_while_a_saved_collection_opens(iface, server, cata
     wait_for(lambda: window.document is not None and window.document.href == saved.href)
     assert rows(window.catalog_tree.tree) == ["Test points", "Missing"]
     listed.toggle_favorite(saved)
+    window.disconnect_canvas()
+
+
+def test_a_late_read_does_not_replace_the_chosen_page(iface, server, catalog, monkeypatch):
+    window = open_window(iface, server, catalog)
+    held: list[Any] = []
+    read = window._documents.open  # noqa: SLF001 - the test ends the read itself
+    monkeypatch.setattr(
+        window._documents,  # noqa: SLF001 - as above
+        "open",
+        lambda _href, then, **_kwargs: held.append(then),
+    )
+    listed = window.registry_list.entries[0]
+    slow = dataclasses.replace(listed, url=f"{catalog['base']}/slow.json")
+    window.registry_list.catalog_chosen.emit(slow)
+    monkeypatch.setattr(window._documents, "open", read)  # noqa: SLF001 - as above
+    window.registry_list.catalog_chosen.emit(listed)
+    wait_for(lambda: window.document is not None)
+    for then in held:
+        then(None, OSError("too late"))
+    assert window.document.href == listed.url
+    assert "too late" not in window.details.description.text()
+    window.disconnect_canvas()
+
+
+def test_the_extent_of_a_publisher_shows_when_the_registry_arrives(iface, server, catalog):
+    window = open_a_favorite_offline(iface, server, catalog)
+    listed = window.registry_list
+    window.catalog_tree.header.clicked.emit()
+    wait_for(lambda: window.document is not None and window.document.kind == "catalog")
+    assert window.details.hero.isHidden()
+    listed.reload(f"{catalog['base']}/registry.json")
+    wait_for(lambda: not window.details.hero.isHidden())
+    listed.toggle_favorite(listed.favorites[0])
     window.disconnect_canvas()
 
 

@@ -135,6 +135,8 @@ class RegistryWindow(QDockWidget):
         self._catalog: CatalogEntry | None = None
         # Counts the catalogs opened. A read that ends late belongs to an earlier one.
         self._opening = 0
+        # Counts the documents chosen, for the same reason.
+        self._choice = 0
         self._logo_url: str | None = None
         self._document: Document | None = None
         # The collection of the open item, which gives its credit.
@@ -607,17 +609,18 @@ class RegistryWindow(QDockWidget):
         self._choose(entry.url, entry.title)
 
     def _choose(self, href: str, title: str, item: QTreeWidgetItem | None = None) -> None:
-        """Show the document at ``href`` once it is read."""
+        """Show the document at ``href`` once it is read, unless the user chooses another first."""
+        self._choice += 1
+        choice = self._choice
         self._document = None
         self._collection = None
         self.details.show_reading(title)
         self._place_tasks()
         self.catalog_tree.mark_header(chosen=item is None)
         self._sync_buttons()
-        tree = self.catalog_tree.tree
 
         def opened(document: object, error: BaseException | None) -> None:
-            if tree.currentItem() is not item:
+            if choice != self._choice:
                 return
             if not isinstance(document, Document):
                 self.details.show_failure(title, href, error)
@@ -630,7 +633,7 @@ class RegistryWindow(QDockWidget):
             def with_parent(read: object, _error: BaseException | None) -> None:
                 # The collection gives the credit of the item, and the storage schemes that
                 # its s3:// hrefs can use.
-                if tree.currentItem() is item:
+                if choice == self._choice:
                     collection = read if isinstance(read, Document) else None
                     self._collection = collection
                     schemes = collection.storage if collection is not None else {}

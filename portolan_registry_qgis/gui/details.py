@@ -555,9 +555,7 @@ class DetailsPanel(Pane):
         return f"{names}, {when}" if when else names
 
     def _show_about(self, document: Document, catalog: CatalogEntry | None) -> None:
-        bbox = document_extent(document, catalog)
-        self.hero.show_extent(bbox)
-        self.hero.setVisible(bbox is not None)
+        self._show_extent(document, catalog)
         thumb = document.thumbnail
         if thumb is not None:
 
@@ -592,6 +590,14 @@ class DetailsPanel(Pane):
         named = catalog.licenses if catalog is not None and root else ()
         self._licenses = tuple(dict.fromkeys(license_name(name) for name in named))
         self._show_facts(document)
+        if self.hero.isHidden():
+            # The registry can know an extent that the document leaves out.
+            self._show_extent(document, catalog)
+
+    def _show_extent(self, document: Document, catalog: CatalogEntry | None) -> None:
+        bbox = document_extent(document, catalog)
+        self.hero.show_extent(bbox)
+        self.hero.setVisible(bbox is not None)
 
     def show_document(
         self,

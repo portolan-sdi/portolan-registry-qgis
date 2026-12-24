@@ -6,6 +6,7 @@ import time
 import urllib.parse
 from html import escape as html_escape
 from pathlib import Path
+from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -461,6 +462,37 @@ def test_the_open_catalog_gets_its_entry_when_the_registry_arrives(iface, server
     assert window.catalog_tree.header.title.text() == "Test catalog"
     assert rows(window.catalog_tree.tree) == ["Test points", "Missing"]
     listed.toggle_favorite(listed.favorites[0])
+    window.disconnect_canvas()
+
+
+def test_the_registry_arrives_while_a_saved_collection_opens(iface, server, catalog, monkeypatch):
+    window = open_favorites_offline(iface, server, catalog)
+    listed = window.registry_list
+    saved = listed.favorites[0]
+    root = f"{catalog['base']}/catalog.json"
+    held: list[Any] = []
+    read = window._documents.open  # noqa: SLF001 - the test ends the reads itself
+
+    def hold(href, then, *, quiet=False):
+        if href == root:
+            held.append(then)
+        else:
+            read(href, then, quiet=quiet)
+
+    monkeypatch.setattr(window._documents, "open", hold)  # noqa: SLF001 - as above
+    window._catalog = None  # noqa: SLF001 - a new panel has no open catalog
+    # The catalog has no link to the second collection.
+    gone = dataclasses.replace(saved, path=(f"{catalog['base']}/gone.json",))
+    for target in (saved, gone):
+        listed.collection_chosen.emit(target)
+    listed.reload(f"{catalog['base']}/registry.json")
+    wait_for(lambda: window._catalog.registered)  # noqa: SLF001 - the menu needs a document
+    monkeypatch.setattr(window._documents, "open", read)  # noqa: SLF001 - as above
+    for then in held:
+        read(root, then)
+    wait_for(lambda: window.document is not None and window.document.href == saved.href)
+    assert rows(window.catalog_tree.tree) == ["Test points", "Missing"]
+    listed.toggle_favorite(saved)
     window.disconnect_canvas()
 
 

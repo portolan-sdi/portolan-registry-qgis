@@ -82,7 +82,6 @@ from portolan_registry_qgis.qgis_io.mosaic import clip_geojson
 from portolan_registry_qgis.qgis_io.network import run_task
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
     from pathlib import Path
 
     from qgis.PyQt.QtWidgets import QTreeWidgetItem
@@ -134,6 +133,9 @@ class RegistryWindow(QDockWidget):
         self._registry_url = registry_url
         self._browser_base = browser_base
         self._catalog: CatalogEntry | None = None
+        # Counts the catalogs opened. A read that ends late belongs to an earlier one.
+        self._opening = 0
+        self._logo_url: str | None = None
         self._document: Document | None = None
         # The collection of the open item, which gives its credit.
         self._collection: Document | None = None
@@ -492,26 +494,23 @@ class RegistryWindow(QDockWidget):
         if entry is self._catalog:
             return
         self._catalog = entry
+        self._opening += 1
+        opening = self._opening
         self.catalog_tree.show_entry(entry)
-        if entry.logo_url:
-            self.images.request(entry.logo_url, self._catalog_logo(entry))
+        self._request_logo(entry.logo_url)
         self._show_catalog_details()
 
         def opened(document: object, error: BaseException | None) -> None:
-            if not self._opens(entry):
+            if opening != self._opening:
                 return
             if not isinstance(document, Document):
                 self.details.show_failure(entry.title, entry.url, error)
                 return
-            if not entry.logo_url and document.icon:
-                self.images.request(document.icon, self._catalog_logo(entry))
+            if not self._logo_url:
+                self._request_logo(document.icon)
             self.catalog_tree.fill(None, document)
 
         self._documents.open(entry.url, opened)
-
-    def _opens(self, entry: CatalogEntry) -> bool:
-        """Return whether the catalog of ``entry`` is the open one."""
-        return self._catalog is not None and same_href(self._catalog.url, entry.url)
 
     def _registry_read(self) -> None:
         """Give the open catalog its registry entry, when it opened before the registry was read."""
@@ -521,14 +520,14 @@ class RegistryWindow(QDockWidget):
             return
 
         def icon(read: object, _error: BaseException | None) -> None:
-            if isinstance(read, Document) and read.icon:
-                self.images.request(read.icon, self._catalog_logo(entry))
+            if opening == self._opening and isinstance(read, Document):
+                self._request_logo(read.icon)
 
+        opening = self._opening
         self._catalog = entry
         self.catalog_tree.header.show_entry(entry)
-        if entry.logo_url:
-            self.images.request(entry.logo_url, self._catalog_logo(entry))
-        else:
+        self._request_logo(entry.logo_url)
+        if not entry.logo_url:
             self._documents.open(entry.url, icon, quiet=True)
         document = self._document
         if document is not None:
@@ -544,10 +543,11 @@ class RegistryWindow(QDockWidget):
             entry = registry.unregistered(target.catalog_href, title)
         self._target = target
         self._catalog_chosen(entry)
+        opening = self._opening
         self._show_screen(DATASET)
 
         def revealed(found: bool) -> None:  # noqa: FBT001 - the tree passes one flag
-            if self._catalog is not entry or found:
+            if opening != self._opening or found:
                 return
             # The tree has no row for the collection, so it shows on its own.
             self.catalog_tree.tree.setCurrentItem(None)
@@ -587,12 +587,17 @@ class RegistryWindow(QDockWidget):
         if document is not None and has_item_files(document):
             self.show_document(document)
 
-    def _catalog_logo(self, entry: CatalogEntry) -> Callable[[Picture | None], None]:
+    def _request_logo(self, url: str | None) -> None:
+        """Show the picture at ``url`` in the header, unless another one is asked for first."""
+        self._logo_url = url
+        if not url:
+            return
+
         def show(picture: Picture | None) -> None:
-            if self._opens(entry):
+            if self._logo_url == url:
                 self.catalog_tree.header.set_logo(picture)
 
-        return show
+        self.images.request(url, show)
 
     def _show_catalog_details(self) -> None:
         entry = self._catalog

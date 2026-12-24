@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Check a download for updates…** in **Web > Portolan Registry** compares a download folder with its catalog. It lists the changed, new, missing, and removed files, and **Update** downloads only the ones that differ. The check reads the catalog and a record that each download now saves, not the contents of your files.
+- **Refresh from source** in the menu of a GeoParquet layer copies its features again and keeps the style of the layer.
+- A project keeps the edits that you make to a GeoParquet layer. Before, the layer dropped them when the project opened. The edits stay on your computer, and the plugin warns you when a project opens without them.
 - **Add as one layer** works on a sub-catalog of a collection. In GLC_FCS30D, select **Land cover 2022** to add all the tiles of that year in the area of interest. Before, only the innermost catalogs, which hold 10° of longitude each, had the action. The Processing tool **Load collection** takes the URL of such a sub-catalog too.
 - **Add as one layer** and **Files** find the items of a collection faster. The plugin downloads a small stac-geoparquet mirror once for each session. In GLC_FCS30D, a second search takes less than 0.1 seconds.
 - The registry opens as a panel that docks beside the map. Float it, and it becomes a window. A wide panel shows the collections and the open dataset side by side, and a narrow one shows one of them at a time.

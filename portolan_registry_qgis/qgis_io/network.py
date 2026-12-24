@@ -209,18 +209,25 @@ def fetch_json(url: str) -> object:
     return fetch_document(url).document
 
 
-def fetch_document(url: str) -> Fetched:
+def fetch_document(url: str, *, refresh: bool = False) -> Fetched:
     """Return the parsed JSON at ``url`` and the URL it came from, which relative hrefs need.
 
-    Raises NetworkError or ValueError as ``fetch_json`` does.
+    ``refresh`` skips the HTTP cache. Raises NetworkError or ValueError as ``fetch_json`` does.
     """
-    body, final = _fetch(url)
+    body, final = _fetch(url, refresh=refresh)
     try:
         return Fetched(json.loads(body), final)
     except ValueError as error:
         raise ValueError(
             _("{url} did not return JSON: {error}").format(url=url, error=error)
         ) from error
+
+
+def forget_cached(url: str) -> None:
+    """Drop ``url`` from the HTTP cache of QGIS, so the next request gets the current file."""
+    cache = QgsNetworkAccessManager.instance().cache()
+    if cache is not None:
+        cache.remove(QUrl(url))
 
 
 def report_failure(text: str) -> None:

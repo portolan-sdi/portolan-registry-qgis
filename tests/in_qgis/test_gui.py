@@ -1151,7 +1151,11 @@ def test_plugin_lifecycle(iface, catalog):
     iface.window.show()
     plugin = portolan_registry_qgis.classFactory(iface)
     plugin.initGui()
-    assert [action.text() for action in iface.menu] == ["Portolan Registry", "Report a plugin bug"]
+    assert [action.text() for action in iface.menu] == [
+        "Portolan Registry",
+        "Check a download for updates…",
+        "Report a plugin bug",
+    ]
     assert Path(portolan_registry_qgis.__file__).with_name("icon.svg").is_file()
     assert plugin.action is not None
     plugin.action.setChecked(True)
@@ -1234,8 +1238,8 @@ def test_plugin_restores_saved_parquet(iface, catalog, tmp_path, monkeypatch, pr
     project.addMapLayer(layer)
     saved = tmp_path / "saved.qgs"
     assert project.write(str(saved))
-    # The save tells the user that edits to the copy are not kept.
-    assert any("without your edits" in item.text() for item in iface.bar.items())
+    # The copy has no edits, so the save has nothing to say.
+    assert iface.bar.items() == []
     project.clear()
     # Closing the project removes the layer, and the sweep deletes its copy.
     assert not prepared.path.exists()

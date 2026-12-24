@@ -21,13 +21,20 @@ from portolan_registry_qgis.core.loadable import (
     plan_summary,
     split_plan,
 )
+from portolan_registry_qgis.core.manifest import Request
 from portolan_registry_qgis.gui.loading import duckdb_ready
 from portolan_registry_qgis.gui.tasks import Busy
 from portolan_registry_qgis.qgis_io import parquet_layer
-from portolan_registry_qgis.qgis_io.clipped import clipped_target, glob_lister, write_clipped
+from portolan_registry_qgis.qgis_io.clipped import (
+    clipped_target,
+    glob_lister,
+    record_clipped,
+    write_clipped,
+)
 from portolan_registry_qgis.qgis_io.network import fetch_document, run_task
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
     from concurrent.futures import Executor
 
     from qgis.PyQt.QtWidgets import QWidget
@@ -43,7 +50,7 @@ class _Listed:
     """Where a download of the area goes, and the GeoParquet files it clips."""
 
     folder: Path
-    root: str
+    request: Request
     clip: list[Asset]
     limits: parquet_layer.Limits
 
@@ -60,25 +67,42 @@ class Downloads:
         folder = QFileDialog.getExistingDirectory(self._parent, _("Download into folder"))
         return Path(folder) if folder else None
 
-    def download_files(self, root: str, tiles: list[str], assets: list[Asset]) -> None:
-        """Download ``tiles`` and ``assets`` whole, to their paths below ``root``.
+    def download_files(
+        self,
+        document: Document,
+        root: str,
+        tiles: list[str],
+        assets: list[Asset],
+        items: Iterable[Document] = (),
+    ) -> None:
+        """Download ``tiles`` and ``assets`` of ``document`` whole, to their paths below ``root``.
 
-        A partitioned asset first lists its files with DuckDB, in a background task.
+        ``items`` are the items that hold some of the assets. A partitioned asset first
+        lists its files with DuckDB, in a background task.
         """
-        files = [
-            download.PlannedFile(a.href, download.local_path(a.href, root), a.size, a.checksum)
-            for a in assets
-            if a.glob is None
+        files = [download.planned_asset(a, root) for a in assets if a.glob is None]
+        files += [
+            download.PlannedFile(url, download.local_path(url, root), updated=document.updated)
+            for url in tiles
         ]
-        files += [download.PlannedFile(url, download.local_path(url, root)) for url in tiles]
         globs = [a for a in assets if a.glob is not None]
         if not files and not globs:
             return
         folder = self._choose_folder()
         if folder is None:
             return
+        chosen = (*tiles, *(asset.glob or asset.href for asset in assets))
+        # An item from a mirror can lack its own URL. It then has the URL of the mirror file.
+        described = [item.href for item in items if ".parquet" not in item.href]
+        request = Request(
+            document.href,
+            root,
+            selected=chosen,
+            documents=tuple(dict.fromkeys([document.href, *described])),
+            schemes=document.storage,
+        )
         if not globs:
-            self._tasks.start_job(folder, files)
+            self._tasks.start_job(folder, files, request)
             return
         list_glob = glob_lister()
 
@@ -99,7 +123,7 @@ class Downloads:
             for reason in reasons:
                 self._messages.warn(reason)
             if files or found:
-                self._tasks.start_job(folder, files + found)
+                self._tasks.start_job(folder, files + found, request)
 
         run_task(_("List the partitions"), listing, listed)
 
@@ -118,6 +142,14 @@ class Downloads:
         if folder is None:
             return
         title = document.title
+        request = Request(
+            document.href,
+            root,
+            wanted.scope,
+            wanted.dates,
+            limits.queried,
+            schemes=document.storage,
+        )
 
         def build(task: Any, executor: Executor) -> download.Plan:
             # The start takes the storage schemes that the open document took from its collection.
@@ -140,7 +172,7 @@ class Downloads:
                     _("Could not list {title}: {error}").format(title=title, error=error)
                 )
                 return
-            self._download_listed(result, _Listed(folder, root, clip, limits))
+            self._download_listed(result, _Listed(folder, request, clip, limits))
 
         # Translators: a task in the QGIS task manager that lists the files below {title}.
         description = _("List {title}").format(title=title)
@@ -153,10 +185,9 @@ class Downloads:
         if not self._confirm(whole, len(listed.clip)):
             return
         if whole.files:
-            self._tasks.start_job(listed.folder, whole.files)
+            self._tasks.start_job(listed.folder, whole.files, listed.request)
         for asset in listed.clip:
-            target = clipped_target(listed.folder, asset, listed.root)
-            self._download_clipped(asset, target, listed.limits)
+            self._download_clipped(asset, listed)
 
     def _confirm(self, plan: download.Plan, clipped: int = 0) -> bool:
         question = _("Download now?")
@@ -165,8 +196,10 @@ class Downloads:
         answer = QMessageBox.question(self._parent, _("Download"), text)
         return answer == QMessageBox.StandardButton.Yes
 
-    def _download_clipped(self, asset: Asset, target: Path, limits: parquet_layer.Limits) -> None:
-        """Write the features of a GeoParquet file in the scope to a GeoPackage at ``target``."""
+    def _download_clipped(self, asset: Asset, listed: _Listed) -> None:
+        """Write the features of a GeoParquet file in the scope to a GeoPackage in the folder."""
+        target = clipped_target(listed.folder, asset, listed.request.root)
+        limits = listed.limits
         context = QgsProject.instance().transformContext()
         name = parquet_name(asset)
 
@@ -183,6 +216,7 @@ class Downloads:
                         _("Could not write {path}: {error}").format(path=target, error=error)
                     )
                 return
+            record_clipped(listed.folder, target, listed.request, asset, result)
             features = result.written.features
             notice = parquet_layer.whole_file_notice(limits, result, name)
             if notice is not None and result.written.geometry_type != NO_GEOMETRY:

@@ -230,7 +230,7 @@ msgstr "Crear de nuevo el mosaico {name}"
 msgid "Can't reach the registry"
 msgstr "No se puede acceder al registro"
 
-#: portolan_registry_qgis/gui/tasks.py
+#: portolan_registry_qgis/gui/refresh.py portolan_registry_qgis/gui/tasks.py
 msgid "Cancel"
 msgstr "Cancelar"
 
@@ -267,14 +267,39 @@ msgstr "No se puede transformar el área a {crs}."
 msgid "Cannot transform the area to {crs}: {error}"
 msgstr "No se puede transformar el área a {crs}: {error}"
 
+#: portolan_registry_qgis/gui/updates.py
+msgid "Changed in the catalog"
+msgstr "Cambió en el catálogo"
+
+#: portolan_registry_qgis/gui/updates.py
+msgid "Changed in the catalog and on this computer"
+msgstr "Cambió en el catálogo y en este equipo"
+
 #: mkdocs.yml
 msgctxt "docs"
 msgid "Changelog"
 msgstr "Registro de cambios"
 
+#: portolan_registry_qgis/plugin.py
+msgid "Check a download for updates…"
+msgstr "Buscar actualizaciones de una descarga…"
+
+#: portolan_registry_qgis/gui/updates.py
+msgid "Check for updates"
+msgstr "Buscar actualizaciones"
+
 #: portolan_registry_qgis/gui/registry_list.py
 msgid "Check your connection. The data on your map is not affected."
 msgstr "Compruebe la conexión. Los datos de su mapa no cambian."
+
+#: portolan_registry_qgis/gui/updates.py
+#, python-brace-format
+msgid "Check {folder} for updates"
+msgstr "Buscar actualizaciones de {folder}"
+
+#: portolan_registry_qgis/gui/updates.py
+msgid "Checking for updates…"
+msgstr "Buscando actualizaciones…"
 
 #: portolan_registry_qgis/gui/details.py
 msgid "Checking which file holds the geometry…"
@@ -289,6 +314,10 @@ msgstr "Falló la verificación de la suma de comprobación: {error}"
 #: portolan_registry_qgis/gui/sql_tab.py
 msgid "Choose"
 msgstr "Elegir"
+
+#: portolan_registry_qgis/gui/updates.py
+msgid "Choose a folder that you downloaded into"
+msgstr "Elija una carpeta en la que haya descargado datos"
 
 #: portolan_registry_qgis/gui/scope.py
 msgid "Choose a polygon layer."
@@ -320,6 +349,14 @@ msgstr "Borrar"
 msgid "Click the star next to a dataset to keep it here."
 msgstr "Haga clic en la estrella junto a un conjunto de datos para guardarlo aquí."
 
+#: portolan_registry_qgis/gui/updates.py
+msgid "Close"
+msgstr "Cerrar"
+
+#: portolan_registry_qgis/gui/updates.py
+msgid "Close this window"
+msgstr "Cerrar esta ventana"
+
 #: portolan_registry_qgis/gui/sql_tab.py
 msgid "Close this window and keep the choice"
 msgstr "Cerrar esta ventana y conservar la elección"
@@ -349,6 +386,12 @@ msgstr "Colecciones"
 #: portolan_registry_qgis/gui/details.py portolan_registry_qgis/gui/sql_tab.py
 msgid "Columns"
 msgstr "Columnas"
+
+#: portolan_registry_qgis/plugin.py
+msgid "Compare the files of a download folder with the catalog, and update them"
+msgstr ""
+"Comparar los archivos de una carpeta de descarga con el catálogo y "
+"actualizarlos"
 
 #: portolan_registry_qgis/qgis_io/filter_expression.py
 msgid "Compare with NULL as IS NULL or IS NOT NULL"
@@ -403,6 +446,10 @@ msgstr "Copiar como comando GDAL"
 #: portolan_registry_qgis/gui/window.py
 msgid "Copy citation"
 msgstr "Copiar cita"
+
+#: portolan_registry_qgis/plugin.py
+msgid "Copy the features of this layer from its source again"
+msgstr "Volver a copiar los objetos espaciales de esta capa desde su origen"
 
 #: portolan_registry_qgis/gui/window.py
 msgid "Copy the publisher, year, title, and link of this dataset as text, to cite it"
@@ -568,10 +615,20 @@ msgstr "No se pudo leer {url}: {error}"
 msgid "Could not read: {error}"
 msgstr "No se pudo leer: {error}"
 
+#: portolan_registry_qgis/gui/refresh.py
+#, python-brace-format
+msgid "Could not refresh {name}: {error}"
+msgstr "No se pudo actualizar {name}: {error}"
+
 #: portolan_registry_qgis/plugin.py
 #, python-brace-format
 msgid "Could not reopen {url}: {error}"
 msgstr "No se pudo volver a abrir {url}: {error}"
+
+#: portolan_registry_qgis/qgis_io/downloader.py
+#, python-brace-format
+msgid "Could not save the download record: {error}"
+msgstr "No se pudo guardar el registro de la descarga: {error}"
 
 #: portolan_registry_qgis/gui/window.py
 #, python-brace-format
@@ -643,6 +700,10 @@ msgstr ""
 "El anidamiento de directorios es más profundo de lo que permite la "
 "especificación"
 
+#: portolan_registry_qgis/gui/refresh.py
+msgid "Discard edits and refresh"
+msgstr "Descartar las ediciones y actualizar"
+
 #: portolan_registry_qgis/gui/sql_tab.py
 msgid "Done"
 msgstr "Listo"
@@ -689,6 +750,10 @@ msgstr "La descarga en {folder} terminó: {summary}."
 msgid "Download now?"
 msgstr "¿Descargar ahora?"
 
+#: portolan_registry_qgis/gui/updates.py
+msgid "Download the changed, new, and missing files again"
+msgstr "Descargar de nuevo los archivos cambiados, nuevos y ausentes"
+
 #: portolan_registry_qgis/gui/actions.py
 #, python-brace-format
 msgid "Download the files of {title} in the area"
@@ -697,6 +762,10 @@ msgstr "Descargar los archivos de {title} en el área"
 #: portolan_registry_qgis/qgis_io/downloader.py
 msgid "Downloaded bytes do not match file:checksum"
 msgstr "Los bytes descargados no coinciden con file:checksum"
+
+#: portolan_registry_qgis/gui/updates.py
+msgid "Downloading…"
+msgstr "Descargando…"
 
 #: portolan_registry_qgis/qgis_io/provider.py
 msgid ""
@@ -776,9 +845,27 @@ msgstr ""
 "DuckDB {version} es demasiado antiguo. GeoParquet necesita {minimum} o "
 "posterior."
 
+#: portolan_registry_qgis/plugin.py
+#, python-brace-format
+msgid "Edits to {names} stay on this computer only. To share them, export the layer."
+msgstr ""
+"Las ediciones de {names} quedan solo en este equipo. Para compartirlas, "
+"exporte la capa."
+
+#: portolan_registry_qgis/plugin.py
+#, python-brace-format
+msgid "Edits to {name} are on another computer. The layer shows its source file."
+msgstr ""
+"Las ediciones de {name} están en otro equipo. La capa muestra su archivo de "
+"origen."
+
 #: portolan_registry_qgis/gui/actions.py
 msgid "Every feature, for analysis"
 msgstr "Todos los objetos, para analizar"
+
+#: portolan_registry_qgis/gui/updates.py
+msgid "Every file in this folder matches the catalog."
+msgstr "Todos los archivos de esta carpeta coinciden con el catálogo."
 
 #: portolan_registry_qgis/gui/actions.py
 msgid "Every row, with no geometry"
@@ -1214,6 +1301,10 @@ msgstr "Estilos de mapa"
 msgid "Map view"
 msgstr "Vista del mapa"
 
+#: portolan_registry_qgis/gui/updates.py
+msgid "Missing from the folder"
+msgstr "Falta en la carpeta"
+
 #. a link that shows the rest of a text.
 #: portolan_registry_qgis/gui/details.py portolan_registry_qgis/gui/window.py
 msgid "More"
@@ -1222,6 +1313,10 @@ msgstr "Más"
 #: portolan_registry_qgis/gui/actions.py
 msgid "More ways to use this data"
 msgstr "Más formas de usar estos datos"
+
+#: portolan_registry_qgis/gui/updates.py
+msgid "New in the catalog"
+msgstr "Nuevo en el catálogo"
 
 #: portolan_registry_qgis/gui/details.py
 msgid "Newest first"
@@ -1290,6 +1385,10 @@ msgstr "Ninguna fila coincide en el área de interés."
 msgid "No style in {title} draws {url}."
 msgstr "Ningún estilo de {title} dibuja {url}."
 
+#: portolan_registry_qgis/gui/updates.py
+msgid "No updates found"
+msgstr "No se encontraron actualizaciones"
+
 #. a button that clears every column.
 #: portolan_registry_qgis/gui/sql_tab.py
 msgid "None"
@@ -1312,6 +1411,22 @@ msgstr "No es un Polygon ni un MultiPolygon: {wkt}"
 #, python-brace-format
 msgid "Not a STAC catalog, collection, or item (type is {kind})"
 msgstr "No es un catálogo, una colección ni un ítem STAC (el tipo es {kind})"
+
+#: portolan_registry_qgis/gui/updates.py
+msgid "Not checked: the catalog gives no date or checksum"
+msgstr "Sin comprobar: el catálogo no da fecha ni suma de comprobación"
+
+#: portolan_registry_qgis/gui/updates.py
+msgid "Not checked: the plugin did not find it in the catalog"
+msgstr "Sin comprobar: el complemento no lo encontró en el catálogo"
+
+#: portolan_registry_qgis/gui/updates.py
+msgid "Not in the catalog any more. Your copy stays."
+msgstr "Ya no está en el catálogo. Su copia se conserva."
+
+#: portolan_registry_qgis/gui/updates.py
+msgid "Nothing to download"
+msgstr "Nada que descargar"
 
 #: portolan_registry_qgis/gui/details.py
 msgid "Only files in the area"
@@ -1569,6 +1684,10 @@ msgstr "Leer {url} con DuckDB"
 msgid "Reading the Portolan registry…"
 msgstr "Leyendo el registro de Portolan…"
 
+#: portolan_registry_qgis/gui/updates.py
+msgid "Reading the catalog…"
+msgstr "Leyendo el catálogo…"
+
 #: portolan_registry_qgis/gui/registry_list.py
 msgid "Reading the collection index…"
 msgstr "Leyendo el índice de colecciones…"
@@ -1605,9 +1724,30 @@ msgstr "Lee el archivo GeoParquet de cada ítem del área."
 msgid "Recent"
 msgstr "Recientes"
 
+#: portolan_registry_qgis/gui/refresh.py portolan_registry_qgis/plugin.py
+msgid "Refresh from source"
+msgstr "Actualizar desde el origen"
+
 #: portolan_registry_qgis/gui/window.py
 msgid "Refresh the registry"
 msgstr "Actualizar el registro"
+
+#: portolan_registry_qgis/gui/refresh.py
+#, python-brace-format
+msgid "Refresh {name}"
+msgstr "Actualizar {name}"
+
+#: portolan_registry_qgis/gui/refresh.py
+#, python-brace-format
+msgid "Refreshed {name}: {n} feature."
+msgid_plural "Refreshed {name}: {n} features."
+msgstr[0] "Se actualizó {name}: {n} objeto espacial."
+msgstr[1] "Se actualizó {name}: {n} objetos espaciales."
+
+#: portolan_registry_qgis/gui/refresh.py
+#, python-brace-format
+msgid "Refreshing {name} from its source…"
+msgstr "Actualizando {name} desde su origen…"
 
 #: portolan_registry_qgis/gui/actions.py portolan_registry_qgis/gui/sql_tab.py
 msgid "Remove all row and column selections."
@@ -1634,11 +1774,20 @@ msgstr "Volver a abrir {url}"
 msgid "Replace the row and column selections with a custom SELECT query."
 msgstr "Sustituya las selecciones de filas y columnas por una consulta SELECT propia."
 
+#: portolan_registry_qgis/gui/updates.py
+msgid "Replace?"
+msgstr "¿Reemplazar?"
+
 #. {title} is the title of the catalog that replaces a deprecated one.
 #: portolan_registry_qgis/core/registry.py
 #, python-brace-format
 msgid "Replaced by {title}"
 msgstr "Sustituido por {title}"
+
+#: portolan_registry_qgis/qgis_io/downloader.py
+#, python-brace-format
+msgid "Replaced the damaged download record of {folder}: {error}"
+msgstr "Se reemplazó el registro de descarga dañado de {folder}: {error}"
 
 #: portolan_registry_qgis/gui/report.py
 msgid "Report a plugin bug"
@@ -1674,12 +1823,21 @@ msgid "Run SQL"
 msgstr "Ejecutar SQL"
 
 #: portolan_registry_qgis/gui/sql_prompt.py
+msgid "Run SQL from this folder?"
+msgstr "¿Ejecutar el SQL de esta carpeta?"
+
+#: portolan_registry_qgis/gui/sql_prompt.py
 msgid "Run SQL from this project?"
 msgstr "¿Ejecutar el SQL de este proyecto?"
 
 #: portolan_registry_qgis/gui/sql_tab.py
 msgid "SQL"
 msgstr "SQL"
+
+#: portolan_registry_qgis/gui/refresh.py
+#, python-brace-format
+msgid "Save or cancel the edits in {name} before you refresh it."
+msgstr "Guarde o cancele las ediciones de {name} antes de actualizarla."
 
 #: portolan_registry_qgis/gui/actions.py
 msgid "Save the files to a folder"
@@ -1784,6 +1942,10 @@ msgstr[1] "Mostrar {shown} más de {total} ítems"
 msgid "Size"
 msgstr "Tamaño"
 
+#: portolan_registry_qgis/gui/updates.py
+msgid "Skip this file"
+msgstr "Omitir este archivo"
+
 #. the label of the row that links to where the data comes from.
 #: portolan_registry_qgis/core/facts.py
 msgid "Source"
@@ -1887,6 +2049,11 @@ msgstr "El área de interés no cabe en el SRC de {name}, así que la carga la i
 msgid "The area of interest does not limit {format}. QGIS reads the file in place."
 msgstr "El área de interés no limita {format}. QGIS lee el archivo donde está."
 
+#: portolan_registry_qgis/qgis_io/updates.py
+#, python-brace-format
+msgid "The catalog does not list {path}"
+msgstr "El catálogo no incluye {path}"
+
 #: portolan_registry_qgis/core/loadable.py
 #, python-brace-format
 msgid ""
@@ -1897,6 +2064,14 @@ msgstr ""
 "El catálogo divide estos datos en muchos archivos en {glob}. QGIS no puede "
 "listar archivos por HTTPS, y el catálogo no da una dirección s3:// o gs:// "
 "ni ítems. Añada archivos sueltos desde Archivos."
+
+#: portolan_registry_qgis/gui/updates.py
+msgid "The check failed"
+msgstr "La búsqueda falló"
+
+#: portolan_registry_qgis/gui/updates.py
+msgid "The check was cancelled"
+msgstr "Se canceló la búsqueda"
 
 #: portolan_registry_qgis/qgis_io/mosaic.py
 msgid "The clip is not WKT"
@@ -1916,6 +2091,12 @@ msgstr "Las columnas que el publicador indica para estos datos"
 #: portolan_registry_qgis/gui/registry_list.py
 msgid "The datasets that you open show here."
 msgstr "Aquí se muestran los conjuntos de datos que abre."
+
+#: portolan_registry_qgis/gui/updates.py
+msgid "The download record of this folder is damaged. Download into it again."
+msgstr ""
+"El registro de descarga de esta carpeta está dañado. Vuelva a descargar en "
+"ella."
 
 #: portolan_registry_qgis/core/mirror.py
 msgid "The file has no bbox or assets column"
@@ -1946,6 +2127,17 @@ msgstr ""
 "La lista de archivos, Añadir como una capa y las descargas conservan solo "
 "los archivos de estos años. La búsqueda de colecciones usa los mismos años."
 
+#: portolan_registry_qgis/gui/sql_prompt.py
+#, python-brace-format
+msgid ""
+"The file {name} comes from SQL in the download record of this folder. The "
+"SQL can read files on this computer and send them to other hosts. Run it "
+"only if you trust the person who made the folder."
+msgstr ""
+"El archivo {name} procede de un SQL del registro de descarga de esta "
+"carpeta. El SQL puede leer archivos de este equipo y enviarlos a otros "
+"servidores. Ejecútelo solo si confía en la persona que creó la carpeta."
+
 #: portolan_registry_qgis/core/loadable.py
 #, python-brace-format
 msgid "The files of {n} partitioned dataset could not be listed and are left out."
@@ -1974,6 +2166,15 @@ msgstr "No se puede analizar el filtro: {error}"
 msgid "The filter is empty"
 msgstr "El filtro está vacío"
 
+#: portolan_registry_qgis/gui/refresh.py
+#, python-brace-format
+msgid ""
+"The filter of {name} does not work with the new features. The layer shows "
+"them all."
+msgstr ""
+"El filtro de {name} no funciona con los objetos espaciales nuevos. La capa "
+"los muestra todos."
+
 #: portolan_registry_qgis/gui/dates.py
 msgid "The first year to show"
 msgstr "El primer año que se muestra"
@@ -1985,6 +2186,15 @@ msgstr "El último año que se muestra"
 #: portolan_registry_qgis/gui/scope.py
 msgid "The layer whose polygons give the area"
 msgstr "La capa cuyos polígonos dan el área"
+
+#: portolan_registry_qgis/gui/refresh.py
+#, python-brace-format
+msgid ""
+"The layer {name} has edits that its source file does not have. The refresh "
+"deletes them. To keep them, export the layer first."
+msgstr ""
+"La capa {name} tiene ediciones que no están en su archivo de origen. La "
+"actualización las elimina. Para conservarlas, exporte antes la capa."
 
 #: portolan_registry_qgis/gui/sql_prompt.py
 #, python-brace-format
@@ -2067,17 +2277,6 @@ msgstr ""
 msgid "The preview of {title} is coarse at this zoom."
 msgstr "La vista previa de {title} se ve tosca a este zoom."
 
-#: portolan_registry_qgis/plugin.py
-msgid ""
-"The project saves each GeoParquet layer as a link to its source file. When "
-"the project opens, QGIS copies the features again, without your edits. To "
-"keep edits, export the layer with Save Features As."
-msgstr ""
-"El proyecto guarda cada capa GeoParquet como un enlace a su archivo de "
-"origen. Al abrir el proyecto, QGIS vuelve a copiar los objetos espaciales, "
-"sin sus ediciones. Para conservar las ediciones, exporte la capa con Guardar"
-" objetos espaciales como."
-
 #: portolan_registry_qgis/qgis_io/index.py
 msgid "The read returned nothing"
 msgstr "La lectura no devolvió nada"
@@ -2087,6 +2286,10 @@ msgid "The search for the files stopped. Open this window again to repeat it."
 msgstr ""
 "La búsqueda de los archivos se detuvo. Abra otra vez esta ventana para "
 "repetirla."
+
+#: portolan_registry_qgis/gui/updates.py
+msgid "The update failed"
+msgstr "La actualización falló"
 
 #: portolan_registry_qgis/gui/loading.py
 msgid "Then restart QGIS."
@@ -2099,6 +2302,12 @@ msgstr "Este QGIS no tiene descargador de archivos"
 #: portolan_registry_qgis/core/loadable.py
 msgid "This entry lists no files QGIS can open."
 msgstr "Esta entrada no lista ningún archivo que QGIS pueda abrir."
+
+#: portolan_registry_qgis/gui/updates.py
+msgid "This folder has no download record. Download into it again to make one."
+msgstr ""
+"Esta carpeta no tiene registro de descarga. Vuelva a descargar en ella para "
+"crearlo."
 
 #: portolan_registry_qgis/gui/catalog_tree.py
 #, python-brace-format
@@ -2124,6 +2333,26 @@ msgstr "Reintentar"
 #: portolan_registry_qgis/gui/widgets.py
 msgid "Unknown"
 msgstr "Desconocido"
+
+#: portolan_registry_qgis/gui/updates.py
+msgid "Up to date"
+msgstr "Al día"
+
+#: portolan_registry_qgis/gui/updates.py
+msgid "Update"
+msgstr "Actualizar"
+
+#: portolan_registry_qgis/gui/updates.py
+#, python-brace-format
+msgid "Update {folder}"
+msgstr "Actualizar {folder}"
+
+#: portolan_registry_qgis/gui/updates.py
+#, python-brace-format
+msgid "Update {n} file"
+msgid_plural "Update {n} files"
+msgstr[0] "Actualizar {n} archivo"
+msgstr[1] "Actualizar {n} archivos"
 
 #: mkdocs.yml
 msgctxt "docs"
@@ -2304,6 +2533,11 @@ msgstr "La compresión {compression} no es compatible"
 msgid "{first} and {second}"
 msgstr "{first} y {second}"
 
+#: portolan_registry_qgis/gui/updates.py
+#, python-brace-format
+msgid "{folder}, last download {date}"
+msgstr "{folder}, última descarga {date}"
+
 #. {kept} columns of the {n} in the file go into the load.
 #: portolan_registry_qgis/core/query.py
 #, python-brace-format
@@ -2347,6 +2581,13 @@ msgid "{name} and {n} more"
 msgid_plural "{name} and {n} more"
 msgstr[0] "{name} y {n} más"
 msgstr[1] "{name} y {n} más"
+
+#: portolan_registry_qgis/gui/refresh.py
+#, python-brace-format
+msgid "{name} changed during the refresh, so it keeps its features."
+msgstr ""
+"{name} cambió durante la actualización, así que conserva sus objetos "
+"espaciales."
 
 #: portolan_registry_qgis/gui/loading.py
 #, python-brace-format
@@ -2469,12 +2710,34 @@ msgid_plural "{n} files"
 msgstr[0] "{n} archivo"
 msgstr[1] "{n} archivos"
 
+#: portolan_registry_qgis/gui/updates.py
+#, python-brace-format
+msgid ""
+"{n} file changed on this computer after the download. The update replaces "
+"it, and your changes are lost."
+msgid_plural ""
+"{n} files changed on this computer after the download. The update replaces "
+"them, and your changes are lost."
+msgstr[0] ""
+"{n} archivo cambió en este equipo después de la descarga. La actualización "
+"lo reemplaza y sus cambios se pierden."
+msgstr[1] ""
+"{n} archivos cambiaron en este equipo después de la descarga. La "
+"actualización los reemplaza y sus cambios se pierden."
+
 #: portolan_registry_qgis/core/loadable.py
 #, python-brace-format
 msgid "{n} file does not declare a size."
 msgid_plural "{n} files do not declare a size."
 msgstr[0] "{n} archivo no declara un tamaño."
 msgstr[1] "{n} archivos no declaran un tamaño."
+
+#: portolan_registry_qgis/gui/updates.py
+#, python-brace-format
+msgid "{n} file failed. See the message log."
+msgid_plural "{n} files failed. See the message log."
+msgstr[0] "{n} archivo falló. Consulte el registro de mensajes."
+msgstr[1] "{n} archivos fallaron. Consulte el registro de mensajes."
 
 #: portolan_registry_qgis/gui/loading.py
 #, python-brace-format
@@ -2497,6 +2760,20 @@ msgid "{n} file selected"
 msgid_plural "{n} files selected"
 msgstr[0] "{n} archivo seleccionado"
 msgstr[1] "{n} archivos seleccionados"
+
+#: portolan_registry_qgis/gui/updates.py
+#, python-brace-format
+msgid "{n} file to update"
+msgid_plural "{n} files to update"
+msgstr[0] "{n} archivo por actualizar"
+msgstr[1] "{n} archivos por actualizar"
+
+#: portolan_registry_qgis/gui/updates.py
+#, python-brace-format
+msgid "{n} file updated."
+msgid_plural "{n} files updated."
+msgstr[0] "{n} archivo actualizado."
+msgstr[1] "{n} archivos actualizados."
 
 #: portolan_registry_qgis/core/loadable.py
 #, python-brace-format
@@ -2547,6 +2824,15 @@ msgstr[1] ""
 #, python-brace-format
 msgid "{n} of {total}"
 msgstr "{n} de {total}"
+
+#: portolan_registry_qgis/gui/updates.py
+#, python-brace-format
+msgid "{n} part of the catalog could not be read. See the message log."
+msgid_plural "{n} parts of the catalog could not be read. See the message log."
+msgstr[0] "No se pudo leer {n} parte del catálogo. Consulte el registro de mensajes."
+msgstr[1] ""
+"No se pudieron leer {n} partes del catálogo. Consulte el registro de "
+"mensajes."
 
 #: portolan_registry_qgis/gui/registry_list.py
 #, python-brace-format

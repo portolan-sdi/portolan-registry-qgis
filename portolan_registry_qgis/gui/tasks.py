@@ -17,7 +17,7 @@ from portolan_registry_qgis.core import download
 from portolan_registry_qgis.core.i18n import _, count
 from portolan_registry_qgis.core.progress import Clock, progress_text
 from portolan_registry_qgis.gui.controls import Elide, hbox, push
-from portolan_registry_qgis.qgis_io.downloader import DownloadJob
+from portolan_registry_qgis.qgis_io.downloader import DownloadJob, record_report
 from portolan_registry_qgis.qgis_io.log import log
 from portolan_registry_qgis.qgis_io.network import QtExecutor, run_task
 
@@ -27,6 +27,7 @@ if TYPE_CHECKING:
 
     from qgis.core import QgsTask
 
+    from portolan_registry_qgis.core.manifest import Request
     from portolan_registry_qgis.qgis_io.downloader import DownloadReport
     from portolan_registry_qgis.qgis_io.log import Messages
 
@@ -143,8 +144,8 @@ class TaskController(QFrame):
         task = run_task(description, work, done)
         self.track(task)
 
-    def start_job(self, folder: Path, files: list[download.PlannedFile]) -> None:
-        """Download ``files`` into ``folder``, and report when the job ends."""
+    def start_job(self, folder: Path, files: list[download.PlannedFile], request: Request) -> None:
+        """Download ``files`` of ``request`` into ``folder``, then record and report the result."""
         job = DownloadJob(folder, files, self)
         self._clock = Clock()
         job.progress.connect(
@@ -152,6 +153,7 @@ class TaskController(QFrame):
                 job.fraction, f"{message}  ({done}/{total})"
             )
         )
+        job.finished.connect(lambda report: record_report(folder, request, report))
         job.finished.connect(lambda report: self._downloaded(folder, report))
         self._job = job
         self.cancel.show()

@@ -38,6 +38,16 @@ One canonical home per fact. If a value like a color, URL, or policy line exists
 
 QGIS code goes in `qgis_io` (network, tiles, layers, downloads) or `gui` (widgets). Use fully scoped Qt enums such as `Qt.ItemDataRole.UserRole`, so the plugin runs on Qt5 and Qt6.
 
+Build every panel and window from the shared parts of the plugin. Do not use a bare Qt widget where a shared part exists:
+
+- `gui/style.py` holds the colors, the margins, and the style sheet. Apply `style.sheet(self.palette())` to the body of each new window before you add widgets to it. A list that is there first keeps the scroll bar of the QGIS theme. Do not write a color or a style sheet anywhere else.
+- `gui/controls.py` holds the buttons (`push`, `tool`), secondary text (`quiet`), areas and lines (`Pane`, `Rule`), and the text for an empty list (`Message`). Give the main action of a window the look `solo`, and give each control a tooltip.
+- `gui/widgets.py` draws list rows. Show files with `AssetDelegate`, not with a table.
+- `gui/tasks.py` shows progress and Cancel for a long task.
+- Use `QMessageBox` for a short question only. Make the safe answer the default when the other answer deletes data.
+
+Before you build a new window, open the panel and `gui/updates.py` as examples. Before you push a UI change, run it in the QGIS desktop app, take screenshots in a light and a dark theme, and compare them with the panel. The offscreen tests do not show how a window looks.
+
 QGIS does not include DuckDB, so the plugin imports it inside functions only. Keep every `import duckdb` inside a function.
 
 Run `tests/in_qgis` before you push a change to `qgis_io`, `gui`, or `plugin.py`. The uv suite cannot catch those failures. Use `scripts/qgis-tests.sh`. It runs the suite in the QGIS Docker image that CI uses, with CPU and memory limits, and needs no local PyQGIS. [docs/development.md](docs/development.md) gives the options.

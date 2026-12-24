@@ -19,8 +19,9 @@ import uuid
 from collections import Counter
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeGuard
 
+from osgeo import gdal
 from qgis.core import (
     Qgis,
     QgsApplication,
@@ -36,6 +37,7 @@ from qgis.core import (
     QgsVectorFileWriter,
     QgsVectorLayer,
 )
+from qgis.PyQt import sip
 from qgis.PyQt.QtCore import Qt
 
 from portolan_registry_qgis.core import parquet_query
@@ -57,7 +59,7 @@ from portolan_registry_qgis.qgis_io.crs import (
 from portolan_registry_qgis.qgis_io.filter_expression import parse_filter
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable
 
     from qgis.core import QgsCoordinateTransformContext, QgsMapLayer, QgsTask
 
@@ -65,6 +67,8 @@ if TYPE_CHECKING:
     from portolan_registry_qgis.core.stac import Bbox
 
 SOURCE_PROPERTY = "portolan/parquet_url"
+# The columns of the copy. A filter of the layer can use them.
+FIELDS_PROPERTY = "portolan/parquet_fields"
 # The box of the copy in the file's CRS, as "west,south,east,north", or
 # empty for the whole file.
 BBOX_PROPERTY = "portolan/parquet_bbox"
@@ -97,12 +101,24 @@ _SUFFIXES = (".gpkg", ".vrt", ".parquet")
 _SCRATCH_FILE = re.compile(
     r"portolan_registry/layers/(session-[^/]+)/([0-9a-f]{32}\.(?:gpkg|vrt))(\|.*)?$"
 )
+# The file with this suffix keeps what a copy held when it was new, from ``_contents``.
+_NEW = ".new"  # i18n: skip - a file suffix
 # SQLite keeps the first four next to a GeoPackage while a connection is
-# open. GDAL writes raster statistics to the last.
-_SIDECARS = ("", "-wal", "-shm", "-journal", ".aux.xml")  # i18n: skip - file suffixes
+# open. GDAL writes raster statistics to the fifth.
+_SIDECARS = ("", "-wal", "-shm", "-journal", ".aux.xml", _NEW)  # i18n: skip - file suffixes
 # Reentrant, because a layer that the garbage collector deletes calls _let_go.
 _lock = threading.RLock()
 _session: Path | None = None
+# True when a saved project had edits in the copy, which stay on that computer.
+EDITED_PROPERTY = "portolan/parquet_edited"
+# The modification time of each new copy, in 2000. An edit changes it, and so does a layer filter.
+# Opening and reading a GeoPackage keeps it.
+_UNEDITED = 946_684_800
+# A text in single quotes, or a name in double quotes, in SQL.
+_QUOTED = re.compile(r"'(?:[^']|'')*'|\"((?:[^\"]|\"\")*)\"")
+_SELECT = re.compile(r"\s*(?:SELECT|WITH)\b", re.IGNORECASE)
+# A copy has this suffix until it is complete.
+_PART = ".part.gpkg"  # i18n: skip - a file suffix
 # A map that crosses this many degrees of longitude shows the world.
 _WORLD_SPAN = 300.0
 # A map this wide can lie outside the area that the CRS of a file covers.
@@ -110,6 +126,8 @@ _WIDE_SPAN = 90.0
 _pending: set[Path] = set()
 # How many open layers read each file. A layer outside the project counts too.
 _held: Counter[Path] = Counter()
+# The file that each open layer reads, by the address of the layer.
+_read_by: dict[int, Path] = {}
 
 
 @dataclass(frozen=True)
@@ -463,10 +481,17 @@ def prepare(
     """
     con = parquet_query.connection(extension_dir)
     path = new_path(".gpkg")
+    part = path.with_suffix(_PART)
     try:
-        target = parquet_query.Target(str(path), planned.clip, _srs(planned), planned.query)
+        target = parquet_query.Target(str(part), planned.clip, _srs(planned), planned.query)
         written = parquet_query.write_gpkg(con, planned.url, planned.plan, target, watch)
+        mark_unedited(part)
+        part.rename(path)
+        contents = _contents(path)
+        if contents is not None:
+            Path(f"{path}{_NEW}").write_text(contents, encoding="utf-8")
     except BaseException:
+        _remove(part)
         discard_path(path)
         raise
     return Prepared(planned.url, path, written, planned.clip, planned.query)
@@ -489,14 +514,14 @@ def build(prepared: Prepared, name: str) -> tuple[QgsVectorLayer, int]:
             )
         )
     hold_path(prepared.path, layer)
-    layer.setCustomProperty(SOURCE_PROPERTY, parquet_query.source_text(prepared.url))
-    bbox, area = prepared.clip.to_text()
-    layer.setCustomProperty(BBOX_PROPERTY, bbox)
-    layer.setCustomProperty(AREA_PROPERTY, area)
-    query = prepared.query
-    layer.setCustomProperty(FILTER_PROPERTY, query.filter_text if query.filter else "")
-    layer.setCustomProperty(COLUMNS_PROPERTY, columns_text(query.columns))
-    layer.setCustomProperty(SQL_PROPERTY, query.sql or "")
+    saved = copy_of(prepared)
+    layer.setCustomProperty(SOURCE_PROPERTY, saved.url)
+    layer.setCustomProperty(BBOX_PROPERTY, saved.bbox)
+    layer.setCustomProperty(AREA_PROPERTY, saved.area)
+    layer.setCustomProperty(FILTER_PROPERTY, saved.filter_text)
+    layer.setCustomProperty(COLUMNS_PROPERTY, saved.columns)
+    layer.setCustomProperty(SQL_PROPERTY, saved.sql)
+    save_field_names(layer)
     return layer, prepared.written.refused
 
 
@@ -578,26 +603,38 @@ def restore_path(path: str) -> str:
     return f"{stand_in}{suffix}"
 
 
-def _source_path(layer: QgsVectorLayer) -> Path | None:
+def source_path(layer: QgsVectorLayer) -> Path | None:
+    """Return the file that an OGR layer reads."""
     decoded = QgsProviderRegistry.instance().decodeUri("ogr", layer.source()).get("path")
     return Path(decoded) if decoded else None
 
 
-def needs_restore(layer: object) -> bool:
+def is_copy(layer: object) -> TypeGuard[QgsVectorLayer]:
+    """Return whether ``layer`` reads a copy of a GeoParquet file."""
+    return (
+        isinstance(layer, QgsVectorLayer)
+        and bool(layer.customProperty(SOURCE_PROPERTY))
+        and layer.providerType() == "ogr"
+    )
+
+
+def needs_restore(layer: object) -> TypeGuard[QgsVectorLayer]:
     """Return whether ``layer`` is a copy whose file is gone.
 
     With ``restore_path`` in place, such a layer reads the placeholder. On
     QGIS 3.34, the plugin cannot register ``restore_path``, so the layer
     keeps the path of the missing copy and opens as unavailable.
     """
-    if not (
-        isinstance(layer, QgsVectorLayer)
-        and bool(layer.customProperty(SOURCE_PROPERTY))
-        and layer.providerType() == "ogr"
-    ):
+    if not is_copy(layer):
         return False
-    path = _source_path(layer)
+    path = source_path(layer)
     return path is not None and is_lost_copy(path)
+
+
+def stamp(layer: QgsVectorLayer) -> tuple[Path | None, str | None]:
+    """Return the file of ``layer`` and a text that changes with each saved edit."""
+    path = source_path(layer)
+    return path, _contents(path) if path is not None else None
 
 
 @dataclass(frozen=True)
@@ -639,6 +676,20 @@ def restore(
     return prepare(planned, extension_dir, parquet_query.Watch(cancelled))
 
 
+def copy_of(prepared: Prepared) -> SavedCopy:
+    """Return what ``restore`` needs to write ``prepared`` again."""
+    bbox, area = prepared.clip.to_text()
+    query = prepared.query
+    return SavedCopy(
+        parquet_query.source_text(prepared.url),
+        bbox,
+        area,
+        query.filter_text if query.filter else "",
+        columns_text(query.columns),
+        query.sql or "",
+    )
+
+
 def saved_copy(layer: QgsVectorLayer) -> SavedCopy:
     """Return what ``restore`` needs from a saved layer."""
 
@@ -655,18 +706,76 @@ def saved_copy(layer: QgsVectorLayer) -> SavedCopy:
     )
 
 
-def reopen(layer: QgsVectorLayer, prepared: Prepared) -> None:
-    """Point a restored layer at its new copy. Call on the main thread.
+def reopen(layer: QgsVectorLayer, prepared: Prepared) -> bool:
+    """Point ``layer`` at a new copy. Return False when the copy refuses the filter of the layer.
 
     Raises:
-        OSError: QGIS cannot open the copy.
+        OSError: QGIS cannot open the new copy. The layer keeps the old one.
     """
-    layer.setDataSource(f"{prepared.path}|layername={LAYER}", layer.name(), "ogr")
-    if not layer.isValid():
+    source = f"{prepared.path}|layername={LAYER}"
+    old_source, old, subset = layer.source(), source_path(layer), _subset(layer)
+    columns = _field_names(layer)
+    opens = QgsVectorLayer(source, layer.name(), "ogr").isValid()
+    if opens:
+        layer.setDataSource(source, layer.name(), "ogr")
+    if not opens or not layer.isValid():
+        if opens:
+            layer.setDataSource(old_source, layer.name(), "ogr")
         discard_path(prepared.path)
         raise OSError(_("QGIS could not open {path}").format(path=prepared.path))
     hold_path(prepared.path, layer)
+    layer.removeCustomProperty(EDITED_PROPERTY)
+    # GDAL accepts a filter on a column that is gone, and the layer then shows the wrong features.
+    accepted = not subset or _accepts(prepared.path, subset, columns)
+    layer.removeCustomProperty(FIELDS_PROPERTY)
+    save_field_names(layer)
+    filtered = layer.setSubsetString(subset if accepted else "") and accepted
+    if old is not None and _is_unused(old):
+        _remove(old)
     layer.triggerRepaint()
+    return filtered
+
+
+def _subset(layer: QgsVectorLayer) -> str:
+    """Return the filter of ``layer``. A layer that QGIS cannot open keeps it in its source."""
+    decoded = QgsProviderRegistry.instance().decodeUri("ogr", layer.source())
+    return str(layer.subsetString() or decoded.get("subset") or "")
+
+
+def _field_names(layer: QgsVectorLayer) -> tuple[str, ...]:
+    """Return the columns of the copy that ``layer`` reads, or read before QGIS lost it."""
+    saved = columns_from_text(str(layer.customProperty(FIELDS_PROPERTY) or "")) or ()
+    path = source_path(layer)
+    # The provider leaves out each column that a SELECT filter does not return.
+    sql = f"SELECT name FROM pragma_table_info('{LAYER}')"  # noqa: S608 # nosec B608 # i18n: skip
+    table = _ask(path, sql) if path is not None and path.exists() else None
+    return (*saved, *(table or ()))
+
+
+def save_field_names(layer: QgsVectorLayer) -> None:
+    """Add the columns of ``layer`` to its properties, for the check of its filter."""
+    names = tuple(dict.fromkeys(_field_names(layer)))
+    layer.setCustomProperty(FIELDS_PROPERTY, columns_text(names))
+
+
+def _accepts(path: Path, subset: str, columns: Iterable[str]) -> bool:
+    """Return whether SQLite can run the filter ``subset`` on the copy at ``path``.
+
+    ``columns`` are the columns that the filter could use before.
+    """
+    known = {name.casefold() for name in columns}
+
+    # SQLite reads an unknown name in double quotes as a text. In brackets, it is an error.
+    def bracket(match: re.Match[str]) -> str:
+        name = (match[1] or "").replace('""', '"')
+        return f"[{name}]" if name.casefold() in known and "]" not in name else match[0]
+
+    checked = _QUOTED.sub(bracket, subset)
+    if not _SELECT.match(subset):
+        checked = f"SELECT 1 FROM {LAYER} WHERE ({checked}\n)"  # noqa: S608 # nosec B608 # i18n: skip
+    # The line end closes a comment at the end of the filter.
+    sql = f"SELECT 1 FROM ({checked.rstrip().rstrip(';')}\n) LIMIT 0"  # noqa: S608 # nosec B608 # i18n: skip
+    return _ask(path, sql) is not None
 
 
 def _own_prefix() -> str:
@@ -705,11 +814,75 @@ def hold_path(path: Path, layer: QgsMapLayer) -> None:
     The layer keeps the file in a project and outside one, such as the
     result of a Processing tool in a script.
     """
+    address = sip.unwrapinstance(layer)
     with _lock:
         _pending.discard(path)
         _held[path] += 1
+        old = _read_by.get(address)
+        _read_by[address] = path
+    if old is not None:
+        _let_go(old)
+        return
     # A direct connection runs in the thread that deletes the layer, before the next sweep.
-    layer.willBeDeleted.connect(lambda: _let_go(path), Qt.ConnectionType.DirectConnection)
+    layer.willBeDeleted.connect(lambda: _forget(address), Qt.ConnectionType.DirectConnection)
+
+
+def _forget(address: int) -> None:
+    with _lock:
+        path = _read_by.pop(address, None)
+    if path is not None:
+        _let_go(path)
+
+
+def mark_unedited(path: Path) -> None:
+    """Give a new copy the time that ``is_edited`` looks for."""
+    os.utime(path, (_UNEDITED, _UNEDITED))
+
+
+def is_edited(path: Path) -> bool:
+    """Return whether a copy may hold edits. A layer filter is no edit."""
+    if path.suffix != ".gpkg" or path.name == _PLACEHOLDER or path.name.endswith(_PART):
+        return False
+    try:
+        if int(path.stat().st_mtime) == _UNEDITED:
+            return False
+    except OSError:
+        return False
+    try:
+        return _contents(path) != Path(f"{path}{_NEW}").read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return True
+
+
+def _contents(path: Path) -> str | None:
+    """Return the time of the last change to the rows of a GeoPackage, and its table definitions.
+
+    The time of the file does not show each edit. SQLite writes some of them to a second file.
+    """
+    rows = _ask(
+        path,
+        "SELECT (SELECT group_concat(last_change) FROM gpkg_contents)"  # i18n: skip
+        " || (SELECT group_concat(sql) FROM sqlite_master)",  # i18n: skip
+    )
+    return rows[0] if rows else None
+
+
+def _ask(path: Path, sql: str) -> list[str] | None:
+    """Return the first column of ``sql`` on the GeoPackage at ``path``, or None when it fails."""
+    gdal.PushErrorHandler("CPLQuietErrorHandler")
+    try:
+        # QGIS and GDAL share one SQLite library, so this does not release the locks of a layer.
+        source = gdal.OpenEx(str(path), gdal.OF_VECTOR | gdal.OF_READONLY, ["GPKG"])
+        rows = source.ExecuteSQL(sql) if source is not None else None
+        if rows is None:
+            return None
+        found = [str(row.GetField(0)) for row in rows]
+        source.ReleaseResultSet(rows)
+    except RuntimeError:
+        return None
+    finally:
+        gdal.PopErrorHandler()
+    return found
 
 
 def _let_go(path: Path) -> None:
@@ -726,6 +899,9 @@ def _remove(path: Path) -> None:
     ``remove_stale`` in a later session, deletes it then.
     """
     for suffix in _SIDECARS:
+        if suffix == _NEW and path.exists():
+            # The next sweep needs it to see that the copy has no edits.
+            continue
         with contextlib.suppress(OSError):
             Path(f"{path}{suffix}").unlink(missing_ok=True)
 
@@ -741,7 +917,7 @@ def _in_use(project: QgsProject) -> set[Path]:
     paths = set()
     for layer in project.mapLayers().values():
         if isinstance(layer, QgsVectorLayer) and layer.providerType() == "ogr":
-            path = _source_path(layer)
+            path = source_path(layer)
         elif isinstance(layer, QgsRasterLayer) and layer.providerType() == "gdal":
             decoded = QgsProviderRegistry.instance().decodeUri("gdal", layer.source()).get("path")
             path = Path(decoded) if decoded else None
@@ -752,8 +928,16 @@ def _in_use(project: QgsProject) -> set[Path]:
     return paths
 
 
+def _is_unused(path: Path) -> bool:
+    """Return whether ``path`` is a scratch copy that no layer reads any more."""
+    with _lock:
+        held = path in _held or path in _pending
+    scratch = _SCRATCH_FILE.search(path.as_posix()) is not None
+    return scratch and not held and path not in _in_use(QgsProject.instance())
+
+
 def sweep(project: QgsProject | None = None) -> None:
-    """Delete this QGIS's GeoPackages and mosaics that no layer reads.
+    """Delete this QGIS's GeoPackages and mosaics that no layer reads, except copies with edits.
 
     A copy that the user made of a layer in ``project`` reads the same file, so
     the file stays until the last layer that reads it is gone. The sweep also covers the folders
@@ -765,7 +949,8 @@ def sweep(project: QgsProject | None = None) -> None:
     for session in _own_sessions():
         for suffix in _SUFFIXES:
             for path in session.glob(f"*{suffix}"):
-                if path not in keep:
+                complete = path.with_name(path.name.replace(_PART, ".gpkg"))
+                if complete not in keep and not is_edited(path):
                     _remove(path)
 
 
@@ -787,15 +972,27 @@ def discard_session() -> None:
     QGIS has deleted the project by then, so the function uses no QGIS object.
     """
     if _session is not None:
-        shutil.rmtree(_session, ignore_errors=True)
+        _remove_session(_session)
+
+
+def _remove_session(session: Path) -> None:
+    """Delete a session folder, but keep it with each copy that holds edits."""
+    if not any(is_edited(path) for path in session.glob("*.gpkg")):
+        shutil.rmtree(session, ignore_errors=True)
+        return
+    for suffix in _SUFFIXES:
+        for path in session.glob(f"*{suffix}"):
+            if not is_edited(path):
+                _remove(path)
 
 
 def _newest(folder: Path) -> float:
-    times = []
+    # A new copy has the time of _UNEDITED, but its creation changes the time of the folder.
+    times = [folder.stat().st_mtime]
     for entry in folder.iterdir():
         with contextlib.suppress(OSError):
             times.append(entry.stat().st_mtime)
-    return max(times, default=folder.stat().st_mtime)
+    return max(times)
 
 
 def remove_stale(now: float | None = None) -> None:
@@ -817,4 +1014,4 @@ def remove_stale(now: float | None = None) -> None:
         except OSError:
             continue
         if stale:
-            shutil.rmtree(session, ignore_errors=True)
+            _remove_session(session)

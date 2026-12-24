@@ -118,7 +118,11 @@ Loads have no feature limit. For an estimate of more than 1,000,000 features, th
 
 A layer stores one geometry type. When a feature has another type, it keeps its attributes and has no geometry, and the plugin reports how many features this affects. A Parquet file with no geometry column loads as a table with every row, whatever the area.
 
-The plugin deletes a GeoPackage when you remove the last layer that reads it. A saved project keeps each GeoParquet layer as a link to its source file and its area. When the project opens, the plugin copies the features again. The new copy drops your edits, so export the layer to keep them.
+The plugin deletes a GeoPackage when you remove the last layer that reads it, unless you edited its features. A saved project keeps each GeoParquet layer as a link to its source file and its area. When the project opens, the plugin copies the features again.
+
+A layer that you edited opens with your edits. The edits stay in the QGIS profile folder of your computer, and the plugin says so when you save the project. On another computer, the layer shows its source file, and the plugin warns you. To share the edits, export the layer.
+
+When the source file changes, right-click the layer and select **Refresh from source**. The plugin copies the features again, and the layer keeps its style, its filter, and its place in the project. If the layer has edits, the plugin asks before it discards them.
 
 ## Choose rows and columns
 
@@ -192,6 +196,24 @@ A partitioned GeoParquet asset downloads as each file its glob matches, which Du
 The bar counts the bytes downloaded when the catalog gives the size of every file, and the files otherwise. It shows the time left.
 
 The plugin saves each file in the folder you pick, at the same relative path as in the catalog, so the copy opens as a local STAC catalog. After each download, the plugin checks the file against its `file:checksum` when the catalog gives one. A second run skips files that are already complete, so it resumes an interrupted download.
+
+### Update a download
+
+To see what changed since a download, select **Web > Portolan Registry > Check a download for updates…** and choose the folder. The plugin compares its record of the download with the catalog. It reads the catalog again, but it does not read the contents of your files.
+
+The window lists each file that differs, with the reason:
+
+| Reason | What it means | What **Update** does |
+|---|---|---|
+| Changed in the catalog | The checksum, the size, or the update time is different | Downloads the file again |
+| New in the catalog | The catalog added the file after your download | Downloads the file |
+| Missing from the folder | You moved or deleted the file | Downloads the file again |
+| Not checked | The catalog gives no checksum and no update time, or the plugin did not find the file in the catalog | Nothing |
+| Not in the catalog any more | The catalog removed the file | Nothing. Your copy stays. |
+
+**Update** downloads only those files. It replaces a file after the new one is complete, so a failed download leaves your copy as it was. When you changed a file on your computer, the plugin asks before it replaces it.
+
+The record is the file `.portolan-download.json` in the folder. A folder from an earlier version of the plugin has none. Download into it again to make one.
 
 ## Use the Browser panel
 

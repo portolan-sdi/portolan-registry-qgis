@@ -18,9 +18,17 @@ from urllib.parse import unquote, urlsplit
 from portolan_registry_qgis.core.dates import in_range
 from portolan_registry_qgis.core.hrefs import asset_href, glob_root, is_glob
 from portolan_registry_qgis.core.i18n import _
+from portolan_registry_qgis.core.manifest import MANIFEST_NAME
+from portolan_registry_qgis.core.manifest import digest as digest_of
 from portolan_registry_qgis.core.parquet_query import read_error
 from portolan_registry_qgis.core.scope import intersects
-from portolan_registry_qgis.core.stac import Document, StacError, read_fetched, with_schemes
+from portolan_registry_qgis.core.stac import (
+    Document,
+    Fetched,
+    StacError,
+    read_fetched,
+    with_schemes,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
@@ -45,6 +53,12 @@ class PlannedFile:
     path: str
     size: int | None = None
     checksum: str | None = None
+    # When the catalog last changed the file, or the document that holds it.
+    updated: str | None = None
+    # The digest of a STAC document.
+    digest: str | None = None
+    # Download the file again, whatever the local copy holds.
+    replace: bool = False
 
 
 @dataclass
@@ -119,21 +133,34 @@ def clipped_path(href: str, root: str) -> str:
     return f"{folder}/{stem}.gpkg" if folder else f"{stem}.gpkg"
 
 
-def files_of(document: Document, root: str) -> list[PlannedFile]:
+def planned_asset(asset: Asset, root: str) -> PlannedFile:
+    """Return the download of ``asset``, a single file."""
+    path = local_path(asset.href, root)
+    return PlannedFile(asset.href, path, asset.size, asset.checksum, asset.updated)
+
+
+def files_of(document: Document, root: str, digest: str | None = None) -> list[PlannedFile]:
     """Return the document itself, its assets, and its PMTiles links.
 
     An archive that is both an asset and a link downloads once, as the
     asset, because the asset declares its size and checksum.
     """
-    files = [PlannedFile(document.href, local_path(document.href, root))]
+    files = [
+        PlannedFile(
+            document.href,
+            local_path(document.href, root),
+            updated=document.updated,
+            digest=digest,
+        )
+    ]
     files.extend(
-        PlannedFile(asset.href, local_path(asset.href, root), asset.size, asset.checksum)
+        planned_asset(asset, root)
         for asset in document.assets
         if asset.href.startswith(("http://", "https://")) and asset.glob is None
     )
     shared = document.pmtiles_duplicates
     files.extend(
-        PlannedFile(link.href, local_path(link.href, root))
+        PlannedFile(link.href, local_path(link.href, root), updated=document.updated)
         for link in document.pmtiles
         if link.href not in shared
     )
@@ -174,7 +201,9 @@ def partition_files(
     except Exception as error:  # noqa: BLE001 - DuckDB raises its own error types
         return [], read_error(url, error)
     hrefs = [asset_href(listed, listed) for listed in found]
-    return [PlannedFile(href, local_path(href, root)) for href in hrefs], None
+    return [
+        PlannedFile(href, local_path(href, root), updated=asset.updated) for href in hrefs
+    ], None
 
 
 def walk(
@@ -329,7 +358,8 @@ def split_collisions(files: list[PlannedFile]) -> tuple[list[PlannedFile], list[
 
     The comparison ignores case, as on Windows and macOS.
     """
-    claimed: set[str] = set()
+    # The download record has this path.
+    claimed = {MANIFEST_NAME}
     keep: list[PlannedFile] = []
     clashes: list[PlannedFile] = []
     for planned in files:
@@ -360,7 +390,14 @@ def plan(
     unlisted: list[tuple[str, str]] = []
     files: dict[str, PlannedFile] = {}
     reads = outside = other_dates = 0
-    for document in walk(fetch_json, start, failures, how):
+    digests: dict[str, str] = {}
+
+    def fetch(href: str) -> object:
+        fetched = fetch_json(href)
+        digests[href] = digest_of(fetched.document if isinstance(fetched, Fetched) else fetched)
+        return fetched
+
+    for document in walk(fetch, start, failures, how):
         reads += 1
         if wanted is not None and document.kind == "item":
             if not intersects(document.bbox, wanted.scope):
@@ -369,7 +406,7 @@ def plan(
             if not in_range(document.start, document.end, wanted.dates):
                 other_dates += 1
                 continue
-        for planned in files_of(document, base):
+        for planned in files_of(document, base, digests.get(document.href)):
             files.setdefault(planned.url, planned)
         _add_partitions(document, base, how.list_glob, files, unlisted)
     truncated = reads + len(failures) >= how.max_documents

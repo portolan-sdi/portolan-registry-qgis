@@ -2,12 +2,15 @@
 
 The job streams ``CONCURRENT_FILES`` files to disk at a time. A file on disk
 with a matching checksum is skipped, so a second run resumes the download.
+An old copy stays in place until the new one is complete.
 """
 
 from __future__ import annotations
 
+import uuid
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -23,16 +26,24 @@ from qgis.PyQt.QtCore import QObject, QUrl, pyqtSignal
 
 from portolan_registry_qgis.core.download import split_collisions
 from portolan_registry_qgis.core.i18n import _
-from portolan_registry_qgis.core.multihash import ChecksumError, file_matches
+from portolan_registry_qgis.core.manifest import Manifest, ManifestError, record_of
+from portolan_registry_qgis.core.manifest import read as read_manifest
+from portolan_registry_qgis.core.manifest import write as write_manifest
+from portolan_registry_qgis.core.multihash import ChecksumError, decode, file_matches
+from portolan_registry_qgis.qgis_io.log import log
 from portolan_registry_qgis.qgis_io.network import (
     NetworkError,
     QtExecutor,
+    forget_cached,
     run_task,
     wait_for_some,
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from portolan_registry_qgis.core.download import PlannedFile
+    from portolan_registry_qgis.core.manifest import Record, Request
     from portolan_registry_qgis.core.parquet_query import Watch
 
 CONCURRENT_FILES = 3
@@ -49,6 +60,14 @@ class DownloadReport:
     verified: int = 0
     failed: list[tuple[str, str]] = field(default_factory=list)
     cancelled: bool = False
+    # Each file that is complete on disk, and whether it is known to match the catalog. A file
+    # that was skipped for its size alone can be an old copy.
+    complete: list[tuple[PlannedFile, bool]] = field(default_factory=list)
+
+
+def part_path(path: Path) -> Path:
+    """Return a new temporary path next to ``path``, for a file that is not complete yet."""
+    return path.with_name(f".{uuid.uuid4().hex}.part")
 
 
 def target_path(folder: Path, planned: PlannedFile) -> Path:
@@ -183,36 +202,47 @@ class DownloadJob(QObject):
             self._settle(planned)
             self._activity.pop(planned.path, None)
             return
-        if path.exists() and planned.checksum:
+        present = path.exists() and not planned.replace
+        if present and planned.checksum:
             self._busy += 1
-            self._verify(planned, path, existing=True)
+            self._verify(planned, path)
             return
-        if path.exists() and planned.size is not None and path.stat().st_size == planned.size:
-            self._report.skipped.append(planned.path)
+        if present and planned.size is not None and path.stat().st_size == planned.size:
+            self._skip(planned, verified=False)
             self._settle(planned)
             self._activity.pop(planned.path, None)
             return
-        path.parent.mkdir(parents=True, exist_ok=True)
         self._busy += 1
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+        except OSError as error:
+            self._fail(planned, str(error))
+            return
         self._fetch(planned, path)
 
+    def _skip(self, planned: PlannedFile, *, verified: bool) -> None:
+        self._report.skipped.append(planned.path)
+        self._report.complete.append((planned, verified))
+
     def _fetch(self, planned: PlannedFile, path: Path) -> None:
-        downloader = QgsFileDownloader(QUrl(planned.url), str(path), "", True)
+        part = part_path(path)
+        forget_cached(planned.url)
+        downloader = QgsFileDownloader(QUrl(planned.url), str(part), "", True)
         # QgsFileDownloader deletes itself when it completes, fails, or is
         # cancelled. C++ must own it, or the Python wrapper deletes it again.
         sip.transferto(downloader, None)
         downloader.downloadCompleted.connect(
-            lambda _url: self._download_ended(downloader, planned, path, None)
+            lambda _url: self._download_ended(downloader, planned, part, None)
         )
         downloader.downloadError.connect(
-            lambda errors: self._download_ended(downloader, planned, path, "; ".join(errors))
+            lambda errors: self._download_ended(downloader, planned, part, "; ".join(errors))
         )
         downloader.downloadProgress.connect(
             lambda received, _total: self._received(planned, int(received))
         )
         downloader.downloadCanceled.connect(
             # Translators: Why a file did not download. The user cancelled it.
-            lambda: self._download_ended(downloader, planned, path, _("Cancelled"))
+            lambda: self._download_ended(downloader, planned, part, _("Cancelled"))
         )
         self._downloaders.add(downloader)
         downloader.startDownload()
@@ -221,7 +251,7 @@ class DownloadJob(QObject):
         self,
         downloader: QgsFileDownloader,
         planned: PlannedFile,
-        path: Path,
+        part: Path,
         error: str | None,
     ) -> None:
         # A cancelled QgsFileDownloader can emit downloadCanceled and
@@ -229,48 +259,55 @@ class DownloadJob(QObject):
         if downloader not in self._downloaders:
             return
         self._downloaders.discard(downloader)
-        if error is None:
-            self._fetched(planned, path)
-        else:
+        if error is not None:
+            part.unlink(missing_ok=True)
             self._fail(planned, error)
-
-    def _fetched(self, planned: PlannedFile, path: Path) -> None:
-        self._report.downloaded.append(planned.path)
-        if planned.checksum and not self._cancelled:
-            self._verify(planned, path, existing=False)
+        elif planned.checksum and not self._cancelled:
+            self._verify(planned, target_path(self._folder, planned), part)
         else:
-            self._release(planned)
+            self._place(planned, part)
 
-    def _verify(self, planned: PlannedFile, path: Path, *, existing: bool) -> None:
+    def _place(self, planned: PlannedFile, part: Path) -> None:
+        """Move the complete file at ``part`` to its place, over an old copy."""
+        try:
+            part.replace(target_path(self._folder, planned))
+        except OSError as error:
+            part.unlink(missing_ok=True)
+            self._fail(planned, str(error))
+            return
+        self._report.downloaded.append(planned.path)
+        self._report.complete.append((planned, True))
+        self._release(planned)
+
+    def _verify(self, planned: PlannedFile, path: Path, part: Path | None = None) -> None:
+        """Hash the new file at ``part``, or without one the copy at ``path``."""
         checksum = planned.checksum or ""
         self._show(planned, _("Verifying {path}").format(path=planned.path))
 
         def hash_file(task: object) -> bool:
             cancelled = getattr(task, "isCanceled", lambda: False)
-            return file_matches(path, checksum, cancelled=cancelled)
+            return file_matches(part or path, checksum, cancelled=cancelled)
 
         def done(result: object, error: BaseException | None) -> None:
             self._tasks.discard(task)
-            if self._cancelled:
-                self._release(planned)
-            elif isinstance(error, ChecksumError):
-                # The catalog's checksum is unreadable, not the file. Keep it.
-                if existing:
-                    self._report.skipped.append(planned.path)
-                self._release(planned)
-            elif error is not None:
+            unreadable = isinstance(error, ChecksumError)
+            if self._cancelled or (error is not None and not unreadable):
+                if part is not None:
+                    part.unlink(missing_ok=True)
                 self._fail(planned, _("Checksum check failed: {error}").format(error=error))
-            elif result:
-                self._report.verified += 1
-                if existing:
-                    self._report.skipped.append(planned.path)
-                self._release(planned)
-            elif existing:
+            elif result or unreadable:
+                # An unreadable checksum is a fault of the catalog, so the file stays.
+                self._report.verified += bool(result)
+                if part is not None:
+                    self._place(planned, part)
+                else:
+                    self._skip(planned, verified=not unreadable)
+                    self._release(planned)
+            elif part is None:
                 # A stale or partial copy. Replace it in the same slot.
-                path.unlink(missing_ok=True)
                 self._fetch(planned, path)
             else:
-                path.unlink(missing_ok=True)
+                part.unlink(missing_ok=True)
                 self._fail(planned, _("Downloaded bytes do not match file:checksum"))
 
         task = run_task(_("Verify {path}").format(path=planned.path), hash_file, done)
@@ -333,6 +370,7 @@ class _Blocking:
         try:
             if self._stopped:
                 raise NetworkError(_("Cancelled"))
+            forget_cached(url)
             parameters = {"URL": url, "OUTPUT": str(path)}
             results, ok = algorithm.run(parameters, QgsProcessingContext(), feedback)
         finally:
@@ -357,7 +395,7 @@ class _Blocking:
 
     def _is_complete(self, planned: PlannedFile, path: Path) -> bool:
         """Return whether an earlier run left ``path`` complete."""
-        if not path.exists():
+        if planned.replace or not path.exists():
             return False
         if planned.checksum:
             return self._matches(planned, path) is not False
@@ -369,7 +407,7 @@ class _Blocking:
         Raise NetworkError for a failed download.
         """
         path.parent.mkdir(parents=True, exist_ok=True)
-        part = path.with_name(f"{path.name}.part")
+        part = part_path(path)
         try:
             self._fetch(planned.url, part)
             matches = self._matches(planned, part)
@@ -398,6 +436,57 @@ class _Blocking:
                 report.failed.append((planned.path, str(error)))
             return
         (report.skipped if complete else report.downloaded).append(planned.path)
+        # Only a checksum proves that an earlier copy matches the catalog.
+        verified = not complete or _readable(planned.checksum)
+        report.complete.append((planned, verified))
+
+
+def _readable(checksum: str | None) -> bool:
+    try:
+        return checksum is not None and bool(decode(checksum))
+    except ChecksumError:
+        return False
+
+
+def record_download(folder: Path, request: Request, records: Mapping[str, Record]) -> None:
+    """Add ``records`` to the download record of ``folder``. A record that cannot be saved is logged."""
+    if not records:
+        return
+    try:
+        manifest = read_manifest(folder) or Manifest()
+    except ManifestError as error:
+        log(
+            _("Replaced the damaged download record of {folder}: {error}").format(
+                folder=folder, error=error
+            )
+        )
+        manifest = Manifest()
+    manifest.add(request, records)
+    try:
+        write_manifest(folder, manifest)
+    except OSError as error:
+        log(_("Could not save the download record: {error}").format(error=error))
+
+
+def record_report(folder: Path, request: Request, report: DownloadReport) -> None:
+    """Record each complete file of ``report``. An earlier record of an unverified file stays."""
+    try:
+        known = read_manifest(folder) or Manifest()
+    except ManifestError:
+        known = Manifest()
+    records = {}
+    now = datetime.now(UTC).isoformat(timespec="seconds")
+    for planned, verified in report.complete:
+        path = target_path(folder, planned)
+        old = known.files.get(planned.path)
+        try:
+            if not verified and old is not None and old.url == planned.url and not old.edited(path):
+                records[planned.path] = replace(old, request=request.id)
+            else:
+                records[planned.path] = record_of(planned, request, path, now, verified=verified)
+        except OSError as error:
+            log(f"{planned.path}: {error}")
+    record_download(folder, request, records)
 
 
 def _nothing() -> None:

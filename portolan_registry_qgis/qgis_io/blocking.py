@@ -32,6 +32,7 @@ from portolan_registry_qgis.core.loadable import (
     uses_preview,
     with_kinds,
 )
+from portolan_registry_qgis.core.manifest import Request
 from portolan_registry_qgis.core.parts import holding_collection
 from portolan_registry_qgis.core.provenance import asset_files
 from portolan_registry_qgis.core.registry import parse_registry
@@ -50,9 +51,14 @@ from portolan_registry_qgis.qgis_io.clipped import (
     TargetError,
     clipped_target,
     glob_lister,
+    record_clipped,
     write_clipped,
 )
-from portolan_registry_qgis.qgis_io.downloader import DownloadReport, download_files
+from portolan_registry_qgis.qgis_io.downloader import (
+    DownloadReport,
+    download_files,
+    record_report,
+)
 from portolan_registry_qgis.qgis_io.loading import (
     ParquetSource,
     copy_layer,
@@ -502,7 +508,9 @@ def save(dataset: Dataset, folder: Path, area: Area, run: Run) -> DownloadReport
         run.warn(_("The listing stopped at its document limit."))
     whole = split_plan(plan, clip)
     run.say(plan_summary(whole, len(clip)))
+    request = Request(document.href, root, area.scope, schemes=document.storage)
     report = download_files(folder, whole.files, run.watch)
+    record_report(folder, request, report)
     # A document or a glob that nothing could read leaves its files out.
     report.failed[:0] = [*plan.failures, *plan.unlisted]
     run.stop_if_cancelled()
@@ -518,6 +526,7 @@ def save(dataset: Dataset, folder: Path, area: Area, run: Run) -> DownloadReport
             report.failed.append((name, str(error)))
         else:
             report.downloaded.append(name)
+            record_clipped(folder, target, request, asset, written)
             _warn_of_whole_file(written, name, area, run)
     for path, reason in report.failed:
         run.warn(f"{path}: {reason}")

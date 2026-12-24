@@ -32,7 +32,7 @@ from portolan_registry_qgis.qgis_io.layers import (
     tile_source,
     vector_tile_layer,
 )
-from portolan_registry_qgis.qgis_io.log import LOG_TAG, log
+from portolan_registry_qgis.qgis_io.log import LOG_TAG, Messages, log
 from portolan_registry_qgis.qgis_io.network import fetch_bytes, run_task
 from portolan_registry_qgis.qgis_io.provider import PortolanProvider
 from portolan_registry_qgis.qgis_io.settings import browser_base, registry_url, tile_service
@@ -67,6 +67,8 @@ class PortolanRegistryPlugin:
         self._drops: Any = None
         self._preprocessor: str | None = None
         self._warned_save = False
+        self.update_action: QAction | None = None
+        self.refresh_action: QAction | None = None
 
     @property
     def preprocessor(self) -> str | None:
@@ -122,14 +124,28 @@ class PortolanRegistryPlugin:
         self.iface.addWebToolBarIcon(self.action)
         from portolan_registry_qgis.gui.report import bug_label, open_bug_report
 
+        self.update_action = QAction(_("Check a download for updates…"), self.iface.mainWindow())
+        self.update_action.setToolTip(
+            _("Compare the files of a download folder with the catalog, and update them")
+        )
+        self.update_action.triggered.connect(self._check_download)
+        self.iface.addPluginToWebMenu(MENU, self.update_action)
         self.bug_action = QAction(bug_label(), self.iface.mainWindow())
         self.bug_action.triggered.connect(open_bug_report)
         self.iface.addPluginToWebMenu(MENU, self.bug_action)
+        self.refresh_action = QAction(_("Refresh from source"), self.iface.mainWindow())
+        self.refresh_action.setToolTip(_("Copy the features of this layer from its source again"))
+        self.refresh_action.triggered.connect(self._refresh)
+        self.iface.addCustomActionForLayerType(
+            self.refresh_action, "", Qgis.LayerType.Vector, False
+        )
         QgsProject.instance().layersAdded.connect(self._reconnect)
+        QgsProject.instance().layersAdded.connect(self._offer_refresh)
+        self._offer_refresh(list(QgsProject.instance().mapLayers().values()))
         # A GeoParquet layer reads a GeoPackage in the scratch folder. The
         # file goes when the last layer that reads it is removed.
         QgsProject.instance().layersRemoved.connect(self._sweep)
-        QgsProject.instance().writeProject.connect(self._warn_copies)
+        QgsProject.instance().writeProject.connect(self._note_edits)
         # QGIS 3.34 crashes when Python registers a path preprocessor. Its
         # binding builds the return value without the GIL. QGIS 3.36 fixed
         # the binding. On 3.34, a copy whose file is gone opens as an
@@ -143,9 +159,11 @@ class PortolanRegistryPlugin:
         with contextlib.suppress(TypeError):
             QgsProject.instance().layersAdded.disconnect(self._reconnect)
         with contextlib.suppress(TypeError):
+            QgsProject.instance().layersAdded.disconnect(self._offer_refresh)
+        with contextlib.suppress(TypeError):
             QgsProject.instance().layersRemoved.disconnect(self._sweep)
         with contextlib.suppress(TypeError):
-            QgsProject.instance().writeProject.disconnect(self._warn_copies)
+            QgsProject.instance().writeProject.disconnect(self._note_edits)
         if self._preprocessor is not None:
             QgsPathResolver.removePathPreprocessor(self._preprocessor)
             self._preprocessor = None
@@ -165,6 +183,14 @@ class PortolanRegistryPlugin:
             self.iface.removePluginWebMenu(MENU, self.bug_action)
             self.bug_action.deleteLater()
             self.bug_action = None
+        if self.update_action is not None:
+            self.iface.removePluginWebMenu(MENU, self.update_action)
+            self.update_action.deleteLater()
+            self.update_action = None
+        if self.refresh_action is not None:
+            self.iface.removeCustomActionForLayerType(self.refresh_action)
+            self.refresh_action.deleteLater()
+            self.refresh_action = None
         self._remove_from_browser()
         if self.provider is not None:
             # The registry deletes the provider.
@@ -179,20 +205,53 @@ class PortolanRegistryPlugin:
     def _sweep(_layer_ids: list[str]) -> None:
         parquet_layer.sweep()
 
-    def _warn_copies(self, _document: object) -> None:
-        """Tell the user once that a saved project does not keep GeoParquet edits."""
-        layers = QgsProject.instance().mapLayers().values()
-        if self._warned_save or not any(
-            layer.customProperty(parquet_layer.SOURCE_PROPERTY) for layer in layers
-        ):
+    def _check_download(self) -> None:
+        from portolan_registry_qgis.gui.updates import check_download
+
+        check_download(self.iface)
+
+    def _offer_refresh(self, layers: list[Any]) -> None:
+        """Add the refresh to the menu of each layer that copies a GeoParquet file."""
+        for layer in layers:
+            if self.refresh_action is not None and parquet_layer.is_copy(layer):
+                self.iface.addCustomActionForLayer(self.refresh_action, layer)
+
+    def _refresh(self) -> None:
+        from portolan_registry_qgis.gui.refresh import refresh_layer
+
+        layer = self.iface.activeLayer()
+        if parquet_layer.is_copy(layer):
+            refresh_layer(self.iface, layer)
+
+    def _note_edits(self, _document: object) -> None:
+        """Mark each layer with edits before QGIS saves it, and say once where the edits are."""
+        edited = []
+        for layer in QgsProject.instance().mapLayers().values():
+            if not parquet_layer.is_copy(layer) or parquet_layer.needs_restore(layer):
+                continue
+            path = parquet_layer.source_path(layer)
+            if path is not None and parquet_layer.is_edited(path):
+                layer.setCustomProperty(parquet_layer.EDITED_PROPERTY, True)
+                parquet_layer.save_field_names(layer)
+                edited.append(layer.name())
+        if self._warned_save or not edited:
             return
         self._warned_save = True
         self.iface.messageBar().pushMessage(
             LOG_TAG,
             _(
-                "The project saves each GeoParquet layer as a link to its source file. "
-                "When the project opens, QGIS copies the features again, without your edits. "
-                "To keep edits, export the layer with Save Features As."
+                "Edits to {names} stay on this computer only. To share them, export the layer."
+            ).format(names=", ".join(edited)),
+            Qgis.MessageLevel.Warning,
+            0,
+        )
+
+    def _warn_lost(self, layer: QgsVectorLayer) -> None:
+        """Tell the user that the edits of a saved layer are not on this computer."""
+        self.iface.messageBar().pushMessage(
+            LOG_TAG,
+            _("Edits to {name} are on another computer. The layer shows its source file.").format(
+                name=layer.name()
             ),
             Qgis.MessageLevel.Warning,
             0,
@@ -259,8 +318,11 @@ class PortolanRegistryPlugin:
         )
 
     def _restore(self, layer: QgsVectorLayer) -> None:
+        from portolan_registry_qgis.gui.refresh import reopen
         from portolan_registry_qgis.gui.sql_prompt import confirm_sql
 
+        if layer.customProperty(parquet_layer.EDITED_PROPERTY):
+            self._warn_lost(layer)
         saved = parquet_layer.saved_copy(layer)
         url = saved.url
         if not _duckdb_ready_for(url):
@@ -293,7 +355,7 @@ class PortolanRegistryPlugin:
                 parquet_layer.discard_path(result.path)
                 return
             try:
-                parquet_layer.reopen(layer, result)
+                reopen(Messages(self.iface), layer, result)
             except OSError as failure:
                 log(str(failure))
 

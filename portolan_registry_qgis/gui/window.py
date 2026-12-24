@@ -893,7 +893,8 @@ class RegistryWindow(QDockWidget):
         if document is None or self.tasks.refuse_when_busy():
             return
         tiles, assets = self.details.selected()
-        self._downloads.download_files(self._root_url(document), tiles, assets)
+        items = self.details.selected_items().values()
+        self._downloads.download_files(document, self._root_url(document), tiles, assets, items)
 
     def start_download(self) -> None:
         """Download everything in the area.

@@ -37,20 +37,13 @@ if TYPE_CHECKING:
 
 ACCENT = QColor("#4163cc")
 WARNING = QColor("#b06e2a")
-# One hue per format the panel loads, from the Portolan palette. Other
-# formats take a neutral tone from the QGIS theme.
-FORMAT_COLORS = {
-    "pmtiles": QColor("#4163cc"),
-    "parquet": QColor("#2f7d63"),
-    "cog": QColor("#b06e2a"),
-}
 # The Portolan logomark in the brand blue, for a light theme, and in
 # off-white, for a dark theme.
 _IMAGES = Path(__file__).resolve().parent.parent / "images"
 LOGOMARK_LIGHT = _IMAGES / "portolan-logomark-4163cc.svg"  # i18n: skip - a file name
 LOGOMARK_DARK = _IMAGES / "portolan-logomark-fcfcfa.svg"  # i18n: skip - a file name
 _WORLD_SIZE = QSize(2048, 1024)
-_LARGEST_IMAGE = 720
+_LARGEST_IMAGE = 1440
 _LARGEST_SVG = 192
 _IMAGE_ACCEPT = b"image/avif, image/webp, image/png, image/svg+xml, image/*;q=0.8"
 
@@ -64,15 +57,9 @@ def mix(first: QColor, second: QColor, amount: float) -> QColor:
     )
 
 
-def muted(palette: QPalette, *, selected: bool = False) -> QColor:
+def muted(palette: QPalette) -> QColor:
     """Return the color for secondary text."""
-    if selected:
-        return mix(
-            palette.color(QPalette.ColorRole.HighlightedText),
-            palette.color(QPalette.ColorRole.Highlight),
-            0.3,
-        )
-    return mix(palette.color(QPalette.ColorRole.Text), palette.color(QPalette.ColorRole.Base), 0.42)
+    return mix(palette.color(QPalette.ColorRole.Text), palette.color(QPalette.ColorRole.Base), 0.38)
 
 
 def is_dark(palette: QPalette) -> bool:
@@ -150,6 +137,21 @@ def pixmap(picture: Picture, size: QSize, color: QColor, ratio: float = 1.0) -> 
     if picture.monochrome:
         image = tinted(image, color)
     result = QPixmap.fromImage(image)
+    result.setDevicePixelRatio(ratio)
+    return result
+
+
+def cover(picture: Picture, size: QSize, ratio: float = 1.0) -> QPixmap:
+    """Scale ``picture`` to fill ``size``, and cut off what does not fit."""
+    wanted = QSize(int(size.width() * ratio), int(size.height() * ratio))
+    image = picture.image.scaled(
+        wanted,
+        Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+        Qt.TransformationMode.SmoothTransformation,
+    )
+    left = (image.width() - wanted.width()) // 2
+    top = (image.height() - wanted.height()) // 2
+    result = QPixmap.fromImage(image.copy(left, top, wanted.width(), wanted.height()))
     result.setDevicePixelRatio(ratio)
     return result
 

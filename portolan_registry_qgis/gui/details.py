@@ -1,6 +1,6 @@
-"""The right pane: the chosen node in collapsible sections.
+"""The page of one dataset: its overview, its columns, its files, and the bar that adds it.
 
-The window enables the buttons. ``state_changed`` asks it to decide again.
+The window enables the actions. ``state_changed`` asks it to decide again.
 """
 
 from __future__ import annotations
@@ -10,21 +10,16 @@ import html
 from typing import TYPE_CHECKING, Any
 
 from qgis.core import QgsProject
-from qgis.gui import QgsCollapsibleGroupBox
-from qgis.PyQt.QtCore import QSignalBlocker, Qt, QTimer, pyqtSignal
-from qgis.PyQt.QtGui import QBrush, QColor
+from qgis.PyQt.QtCore import QDate, QLocale, QSignalBlocker, Qt, QTimer, pyqtSignal
+from qgis.PyQt.QtGui import QGuiApplication, QPalette, QTextDocument
 from qgis.PyQt.QtWidgets import (
     QAbstractItemView,
-    QAction,
     QCheckBox,
     QFrame,
-    QHBoxLayout,
+    QGridLayout,
     QLabel,
-    QMenu,
-    QPushButton,
     QScrollArea,
-    QTabBar,
-    QToolButton,
+    QStackedWidget,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
@@ -32,49 +27,61 @@ from qgis.PyQt.QtWidgets import (
 )
 
 from portolan_registry_qgis.core import parquet_query
-from portolan_registry_qgis.core.dates import in_range
+from portolan_registry_qgis.core.dates import in_range, parse_datetime, years_label
 from portolan_registry_qgis.core.download import WALK_WORKERS
-from portolan_registry_qgis.core.facts import document_extent, document_size, facts_html
-from portolan_registry_qgis.core.format import format_label, human_size
+from portolan_registry_qgis.core.facts import document_extent, document_size, fact_rows
+from portolan_registry_qgis.core.format import human_size, license_name, makers_label
 from portolan_registry_qgis.core.i18n import _, count, number
-from portolan_registry_qgis.core.items import ItemList, ListedItem, heading, row_text
+from portolan_registry_qgis.core.items import (
+    ItemList,
+    ListedItem,
+    count_text,
+    limit_note,
+    row_detail,
+)
 from portolan_registry_qgis.core.loadable import (
     Targets,
     button_state,
     button_tip,
     files_hint,
+    format_name,
     has_item_files,
-    has_parquet,
     in_collection,
     is_on_map,
     is_table,
     item_file,
     loadable_tip,
+    main_action,
     only_items,
     pick_targets,
-    uses_preview,
 )
-from portolan_registry_qgis.core.mirror import mirror_href, mirror_hrefs
+from portolan_registry_qgis.core.mirror import mirror_href, mirror_hrefs, period_label
 from portolan_registry_qgis.core.query import Query, load_text
 from portolan_registry_qgis.core.scope import Everything, Scope, Wanted
 from portolan_registry_qgis.core.stac import Asset, Column, Document, Loadable, Node
-from portolan_registry_qgis.core.style import archive_urls
-from portolan_registry_qgis.gui import widgets
-from portolan_registry_qgis.gui.dates import DatesButton
-from portolan_registry_qgis.gui.pictures import ACCENT, mix, muted
-from portolan_registry_qgis.gui.scope import EVERYTHING, ScopeError, ScopePicker
-from portolan_registry_qgis.gui.sql_tab import SqlTab
+from portolan_registry_qgis.gui import style, widgets
+from portolan_registry_qgis.gui.actions import ActionBar
+from portolan_registry_qgis.gui.controls import (
+    Elide,
+    Pane,
+    Segments,
+    hbox,
+    push,
+    quiet,
+    scaled,
+    tool,
+)
+from portolan_registry_qgis.gui.pictures import muted
+from portolan_registry_qgis.gui.scope import EVERYTHING, MAP_VIEW, ScopeError
+from portolan_registry_qgis.gui.sql_tab import QueryWindow
 from portolan_registry_qgis.gui.widgets import (
-    BADGE_ROLE,
-    EXTERNAL,
+    DETAIL_ROLE,
     ITEM_ROW_ROLE,
     ON_MAP_ROLE,
     ROLE,
     AssetDelegate,
     HeroView,
     More,
-    open_label,
-    theme_icon,
 )
 from portolan_registry_qgis.qgis_io.canvas import on_map
 from portolan_registry_qgis.qgis_io.items import find_items
@@ -90,70 +97,15 @@ if TYPE_CHECKING:
     from portolan_registry_qgis.gui.pictures import ImageCache, Picture, WorldMap
     from portolan_registry_qgis.qgis_io.documents import DocumentCache
 
-# The sections keep their open state in the QGIS settings under this group.
-SETTINGS_GROUP = "PortolanRegistry"
 # The item list searches again this long after the area last changed.
 ITEMS_DELAY_MS = 400
-
-
-def section(
-    title: str, name: str, *, collapsed: bool = False
-) -> tuple[QgsCollapsibleGroupBox, QVBoxLayout]:
-    """Return a collapsible section and the layout for its content.
-
-    The section keeps its open state in the QGIS settings under ``name``.
-    A collapse hides direct children, so the content goes in one inner widget.
-    """
-    box = QgsCollapsibleGroupBox(title)
-    box.setCollapsed(collapsed)
-    box.setSettingGroup(SETTINGS_GROUP)
-    # Set the name after the group. The box reads its saved state when its
-    # name changes.
-    box.setObjectName(name)
-    body = QWidget()
-    content = QVBoxLayout(body)
-    content.setContentsMargins(0, 0, 0, 0)
-    content.setSpacing(8)
-    outer = QVBoxLayout(box)
-    outer.setContentsMargins(6, 6, 6, 6)
-    outer.addWidget(body)
-    return box, content
-
-
-def accent(button: QPushButton) -> None:
-    """Paint the primary action in the Portolan blue."""
-    hover = mix(ACCENT, QColor("#16170f"), 0.18).name()
-    color = ACCENT.name()
-    button.setStyleSheet(
-        f"QPushButton {{ background: {color}; color: #fcfcfa; border: 1px solid {hover};"  # i18n: skip
-        " border-radius: 3px; padding: 4px 12px; font-weight: bold; }"
-        f"QPushButton:hover {{ background: {hover}; }}"  # i18n: skip
-        "QPushButton:disabled { background: palette(midlight); color: palette(mid);"
-        " border-color: palette(mid); font-weight: normal; }"
-    )
-
-
-def _button(text: str, icon: str) -> QPushButton:
-    button = QPushButton(text)
-    button.setIcon(theme_icon(icon))
-    return button
-
-
-def _gdal_menu(parent: QWidget) -> tuple[QToolButton, QAction]:
-    """Return a small arrow button whose menu copies a GDAL command, and its action."""
-    tip = _("Copy an equivalent GDAL command to run outside QGIS.")
-    action = QAction(_("Copy as GDAL command"), parent)
-    action.setToolTip(tip)
-    menu = QMenu(parent)
-    menu.setToolTipsVisible(True)
-    menu.addAction(action)
-    button = QToolButton()
-    button.setMenu(menu)
-    button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-    button.setArrowType(Qt.ArrowType.DownArrow)
-    button.setAutoRaise(True)
-    button.setToolTip(tip)
-    return button, action
+# The pages of a dataset.
+OVERVIEW = "overview"
+COLUMNS = "columns"
+FILES = "files"
+_PAGES = (OVERVIEW, COLUMNS, FILES)
+# A description shows this many lines until the user asks for more.
+DESCRIPTION_LINES = 3
 
 
 def _label(text_format: Qt.TextFormat) -> QLabel:
@@ -166,30 +118,152 @@ def _label(text_format: Qt.TextFormat) -> QLabel:
     return label
 
 
-def _badge(item: Loadable) -> tuple[str, str | None, str]:
-    """Return the badge of a file row: the format in words, the format, and the size."""
-    asset = item.asset
-    if asset is None:
-        return ("PMTiles", "pmtiles", "")
-    badge = format_label(asset.format, asset.type, asset.href, tabular=asset.tabular)
-    return (badge, asset.format, human_size(asset.size))
+def _detail(item: Loadable) -> tuple[str, str]:
+    """Return the second line of a file row and its size."""
+    return format_name(item), human_size(item.asset.size) if item.asset is not None else ""
 
 
-def columns_html(columns: tuple[Column, ...], muted_color: str) -> str:
-    """Return the ``table:columns`` of a document as an HTML table of name, type, and description."""
-    rows = []
-    for column in columns:
-        kind = html.escape(column.type or "")
-        about = html.escape(column.description or "")
-        rows.append(
-            f"<tr><td><b>{html.escape(column.name)}</b></td>"  # i18n: skip - HTML
-            f'<td style="color: {muted_color};">{kind}</td><td>{about}</td></tr>'  # i18n: skip - HTML
+def _day(value: str | None) -> str:
+    """Return the date of an ISO time as the locale writes it, or an empty text."""
+    when = parse_datetime(value)
+    if when is None:
+        return ""
+    return str(QLocale().toString(QDate(when.year, when.month, when.day), "d MMM yyyy"))
+
+
+class RuledTable(QLabel):
+    """Rich text rows under hairlines. Links open in the web browser."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setWordWrap(True)
+        self.setTextFormat(Qt.TextFormat.RichText)
+        self.setOpenExternalLinks(True)
+        self.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
+
+    def _show(self, rows: list[str]) -> None:
+        body = "".join(rows)
+        self.setText(
+            f'<table width="100%" cellspacing="0" cellpadding="0">{body}</table>'  # i18n: skip - HTML
+            if rows
+            else ""
         )
-    return f'<table cellspacing="0" cellpadding="3">{"".join(rows)}</table>'  # i18n: skip - HTML
+
+    def show_facts(self, facts: list[tuple[str, str]]) -> None:
+        """Show each fact as a label and an HTML value."""
+        dim = muted(style.theme()).name()
+        line, link = style.hairline(style.theme()).name(), style.link(style.theme()).name()
+        cell = f"border-top: 1px solid {line}; padding-top: 7px; padding-bottom: 7px;"  # i18n: skip - CSS
+        rows = []
+        for label, value in facts:
+            look = f'<a style="color: {link}; text-decoration: none;" '  # i18n: skip - HTML
+            linked = value.replace("<a ", look)
+            rows.append(
+                f'<tr><td width="114" style="{cell} color: {dim};">{html.escape(label)}</td>'  # i18n: skip - HTML
+                f'<td style="{cell}">{linked}</td></tr>'  # i18n: skip - HTML
+            )
+        self._show(rows)
+
+    def show_columns(self, columns: tuple[Column, ...]) -> None:
+        """Show the name, the type, and the description of each column."""
+        dim = muted(style.theme()).name()
+        line = style.hairline(style.theme()).name()
+        top = f"border-top: 1px solid {line}; padding-top: 8px;"  # i18n: skip - CSS
+        rows = []
+        for column in columns:
+            about = html.escape(column.description or "")
+            name = html.escape(column.name)
+            kind = html.escape(column.type or "")
+            rows.append(
+                f'<tr><td style="{top}"><b>{name}</b></td>'  # i18n: skip - HTML
+                f'<td align="right" style="{top} color: {dim};">{kind}</td></tr>'  # i18n: skip - HTML
+                f'<tr><td colspan="2" style="padding-bottom: 8px; color: {dim};">{about}</td></tr>'  # i18n: skip - HTML
+            )
+        self._show(rows)
 
 
-class DetailsPanel(QScrollArea):
-    """Show one document: its picture, its actions, its files, and its facts."""
+class Description(QWidget):
+    """A Markdown text that shows its first lines, with a link that shows the rest."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._text = ""
+        self._open = False
+        self.short = Elide(lines=DESCRIPTION_LINES)
+        self.full = _label(Qt.TextFormat.RichText)
+        # Translators: a link that shows the rest of a text.
+        self.more = push(_("More"), "link", _("Show the whole description"))
+        self.more.clicked.connect(self._expand)
+        self.short.tail = self.more.sizeHint().width() + 14
+        layout = QGridLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.addWidget(self.short, 0, 0)
+        layout.addWidget(self.full, 1, 0)
+        corner = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom
+        layout.addWidget(self.more, 0, 0, corner)
+
+    def text(self) -> str:
+        """Return the whole text, as Markdown."""
+        return self._text
+
+    def setText(self, text: str) -> None:
+        """Show the first lines of ``text``."""
+        self._text = text
+        self._open = False
+        plain = QTextDocument()
+        plain.setMarkdown(text)
+        self.short.setText(" ".join(plain.toPlainText().split()))
+        plain.setDefaultFont(self.font())
+        # Qt writes the link color of the application into the links.
+        application = QGuiApplication.palette().color(QPalette.ColorRole.Link).name()
+        self.full.setTextFormat(Qt.TextFormat.RichText)
+        self.full.setText(plain.toHtml().replace(application, style.link(style.theme()).name()))
+        self._fit()
+
+    def show_plain(self, text: str) -> None:
+        """Show the whole of ``text`` with no markup, such as an error."""
+        self.setText("")
+        self._text = text
+        self.full.setTextFormat(Qt.TextFormat.PlainText)
+        self.full.setText(text)
+
+    def _expand(self) -> None:
+        self._open = True
+        self._fit()
+
+    def _fit(self) -> None:
+        """Show the short text only when it leaves something out."""
+        short = not self._open and self.short.cut(max(1, self.width()))
+        self.short.setVisible(short)
+        self.more.setVisible(short)
+        self.full.setVisible(not short)
+
+    def resizeEvent(self, event: Any) -> None:
+        """Choose between the short and the whole text for the new width."""
+        super().resizeEvent(event)
+        self._fit()
+
+
+def _page(*parts: QWidget, gap: int = 12) -> tuple[QScrollArea, QVBoxLayout]:
+    """Return a page that scrolls over ``parts``, and the layout of its content."""
+    body = QWidget()
+    body.setProperty("look", "clear")
+    layout = QVBoxLayout(body)
+    layout.setSpacing(gap)
+    for part in parts:
+        layout.addWidget(part)
+    layout.addStretch(1)
+    area = QScrollArea()
+    area.setWidget(body)
+    area.setWidgetResizable(True)
+    area.setFrameShape(QFrame.Shape.NoFrame)
+    area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    return area, layout
+
+
+class DetailsPanel(Pane):
+    """Show one document: its picture, its facts, its columns, its files, and its actions."""
 
     # Emits when the selected files, the area, or the file rows change.
     state_changed = pyqtSignal()
@@ -208,7 +282,6 @@ class DetailsPanel(QScrollArea):
     ) -> None:
         super().__init__()
         self._images = images
-        self._world = world
         self._documents = documents
         # The window keeps the open document. A late callback compares its
         # document with this one, and does nothing when they differ.
@@ -226,323 +299,145 @@ class DetailsPanel(QScrollArea):
         # Counts the searches for items. A search that ends after a newer one does nothing.
         self._items_search = 0
         self._items_task: QgsTask | None = None
-        # True while the item list waits for the user to open "All files".
+        # True while the item list waits for the user to open the files.
         self._items_waiting = False
         # The area choice and the document of the last item list. A new
         # choice or a new document sets the item filter again.
-        self._choice = EVERYTHING
+        self._choice = (EVERYTHING, False)
         self._items_href: str | None = None
         # The mirrors of the last item list. When new GeoParquet kinds
         # change them, the panel lists the items again.
         self._items_sources: tuple[str, ...] | None = None
+        # The number of all items, once it is known.
+        self._items_total: int | None = None
+        # The size of the open document, for its facts.
+        self._size: int | None = None
+        # The licenses that the registry gives for an open publisher.
+        self._licenses: tuple[str, ...] = ()
         # The map moves in many small steps. The list waits until it stops.
         self._items_timer = QTimer(self)
         self._items_timer.setSingleShot(True)
         self._items_timer.setInterval(ITEMS_DELAY_MS)
-        body = QWidget()
-        layout = QVBoxLayout(body)
-        layout.setContentsMargins(8, 8, 8, 8)
-        layout.setSpacing(8)
-        self.empty = QLabel(_("Choose a publisher on the left to see its data here."))
-        self.empty.setWordWrap(True)
-        self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.empty.setStyleSheet(f"color: {self._muted()};")
-        layout.addWidget(self.empty, 1)
-        layout.addWidget(self._title_row())
-        layout.addWidget(self._about_section())
-        layout.addWidget(self._add_section(iface))
-        layout.addWidget(self._files_section())
-        layout.addWidget(self._columns_section())
-        layout.addWidget(self._details_section())
-        layout.addStretch(1)
-        self.hide_actions()
-        self.show_sections(visible=False)
-        self.setWidget(body)
-        self.setWidgetResizable(True)
-        self.setFrameShape(QFrame.Shape.NoFrame)
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._layout(iface, world)
         self._connect()
 
     # ---------- layout ----------
 
-    def _title_row(self) -> QWidget:
+    def _layout(self, iface: Any, world: WorldMap) -> None:
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.addWidget(self._head())
+        self.hero = HeroView(world)
+        self.description = Description()
+        self.no_assets = quiet(wrap=True)
+        self.no_assets.hide()
+        self.facts = RuledTable()
+        self.overview, self._overview = _page(
+            self.hero, self.description, self.no_assets, self.facts
+        )
+        self.columns = RuledTable()
+        self.columns.setToolTip(_("The columns that the publisher lists for this data"))
+        self.columns_page, self._columns = _page(self.columns)
+        self.pages = QStackedWidget()
+        for page in (self.overview, self.columns_page, self._files_page()):
+            self.pages.addWidget(page)
+        layout.addWidget(self.pages, 1)
+        self.bar = ActionBar(iface)
+        layout.addWidget(self.bar)
+        self.scope_picker = self.bar.scope_picker
+        self.item_dates = self.bar.item_dates
+        self.add = self.bar.add
+        self.download_files = self.bar.download_files
+        self.query_window = QueryWindow(self)
+        self.sql_tab = self.query_window.tab
+        self.set_narrow(narrow=False)
+        self.hide_actions()
+
+    def _head(self) -> QWidget:
+        self.head = QWidget()
+        self._head_layout = QVBoxLayout(self.head)
+        self._head_layout.setSpacing(2)
         self.title = QLabel()
         self.title.setWordWrap(True)
+        self.title.setTextFormat(Qt.TextFormat.PlainText)
         self.title.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        font = self.title.font()
-        font.setBold(True)
-        font.setPointSizeF(font.pointSizeF() * 1.15)
-        self.title.setFont(font)
-        # The buttons sit next to the name of the open node, so they read as
-        # actions on it, not on the registry.
-        self.title_row = QWidget()
-        title_layout = QHBoxLayout(self.title_row)
-        title_layout.setContentsMargins(0, 0, 0, 0)
-        title_layout.setSpacing(4)
-        title_layout.addWidget(self.title, 1)
-        self.favorite = QToolButton()
-        self.favorite.setAutoRaise(True)
+        self.favorite = tool("")
+        self.favorite.setFont(scaled(self.font(), 1.25))
         self.favorite.hide()
-        title_layout.addWidget(self.favorite, 0, Qt.AlignmentFlag.AlignTop)
-        self.zoom = QToolButton()
-        # Translators: a button that zooms the map to the dataset's extent.
-        self.zoom.setText(_("Zoom to"))
-        self.zoom.setIcon(theme_icon("mActionZoomToLayer"))
-        self.zoom.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.zoom.setAutoRaise(True)
-        self.zoom.setToolTip(_("Zoom the map to the extent of this dataset"))
-        title_layout.addWidget(self.zoom, 0, Qt.AlignmentFlag.AlignTop)
-        # Hidden until the window can build the browser link of a node.
-        self.open_browser = QToolButton()
-        self.open_browser.setText(open_label())
-        self.open_browser.setAutoRaise(True)
-        self.open_browser.hide()
-        title_layout.addWidget(self.open_browser, 0, Qt.AlignmentFlag.AlignTop)
-        return self.title_row
+        line = hbox(self.title, self.favorite, gap=6)
+        line.setStretch(0, 1)
+        line.setAlignment(self.favorite, Qt.AlignmentFlag.AlignTop)
+        self._head_layout.addLayout(line)
+        self.byline = quiet(wrap=True)
+        self.byline.setTextFormat(Qt.TextFormat.PlainText)
+        self._head_layout.addWidget(self.byline)
+        self.tabs = Segments()
+        self.tabs.add(OVERVIEW, _("Overview"), _("See what this dataset is"))
+        self.tabs.add(COLUMNS, _("Columns"), _("See what each column holds"))
+        self.tabs.add(FILES, _("Files"), _("Add or download single files"))
+        self._tabs_gap = QWidget()
+        self._tabs_gap.setFixedHeight(10)
+        self._head_layout.addWidget(self._tabs_gap)
+        self._head_layout.addWidget(self.tabs)
+        return self.head
 
-    def _about_section(self) -> QgsCollapsibleGroupBox:
-        # Translators: the title of the section that describes the dataset.
-        self.about_box, about = section(_("About"), "about")
-        self.hero = HeroView(self._world)
-        about.addWidget(self.hero)
-        self.description = _label(Qt.TextFormat.MarkdownText)
-        about.addWidget(self.description)
-        return self.about_box
-
-    def _scope_row(self, iface: Any) -> QWidget:
-        self.scope_row = QWidget()
-        scope_layout = QVBoxLayout(self.scope_row)
-        scope_layout.setContentsMargins(0, 0, 0, 0)
-        scope_layout.setSpacing(4)
-        scope_label = QLabel(_("Area of interest"))
-        scope_label.setToolTip(
-            _(
-                "GeoParquet loads, mosaics, and downloads read only the data in this area. "
-                "A mosaic shows only the pixels inside it."
-            )
-        )
-        scope_layout.addWidget(scope_label)
-        self.scope_picker = ScopePicker(iface)
-        scope_layout.addWidget(self.scope_picker)
-        self.scope_hint = QLabel()
-        self.scope_hint.setWordWrap(True)
-        scope_layout.addWidget(self.scope_hint)
-        return self.scope_row
-
-    def _dates_row(self) -> QWidget:
-        self.dates_row = QWidget()
-        row = QHBoxLayout(self.dates_row)
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(6)
-        label = QLabel(_("Item dates"))
-        tip = _(
-            "The item list, Add as one layer, and downloads keep only the items "
-            "from these years. Collection search uses the same years."
-        )
-        label.setToolTip(tip)
-        self.item_dates = DatesButton(self)
-        row.addWidget(label)
-        row.addWidget(self.item_dates)
-        row.addStretch(1)
-        self.dates_row.hide()
-        return self.dates_row
-
-    def _add_section(self, iface: Any) -> QgsCollapsibleGroupBox:
-        # Every action in this section reads only the data in the area, so
-        # the area comes first.
-        self.add_box, section_layout = section(_("Add to map"), "add")
-        # A tab bar over two pages, not a QTabWidget: a hidden page takes no
-        # height, so each tab is as tall as its own content.
-        self.add_tabs = QTabBar()
-        self.add_tabs.setDocumentMode(True)
-        self.add_tabs.setExpanding(False)
-        load_tab = QWidget()
-        self.load_tab = load_tab
-        add = QVBoxLayout(load_tab)
-        add.setContentsMargins(0, 6, 0, 0)
-        add.setSpacing(8)
-        add.addWidget(self._scope_row(iface))
-        add.addWidget(self._dates_row())
-        actions = QHBoxLayout()
-        actions.setSpacing(6)
-        self.view_button = _button(_("View on map"), "mActionAddLayer")
-        accent(self.view_button)
-        self.load_button = _button(_("Load full data"), "mActionAddOgrLayer")
-        self.mosaic_button = _button(_("Add as one layer"), "mActionAddRasterLayer")
-        self.mosaic_button.setToolTip(
-            _("Add the COG files in the area as one raster layer, clipped to the area")
-        )
-        accent(self.mosaic_button)
-        # Translators: a button that asks where to download the files.
-        download_label = _("Download…")
-        self.download_all = QAction(theme_icon("mActionFileSave"), download_label, self)
-        self.download_area = QToolButton()
-        self.download_area.setDefaultAction(self.download_all)
-        self.download_area.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.view_gdal, self.copy_view_gdal = _gdal_menu(self)
-        self.load_gdal, self.copy_load_gdal = _gdal_menu(self)
-        self.mosaic_gdal, self.copy_mosaic_gdal = _gdal_menu(self)
-        for widget in (
-            self.view_button,
-            self.view_gdal,
-            self.load_button,
-            self.load_gdal,
-            self.mosaic_button,
-            self.mosaic_gdal,
-        ):
-            actions.addWidget(widget)
-        actions.addWidget(self.download_area)
-        actions.addStretch(1)
-        add.addLayout(actions)
-        add.addWidget(self._preview_note())
-        add.addWidget(self._query_line())
-        self.tile_styles = QLabel()
-        self.tile_styles.setWordWrap(True)
-        add.addWidget(self.tile_styles)
-        add.addStretch(1)
-        self.sql_tab = SqlTab()
-        self.sql_tab.hide()
-        # Translators: the tab with the area of interest and the buttons that add the data.
-        self.add_tabs.addTab(_("Load"))
-        self.add_tabs.addTab(_("SQL"))
-        self.add_tabs.setTabToolTip(0, _("Add the data to the map, or download it."))
-        self.add_tabs.setTabToolTip(1, _("View the DuckDB query used to load the layer."))
-        section_layout.setSpacing(0)
-        section_layout.addWidget(self.add_tabs)
-        section_layout.addWidget(load_tab)
-        section_layout.addWidget(self.sql_tab)
-        return self.add_box
-
-    def _preview_note(self) -> QLabel:
-        """Return the note that View on map picks the preview or full detail by zoom."""
-        self.preview_note = QLabel(
-            _(
-                "Zoomed out, View on map shows a quick preview of the whole dataset. "
-                "Zoomed in, it shows full detail for the area on screen."
-            )
-        )
-        self.preview_note.setWordWrap(True)
-        self.preview_note.setToolTip(
-            _(
-                "The preview is one small file for the whole dataset. It loads fast, but it "
-                "looks blurry up close. Full detail reads only the files in the area on screen."
-            )
-        )
-        self.preview_note.hide()
-        return self.preview_note
-
-    def _query_line(self) -> QLabel:
-        """Return the line that says what the SQL tab changes, with a Clear link at its end."""
-        self.query_line = QLabel()
-        self.query_line.setWordWrap(True)
-        self.query_line.setTextFormat(Qt.TextFormat.RichText)
-        self.query_line.setToolTip(_("Remove all row and column selections."))
-        self.query_line.hide()
-        return self.query_line
-
-    def _files_section(self) -> QgsCollapsibleGroupBox:
-        # The buttons in "Add to map" cover most needs. The list of every file
-        # starts closed. A new setting name lets the closed start reach users
-        # who opened the section before.
-        self.files_box, files = section(_("All files"), "all_files", collapsed=True)
-        self.items_filter = QCheckBox(_("Only items in the area of interest"))
-        self.items_filter.hide()
-        files.addWidget(self.items_filter)
-        # Names the filter and the count of all items, so a short list does
-        # not read as a small collection.
-        self.items_line = QLabel()
-        self.items_line.setWordWrap(True)
-        self.items_line.setTextFormat(Qt.TextFormat.RichText)
-        self.items_line.hide()
-        files.addWidget(self.items_line)
+    def _files_page(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+        self.items_filter = QCheckBox()
+        self.items_line = quiet()
+        self.items_note = quiet(wrap=True)
+        self.items_note.hide()
+        self.items_row = QWidget()
+        self._items_layout = QVBoxLayout(self.items_row)
+        self._items_layout.addLayout(hbox(self.items_filter, None, self.items_line))
+        self._items_layout.addWidget(self.items_note)
+        layout.addWidget(self.items_row)
         self.assets = QTreeWidget()
         self.assets.setHeaderHidden(True)
         self.assets.setRootIsDecorated(False)
         self.assets.setUniformRowHeights(True)
         self.assets.setFrameShape(QFrame.Shape.NoFrame)
-        self.assets.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.assets.setMouseTracking(True)
+        self.assets.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.assets.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        self.assets.setItemDelegate(AssetDelegate(self.assets))
+        self._delegate = AssetDelegate(self.assets)
+        self.assets.setItemDelegate(self._delegate)
         self.assets.setToolTip(_("Select files, then add them to the map or download them"))
-        files.addWidget(self.assets)
-        self.no_assets = QLabel()
-        self.no_assets.setWordWrap(True)
-        files.addWidget(self.no_assets)
-        # These buttons act on the selected rows alone, whatever the area.
-        file_actions = QHBoxLayout()
-        file_actions.setSpacing(6)
-        self.add = _button(_("Add selected"), "mActionAddLayer")
-        self.add.setToolTip(_("Add the selected files to the map, whole"))
-        self.download_selected = QAction(
-            theme_icon("mActionFileSave"),
-            _("Download selected…"),
-            self,
-        )
-        self.download_files = QToolButton()
-        self.download_files.setDefaultAction(self.download_selected)
-        self.download_files.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        file_actions.addWidget(self.add)
-        file_actions.addWidget(self.download_files)
-        file_actions.addStretch(1)
-        files.addLayout(file_actions)
-        return self.files_box
+        layout.addWidget(self.assets, 1)
+        return page
 
-    def _columns_section(self) -> QgsCollapsibleGroupBox:
-        # Translators: the title of the section that lists the columns of a table.
-        self.columns_box, columns = section(_("Columns"), "columns")
-        self.columns = _label(Qt.TextFormat.RichText)
-        self.columns.setToolTip(_("The columns that the publisher lists for this data"))
-        columns.addWidget(self.columns)
-        self.columns_box.hide()
-        return self.columns_box
-
-    def _details_section(self) -> QgsCollapsibleGroupBox:
-        self.details_box, details = section(_("Details"), "details")
-        self.facts = _label(Qt.TextFormat.RichText)
-        details.addWidget(self.facts)
-        # Hidden for a catalog, which is not one dataset.
-        self.cite = QToolButton()
-        self.cite.setText(_("Copy citation"))
-        self.cite.setIcon(theme_icon("mActionEditCopy"))
-        self.cite.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.cite.setAutoRaise(True)
-        self.cite.setToolTip(
-            _("Copy the publisher, year, title, and link of this dataset as text, to cite it")
-        )
-        self.cite.hide()
-        # Hidden for a catalog without a registry ID, which the form needs.
-        self.report = QToolButton()
-        # Translators: {arrow} is an arrow that marks a link that leaves QGIS.
-        self.report.setText(_("Report a problem {arrow}").format(arrow=EXTERNAL))
-        self.report.setIcon(theme_icon("mIconWarning"))
-        self.report.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.report.setAutoRaise(True)
-        self.report.setToolTip(
-            _("Tell the publisher about wrong or broken data in this dataset, on GitHub")
-        )
-        self.report.hide()
-        links = QHBoxLayout()
-        links.setSpacing(6)
-        links.addWidget(self.cite)
-        links.addWidget(self.report)
-        links.addStretch(1)
-        details.addLayout(links)
-        return self.details_box
+    def set_narrow(self, *, narrow: bool) -> None:
+        """Lay the page out for a narrow panel, or for a wide one."""
+        side = style.NARROW_MARGIN if narrow else style.WIDE_MARGIN
+        self._head_layout.setContentsMargins(side, 16 if narrow else 20, side, 12)
+        for layout in (self._overview, self._columns):
+            layout.setContentsMargins(side, 2, side, 12)
+        self._items_layout.setContentsMargins(side, 0, side, 2)
+        self._delegate.margin = side
+        self.assets.viewport().update()
+        self.title.setFont(scaled(self.font(), 1.35 if narrow else 1.6, strong=True))
+        self.hero.set_narrow(narrow=narrow)
+        self.tabs.set_stretch(on=narrow)
+        self.bar.set_narrow(narrow=narrow)
 
     def _connect(self) -> None:
+        self.tabs.changed.connect(self._tab_changed)
         self.assets.itemSelectionChanged.connect(self.state_changed)
         self.assets.itemClicked.connect(self._asset_clicked)
         self.scope_picker.changed.connect(self.state_changed)
+        self.scope_picker.drawing_changed.connect(self.state_changed)
         self.scope_picker.changed.connect(self._scope_changed)
-        self.items_filter.toggled.connect(self._items_changed)
-        self.items_line.linkActivated.connect(lambda _link: self.items_filter.setChecked(False))
-        self.files_box.collapsedStateChanged.connect(self._files_opened)
+        self.scope_picker.drawing_changed.connect(self._scope_changed)
+        self.items_filter.toggled.connect(self._filter_toggled)
         self._items_timer.timeout.connect(self._items_changed)
-        self.query_line.linkActivated.connect(lambda _link: self.sql_tab.clear())
-        self.sql_tab.changed.connect(self._show_query)
+        self.bar.query_cleared.connect(self.sql_tab.clear)
+        self.bar.choose.triggered.connect(self._choose_query)
         self.sql_tab.changed.connect(self.state_changed)
         self.scope_picker.changed.connect(self.sql_tab.scope_changed)
-        self.add_tabs.currentChanged.connect(self._tab_changed)
         self.favorite.clicked.connect(self.favorite_clicked)
         self.item_dates.changed.connect(self.dates_changed)
         project = QgsProject.instance()
@@ -558,24 +453,6 @@ class DetailsPanel(QScrollArea):
         with contextlib.suppress(TypeError):
             project.layersRemoved.disconnect(self.mark_on_map)
         self.scope_picker.release()
-
-    def _muted(self) -> str:
-        return muted(self.palette()).name()
-
-    def _actions(self) -> tuple[QWidget, ...]:
-        """Return the parts of "Add to map" that show only when they fit the document."""
-        return (
-            self.view_button,
-            self.load_button,
-            self.mosaic_button,
-            self.tile_styles,
-            self.preview_note,
-            self.scope_row,
-            self.view_gdal,
-            self.load_gdal,
-            self.mosaic_gdal,
-            self.dates_row,
-        )
 
     # ---------- what shows ----------
 
@@ -594,58 +471,91 @@ class DetailsPanel(QScrollArea):
         self._dates = dates
         self.item_dates.set_dates(dates)
 
-    def show_sections(self, *, visible: bool) -> None:
-        """Show the title and sections, or the hint when no node is chosen."""
-        self.empty.setVisible(not visible)
-        for widget in (self.title_row, self.about_box, self.files_box, self.details_box):
-            widget.setVisible(visible)
-        self.columns_box.setVisible(visible and bool(self.columns.text()))
-        self.add_box.setVisible(visible and not all(part.isHidden() for part in self._actions()))
-
     def hide_actions(self) -> None:
-        """Hide the primary buttons, the style note, and the scope picker."""
-        for widget in self._actions():
-            widget.hide()
+        """Hide the bar and its actions, while no document shows."""
+        self.bar.hide_actions()
+        self.bar.hide()
 
-    def show_browser_link(self, link: str | None) -> None:
-        """Show the browser button for ``link``, or hide it when ``link`` is None."""
-        self.open_browser.setVisible(link is not None)
-        tip = _("See every file and all metadata of this dataset")
-        self.open_browser.setToolTip(f"{tip}\n{link}")
-
-    def show_reading(self, title: str, link: str | None) -> None:
+    def show_reading(self, title: str) -> None:
         """Show ``title`` while its document is read. Call when the window has no document."""
         self._targets = Targets(None, None)
         self._probing = False
-        self.show_browser_link(link)
-        self.report.hide()
-        self.cite.hide()
         self._shown += 1
         self._stop_items()
-        self.items_filter.hide()
-        self.items_line.hide()
+        self.query_window.hide()
         self.title.setText(title)
-        self.description.setText(_("Reading…"))
-        self.facts.clear()
-        self.columns.clear()
+        self.byline.hide()
         self.favorite.hide()
         self.assets.clear()
-        self.fit_assets()
+        self.columns.clear()
+        self.facts.clear()
+        self.no_assets.hide()
+        self.tabs.choose(OVERVIEW)
+        self._show_tabs(None)
+        self.description.setText(_("Reading…"))
+        self.description.show()
         self.hero.show_extent(None)
         self.hero.hide()
-        self.show_sections(visible=True)
+        self.hide_actions()
 
     def show_failure(self, title: str, href: str, error: BaseException | None) -> None:
         """Say that the document at ``href`` could not be read."""
         self.title.setText(title)
-        self.description.setTextFormat(Qt.TextFormat.PlainText)
-        self.description.setText(_("Could not read {url}: {error}").format(url=href, error=error))
-        self.description.setTextFormat(Qt.TextFormat.MarkdownText)
+        self.description.show_plain(
+            _("Could not read {url}: {error}").format(url=href, error=error)
+        )
+        self.description.show()
+
+    def _show_tabs(self, document: Document | None) -> None:
+        """Show the pages that ``document`` fills, with their counts."""
+        columns = document.columns if document is not None else ()
+        files = document is not None and has_item_files(document)
+        rows = self.assets.topLevelItemCount()
+        held = self._items_total if files else rows
+        for key, label, total in (
+            (COLUMNS, _("Columns"), len(columns)),
+            (FILES, _("Files"), held),
+        ):
+            self.tabs.set_text(key, f"{label}  {number(total)}" if total else label)
+        self.tabs.set_shown(COLUMNS, shown=bool(columns))
+        self.tabs.set_shown(FILES, shown=files or rows > 0)
+        several = self.tabs.is_shown(COLUMNS) or self.tabs.is_shown(FILES)
+        self.tabs.setVisible(several)
+        self._tabs_gap.setVisible(several)
+
+    def _tab_changed(self, key: str) -> None:
+        """Show a page. The search for the items waits until the files show."""
+        self.pages.setCurrentIndex(_PAGES.index(key))
+        if key != FILES:
+            # The bar acts on the selected files only while they show.
+            self.assets.clearSelection()
+        elif self._items_waiting:
+            self._items_changed()
+
+    def _byline(
+        self, document: Document, catalog: CatalogEntry | None, makers: tuple[str, ...]
+    ) -> str:
+        """Return who made the data, and when, or how many collections a publisher has."""
+        when = ""
+        if catalog is not None and catalog.url == document.href:
+            held = catalog.collection_count
+            if held is not None:
+                when = count("{n} collection", "{n} collections", held)
+        elif document.kind == "item":
+            when = period_label(document.start, document.end)
+        elif has_item_files(document):
+            start, end = document.start, document.end
+            when = years_label(start.year if start else None, end.year if end else None)
+        elif day := _day(document.updated or document.published):
+            # Translators: {date} is the day of the last change to a dataset.
+            when = _("updated {date}").format(date=day)
+        names = makers_label(makers)
+        if not names:
+            return when[:1].upper() + when[1:]
+        return f"{names}, {when}" if when else names
 
     def _show_about(self, document: Document, catalog: CatalogEntry | None) -> None:
-        bbox = document_extent(document, catalog)
-        self.hero.show_extent(bbox)
-        self.hero.setVisible(bbox is not None)
+        self._show_extent(document, catalog)
         thumb = document.thumbnail
         if thumb is not None:
 
@@ -659,181 +569,172 @@ class DetailsPanel(QScrollArea):
         self.description.setText(document.description)
         self.description.setVisible(bool(document.description))
 
+    def _show_facts(self, document: Document) -> None:
+        items = has_item_files(document)
+        # The size counts the files of the document, not the files of its items.
+        facts = fact_rows(document, None if items else self._size)
+        if document.license is None and self._licenses:
+            facts.insert(0, (_("License"), html.escape(", ".join(self._licenses))))
+        if items and self._items_total:
+            facts.insert(1, (_("Files"), number(self._items_total)))
+        self.facts.show_facts(facts)
+
+    def show_credit(
+        self, document: Document, catalog: CatalogEntry | None, makers: tuple[str, ...]
+    ) -> None:
+        """Show what the registry and the providers say about ``document``."""
+        self.byline.setText(self._byline(document, catalog, makers))
+        self.byline.setVisible(bool(self.byline.text()))
+        self._size = document_size(document, catalog)
+        root = catalog is not None and catalog.url == document.href
+        named = catalog.licenses if catalog is not None and root else ()
+        self._licenses = tuple(dict.fromkeys(license_name(name) for name in named))
+        self._show_facts(document)
+        if self.hero.isHidden():
+            # The registry can know an extent that the document leaves out.
+            self._show_extent(document, catalog)
+
+    def _show_extent(self, document: Document, catalog: CatalogEntry | None) -> None:
+        bbox = document_extent(document, catalog)
+        self.hero.show_extent(bbox)
+        self.hero.setVisible(bbox is not None)
+
     def show_document(
         self,
         document: Document,
         catalog: CatalogEntry | None,
-        link: str | None,
+        makers: tuple[str, ...] = (),
         *,
         probing: bool = False,
     ) -> None:
         """Show ``document``, the window's open document, with its files and actions.
 
-        ``catalog`` is the open publisher, and ``link`` is the browser page.
-        ``probing`` keeps "Load full data" off while the window reads the
-        kind of a GeoParquet file.
+        ``catalog`` is the open publisher. ``probing`` keeps "Load full data"
+        off while the window reads the kind of a GeoParquet file.
         """
         self._shown += 1
         self._probing = probing
         self._show_about(document, catalog)
-        self.columns.setText(
-            columns_html(document.columns, self._muted()) if document.columns else ""
-        )
-        publisher = catalog.title if catalog is not None else None
-        size = document_size(document, catalog)
-        self.facts.setText(facts_html(document, publisher, size, self._muted(), link))
-        self.show_browser_link(link)
-        self.report.setVisible(catalog is not None and catalog.registered)
-        self.cite.setVisible(document.kind != "catalog")
-        self.download_all.setToolTip(
-            _("Download the files of {title} in the area").format(title=document.title)
-        )
+        self.show_credit(document, catalog, makers)
+        self.columns.show_columns(document.columns)
         # Only the files QGIS can open show, and an archive that is a link
         # and an asset shows once.
         loadable = document.loadable()
         self.assets.clear()
         for item in loadable:
-            row = QTreeWidgetItem([item.title])
-            row.setData(0, ROLE, item)
-            row.setData(0, BADGE_ROLE, _badge(item))
-            self.assets.addTopLevelItem(row)
+            entry = QTreeWidgetItem([item.title])
+            entry.setData(0, ROLE, item)
+            entry.setData(0, DETAIL_ROLE, _detail(item))
+            self.assets.addTopLevelItem(entry)
         self.mark_on_map()
-        self.fit_assets()
+        self.sql_tab.show_document(document)
         self._show_actions(document, loadable)
+        self.bar.show()
         if document.href != self._items_href:
             # A new document starts the filter from the chosen area.
             self._items_href = document.href
-            self._choice = self.scope_picker.choice()
+            self._items_total = None
+            self._choice = (self.scope_picker.choice(), self._area_ready())
             with QSignalBlocker(self.items_filter):
-                self.items_filter.setChecked(self._choice != EVERYTHING)
-        # The item rows let the user pick single files. "Add as one layer" in
-        # "Add to map" covers every file in the area.
+                self.items_filter.setChecked(self._area_ready())
+        if only_items(document):
+            self._items_total = len(document.children)
+        # The item rows let the user pick single files. "Add as one layer"
+        # covers every file in the area.
         self._list_items(document)
-        self.show_sections(visible=True)
 
     def apply_kinds(self, document: Document, *, probing: bool) -> None:
-        """Show the GeoParquet kinds that ``document`` now marks, and pick the buttons' files again.
+        """Show the GeoParquet kinds that ``document`` now marks, and pick the actions' files again.
 
         ``document`` is the open document. An index of items leaves the file
-        rows. The other rows, their selection, and the SQL tab keep their state.
+        rows. The other rows, their selection, and the chosen rows and columns stay.
         """
         self._probing = probing
         loadable = document.loadable()
         by_href = {item.href: item for item in loadable if item.asset is not None}
         for i in reversed(range(self.assets.topLevelItemCount())):
-            row = self.assets.topLevelItem(i)
-            old = row.data(0, ROLE)
-            if row.data(0, ITEM_ROW_ROLE) or not isinstance(old, Loadable) or old.asset is None:
+            entry = self.assets.topLevelItem(i)
+            old = entry.data(0, ROLE)
+            if entry.data(0, ITEM_ROW_ROLE) or not isinstance(old, Loadable) or old.asset is None:
                 continue
             new = by_href.get(old.href)
             if new is not None:
-                row.setData(0, ROLE, new)
-                row.setData(0, BADGE_ROLE, _badge(new))
+                entry.setData(0, ROLE, new)
+                entry.setData(0, DETAIL_ROLE, _detail(new))
             elif old.format == "parquet":
                 self.assets.takeTopLevelItem(i)
-        self._show_buttons(document, loadable)
-        self._show_query()
-        self.scope_row.setVisible(
-            has_parquet(loadable) or bool(document.children) or has_item_files(document)
-        )
-        self.dates_row.setVisible(has_item_files(document))
+        self._show_actions(document, loadable)
         if mirror_hrefs(document) != self._items_sources:
             # A file that turned out to be an index of items changes the list.
             self._list_items(document)
-
-    def _show_buttons(self, document: Document, loadable: tuple[Loadable, ...]) -> None:
-        """Pick the files of "View on map" and "Load full data", and show the buttons that fit."""
-        self._targets = pick_targets(loadable, duckdb_ok=parquet_query.duckdb_status()[0])
-        view, load = self._targets
-        self.view_button.setVisible(view is not None)
-        if view is not None:
-            self.view_button.setToolTip(button_tip(view, view=True, document=document))
-        self.preview_note.setStyleSheet(f"color: {self._muted()};")
-        self.preview_note.setVisible(uses_preview(document, view))
-        self.load_button.setVisible(load is not None)
-        self.mosaic_button.setVisible(has_item_files(document))
-        self.view_gdal.setVisible(view is not None and view.format == "cog")
-        parquet = load is not None and load.format == "parquet"
-        self.load_gdal.setVisible(load is not None and not parquet)
-        self.mosaic_gdal.setVisible(has_item_files(document))
+        else:
+            self._show_rows()
 
     def _show_actions(self, document: Document, loadable: tuple[Loadable, ...]) -> None:
-        """Show the primary buttons, the style note, and the scope picker that fit the document."""
-        self._show_buttons(document, loadable)
-        self.sql_tab.show_document(document)
-        self._show_sql_tab()
-        self._show_query()
-
-        styles = len(document.styles)
-        self.tile_styles.setText(
-            count(
-                "The publisher made {n} style for these vector tiles. "
-                "After you add the tiles, switch styles from the layer's Styles menu.",
-                "The publisher made {n} styles for these vector tiles. "
-                "After you add the tiles, switch styles from the layer's Styles menu.",
-                styles,
-            )
-        )
-        self.tile_styles.setStyleSheet(f"color: {self._muted()};")
-        self.tile_styles.setVisible(bool(styles and archive_urls(document)))
-        # The scope limits GeoParquet reads, mosaics, and the walk of a download.
-        self.scope_row.setVisible(
-            has_parquet(loadable) or bool(document.children) or has_item_files(document)
-        )
-        self.dates_row.setVisible(has_item_files(document))
+        """Pick the files of "View on map" and "Load full data", and show the actions that fit."""
+        self._targets = pick_targets(loadable, duckdb_ok=parquet_query.duckdb_status()[0])
+        self.bar.show_actions(document, loadable, self._targets, queries=self.sql_tab.has_files())
 
     # ---------- rows and columns ----------
 
     def query_for(self, asset: Asset) -> Query:
-        """Return the query for a load of ``asset``. Another file than the SQL tab's gets the default."""
+        """Return the query for a load of ``asset``. Another file than the chosen one gets the default."""
         return self.sql_tab.query_for(asset)
 
     def load_asset(self) -> Asset | None:
-        """Return the file that Load data adds: the SQL tab's file when it has a choice."""
+        """Return the file that Load data adds: the file of the chosen rows and columns, if any."""
         chosen = self.sql_tab.asset()
         if chosen is not None and not self.sql_tab.query().is_default:
             return chosen
         load = self._targets.load
         return load.asset if load is not None else None
 
-    def _show_sql_tab(self) -> None:
-        """Show the SQL tab only for a document with GeoParquet, and the tab bar only with two tabs."""
-        shown = self.sql_tab.has_files()
-        self.add_tabs.setVisible(shown)
-        if not shown:
-            self.add_tabs.setCurrentIndex(0)
+    def _choose_query(self) -> None:
+        document = self._current()
+        if document is not None:
+            self.query_window.open_for(document.title)
 
-    def _tab_changed(self, index: int) -> None:
-        self.load_tab.setVisible(index == 0)
-        self.sql_tab.setVisible(index == 1)
-        if index == 1:
-            self.sql_tab.opened()
+    def _has_area(self) -> bool:
+        """Return whether the user chose an area that limits the open document."""
+        chosen = self.scope_picker.choice() != EVERYTHING or self.scope_picker.drawing()
+        return chosen and not self.bar.area.isHidden()
 
-    def _query_text(self, query: Query) -> str:
-        return load_text(query, self.sql_tab.plan())
-
-    def _show_query(self) -> None:
-        """Show the line that says what the SQL tab changes, and name the load button after it."""
-        query = self.sql_tab.query()
-        active = not query.is_default
-        self.query_line.setVisible(active)
-        clear_label = html.escape(_("Clear"))
-        clear = f'<a href="clear">{clear_label}</a>'
-        self.query_line.setText(f"{html.escape(self._query_text(query))} {clear}" if active else "")
+    def _name_load(self) -> None:
+        """Name the load action after what it reads, and say so in its tooltip."""
         load = self._targets.load
         if load is None:
             return
+        query = self.sql_tab.query()
         # A table has no geometry, so it loads whole and says so.
         if is_table(load):
             label = _("Load table")
+        elif self._has_area() and load.format == "parquet" and query.sql is None:
+            label = _("Load data in area")
         else:
-            label = _("Load data") if active else _("Load full data")
-        self.load_button.setText(label)
+            label = _("Load full data") if query.is_default else _("Load data")
+        self.bar.load.setText(label)
         if self._probing:
-            self.load_button.setToolTip(_("Checking which file holds the geometry…"))
+            self.bar.load.setToolTip(_("Checking which file holds the geometry…"))
             return
-        tip = button_tip(load, view=False, document=self._current())
-        self.load_button.setToolTip(f"{tip}\n{self._query_text(query)}" if active else tip)
+        lines = [button_tip(load, view=False, document=self._current())]
+        if not query.is_default:
+            lines.append(load_text(query, self.sql_tab.plan()))
+        self.bar.load.setToolTip("\n".join(lines))
+
+    def _show_note(self, main: str) -> None:
+        """Show the one line that says what holds the main action back, or what it leaves out."""
+        query = self.sql_tab.query()
+        problem = None if self.bar.area.isHidden() else self.scope_picker.problem()
+        if problem is not None:
+            self.bar.show_note(problem)
+        elif self.sql_tab.problem() is not None:
+            self.bar.show_note(self.sql_tab.problem() or "", clear=True)
+        elif self._probing and main == "load":
+            self.bar.show_note(_("Checking which file holds the geometry…"))
+        elif not query.is_default:
+            self.bar.show_note(load_text(query, self.sql_tab.plan()), clear=True)
+        else:
+            self.bar.show_note("")
 
     # ---------- item files ----------
 
@@ -847,34 +748,38 @@ class DetailsPanel(QScrollArea):
             row = QTreeWidgetItem([node.title])
             row.setData(0, ROLE, node)
             row.setData(0, ITEM_ROW_ROLE, True)
+            row.setData(0, DETAIL_ROLE, (_("Reading…"), ""))
             row.setToolTip(0, _("Reading…"))
             self.assets.addTopLevelItem(row)
             self._documents.open(node.href, self._item_read(document, row), quiet=True)
         self._add_more(nodes[page:])
-        self.fit_assets()
+        self._show_rows()
 
     def _add_listed_rows(self, listed: tuple[ListedItem, ...]) -> None:
         """Add one page of the items that a search found, and a row that lists the rest."""
         page = widgets.NODE_PAGE
         for entry in listed[:page]:
-            row = QTreeWidgetItem([row_text(entry)])
+            row = QTreeWidgetItem([entry.title])
             row.setData(0, ROLE, entry.file)
-            row.setData(0, BADGE_ROLE, _badge(entry.file))
+            row.setData(
+                0,
+                DETAIL_ROLE,
+                (row_detail(entry) or format_name(entry.file), _detail(entry.file)[1]),
+            )
             row.setData(0, ITEM_ROW_ROLE, entry.document or True)
             self.assets.addTopLevelItem(row)
         self._add_more(listed[page:])
         self.mark_on_map()
-        self.fit_assets()
+        self._show_rows()
 
     def _add_more(self, rest: tuple[object, ...]) -> None:
         """Add the row that lists the next page of ``rest``, when ``rest`` holds any."""
         if not rest:
             return
         more = More(rest)
-        row = QTreeWidgetItem([more.label(widgets.NODE_PAGE, "item")])
+        row = QTreeWidgetItem([more.label(widgets.NODE_PAGE, items=True)])
         row.setData(0, ROLE, more)
         row.setData(0, ITEM_ROW_ROLE, True)
-        row.setForeground(0, QBrush(ACCENT))
         # The row is a button, so a selection skips it.
         row.setFlags(Qt.ItemFlag.ItemIsEnabled)
         self.assets.addTopLevelItem(row)
@@ -891,17 +796,21 @@ class DetailsPanel(QScrollArea):
             read = in_collection(item, document) if isinstance(item, Document) else None
             found = item_file(read) if read is not None else None
             outside = read is not None and not in_range(read.start, read.end, self._dates)
-            if found is None or found.asset is None or outside:
+            if read is None or found is None or found.asset is None or outside:
                 # The item has no file to add, or it cannot be read.
                 index = self.assets.indexOfTopLevelItem(row)
                 if index >= 0:
                     self.assets.takeTopLevelItem(index)
             else:
                 row.setData(0, ROLE, found)
-                row.setData(0, BADGE_ROLE, _badge(found))
+                listed = row_detail(
+                    ListedItem(found.title, found, None, read.start, read.end, read.gsd)
+                )
+                row.setText(0, found.title)
+                row.setData(0, DETAIL_ROLE, (listed or format_name(found), _detail(found)[1]))
                 row.setData(0, ITEM_ROW_ROLE, read)
             self.mark_on_map()
-            self.fit_assets()
+            self._show_rows()
             self.state_changed.emit()
 
         return opened
@@ -934,29 +843,16 @@ class DetailsPanel(QScrollArea):
             row.setData(0, ON_MAP_ROLE, mapped)
             row.setToolTip(0, loadable_tip(item, on_map=mapped))
 
-    def fit_assets(self) -> None:
-        """Size the file list to its rows, so the details panel scrolls instead."""
-        rows = self.assets.topLevelItemCount()
-        self.assets.setVisible(rows > 0)
+    def _show_rows(self) -> None:
+        """Show the pages for the rows that the file list holds now."""
         document = self._current()
-        # The line over the item rows counts the items. A count of the rows
-        # in the title would read as the size of the collection.
-        counted = rows and (document is None or not has_item_files(document))
-        self.files_box.setTitle(
-            _("All files ({count})").format(count=number(rows)) if counted else _("All files")
-        )
-        if rows:
-            height = sum(self.assets.sizeHintForRow(i) for i in range(rows))
-            self.assets.setFixedHeight(height + 2 * self.assets.frameWidth() + 2)
-        text = files_hint(document, rows)
-        if text:
-            self.no_assets.setText(text)
-            self.no_assets.setStyleSheet(f"color: {self._muted()};")
-            self.no_assets.show()
-        else:
-            self.no_assets.hide()
         if document is None:
-            self.hide_actions()
+            return
+        self._show_tabs(document)
+        self._show_facts(document)
+        text = files_hint(document, self.assets.topLevelItemCount())
+        self.no_assets.setText(text)
+        self.no_assets.setVisible(bool(text))
 
     # ---------- the item list ----------
 
@@ -976,75 +872,74 @@ class DetailsPanel(QScrollArea):
             if self.assets.topLevelItem(i).data(0, ITEM_ROW_ROLE):
                 self.assets.takeTopLevelItem(i)
 
-    def _area_filter(self) -> tuple[Scope, str | None]:
-        """Return the area that the item list keeps and its name, or Everything and None."""
-        if not self.items_filter.isChecked() or self.scope_row.isHidden():
-            return Everything(), None
+    def _area_filter(self) -> Scope:
+        """Return the area that the item list keeps, or Everything."""
+        if not self.items_filter.isChecked() or self.bar.area.isHidden():
+            return Everything()
         try:
-            scope = self.scope_picker.scope()
+            return self.scope_picker.scope()
         except ScopeError:
-            return Everything(), None
-        return scope, self.scope_picker.area_name()
+            return Everything()
 
-    def _sync_items_filter(self) -> None:
-        """Turn on the item filter when an area is chosen, and name the area in its tooltip."""
-        area = self.scope_picker.area_name() if self.scope_picker.problem() is None else None
-        self.items_filter.setEnabled(area is not None)
-        if area is None:
-            tip = _("Choose an area of interest above to keep only the items in it.")
-        else:
-            tip = _("Show only the items whose extent overlaps {area}.").format(area=area)
-        self.items_filter.setToolTip(tip)
+    def _area_ready(self) -> bool:
+        """Return whether the user chose an area that the item list can use now."""
+        picker = self.scope_picker
+        return picker.choice() != EVERYTHING and picker.problem() is None
+
+    def _name_filter(self) -> None:
+        """Name the chosen area in the item filter. Without one, the filter offers the map view."""
+        problem = self.scope_picker.problem()
+        self.items_filter.setEnabled(problem is None)
+        if problem is not None:
+            self.items_filter.setText(_("Only files in the area"))
+            self.items_filter.setToolTip(problem)
+            return
+        area = self.scope_picker.area_name() or _("the map view")
+        # Translators: {area} is an area in a sentence, such as "the map view".
+        self.items_filter.setText(_("Only files in {area}").format(area=area))
+        self.items_filter.setToolTip(
+            _("Show only the files whose extent overlaps {area}.").format(area=area)
+        )
 
     def _list_items(self, document: Document) -> None:
         """List the items of ``document``: a page of item documents, or the answer of a search.
 
         A search runs when a filter is on or an index lists the items. It
-        waits until "All files" is open.
+        waits until the files show.
         """
         self._stop_items()
         self._take_item_rows()
         self._items_sources = mirror_hrefs(document)
         listed = has_item_files(document)
-        self.items_filter.setVisible(listed)
-        self.items_line.setVisible(listed)
-        self._sync_items_filter()
+        self.items_row.setVisible(listed)
+        self.items_line.clear()
+        self.items_note.hide()
+        self._name_filter()
         if not listed:
-            self.fit_assets()
+            self._show_rows()
             return
-        scope, area = self._area_filter()
+        scope = self._area_filter()
         dates = self._dates if self._dates is not None and self._dates.active else None
-        years = (dates.label() or _("the chosen dates")) if dates is not None else None
         # Without DuckDB, a mirror cannot list the items, so a flat collection pages its children.
         paged = mirror_href(document) is None or (
             only_items(document) and not parquet_query.duckdb_status()[0]
         )
-        if area is None and dates is None and paged:
+        if isinstance(scope, Everything) and dates is None and paged:
             # Each row reads its item document when it shows.
-            total = len(document.children)
-            self.items_line.setText(html.escape(heading(ItemList((), total, total), None, None)))
             self._add_item_rows(document, document.children)
             return
-        if self.files_box.isCollapsed():
+        if self.tabs.current() != FILES:
             self._items_waiting = True
-            self.items_line.clear()
-            self.fit_assets()
+            self._show_rows()
             return
-        self._search_items(document, Wanted(scope, dates), area, years)
+        self._search_items(document, Wanted(scope, dates))
 
-    def _search_items(
-        self, document: Document, wanted: Wanted, area: str | None, years: str | None
-    ) -> None:
+    def _search_items(self, document: Document, wanted: Wanted) -> None:
         """Find the ``wanted`` items of ``document`` in a background task, then list them."""
         self._items_search += 1
         search = self._items_search
-        finding = (
-            _("Finding the items…")
-            if area is None
-            else _("Finding the items in {area}…").format(area=area)
-        )
-        self.items_line.setText(html.escape(finding))
-        self.fit_assets()
+        self.items_line.setText(_("Finding the files…"))
+        self._show_rows()
 
         def work(task: QgsTask) -> object:
             executor = QtExecutor(WALK_WORKERS)
@@ -1058,45 +953,54 @@ class DetailsPanel(QScrollArea):
                 return
             self._items_task = None
             if not isinstance(result, ItemList):
-                failed = _("Could not list the items: {error}").format(error=error)
-                self.items_line.setText(html.escape(failed))
+                self.items_line.clear()
+                self._show_items_note(_("Could not list the items: {error}").format(error=error))
                 return
-            text = html.escape(heading(result, area, years))
-            if area is not None:
-                show_all = html.escape(_("Show all"))
-                text = f'{text} \u00b7 <a href="all">{show_all}</a>'  # i18n: skip - HTML
-            self.items_line.setText(text)
+            filtered = not isinstance(wanted.scope, Everything) or wanted.dates is not None
+            self._items_total = result.total
+            self.items_line.setText(count_text(result) if filtered else _("Newest first"))
+            self._show_items_note(limit_note(result))
             self._add_listed_rows(result.items)
             self.state_changed.emit()
 
         title = _("List the items of {title}").format(title=document.title)
         self._items_task = run_task(title, work, done, hidden=True)
 
+    def _show_items_note(self, text: str) -> None:
+        self.items_note.setText(text)
+        self.items_note.setVisible(bool(text))
+
+    def _filter_toggled(self, on: bool) -> None:  # noqa: FBT001 - the toggled(bool) signal gives the value by position
+        """List the items again. Without a chosen area, the filter chooses the map view."""
+        if on and self.scope_picker.choice() == EVERYTHING:
+            self.scope_picker.choose(MAP_VIEW)
+            return
+        self._items_changed()
+
     def _scope_changed(self) -> None:
         """Turn the item filter on when the user picks an area, and list the items again.
 
-        "Everything" turns the filter off. A move of the map extent lists the items again.
+        "Everything" turns the filter off. A move of the map lists the items again.
         """
-        choice = self.scope_picker.choice()
+        if self.scope_picker.drawing():
+            # The list keeps its files until the user finishes the area.
+            self._name_filter()
+            return
+        choice = (self.scope_picker.choice(), self._area_ready())
         if choice != self._choice:
             self._choice = choice
             with QSignalBlocker(self.items_filter):
-                self.items_filter.setChecked(choice != EVERYTHING)
+                self.items_filter.setChecked(self._area_ready())
             self._items_timer.start()
         elif self.items_filter.isChecked():
             self._items_timer.start()
-        self._sync_items_filter()
+        self._name_filter()
 
-    def _items_changed(self, *_args: object) -> None:
+    def _items_changed(self) -> None:
         """List the items of the open document again, after a change to the filter."""
         document = self._current()
         if document is not None and has_item_files(document):
             self._list_items(document)
-
-    def _files_opened(self, collapsed: bool) -> None:  # noqa: FBT001 - the signal's argument
-        """Start the search that waits for "All files" to open."""
-        if not collapsed and self._items_waiting:
-            self._items_changed()
 
     # ---------- choices ----------
 
@@ -1129,42 +1033,45 @@ class DetailsPanel(QScrollArea):
         return found
 
     def scope(self) -> Scope:
-        """Return the chosen scope, or Everything when the picker is hidden.
+        """Return the chosen scope, or Everything when the document takes no area.
 
         Raises:
             ScopeError: The choice is not complete.
         """
-        if self.scope_row.isHidden():
+        if self.bar.area.isHidden():
             return Everything()
         return self.scope_picker.scope()
 
-    def sync_buttons(self, document: Document | None, *, zoomable: bool, busy: bool) -> None:
-        """Enable the buttons that can act on ``document`` now.
+    def sync_buttons(self, document: Document | None, *, busy: bool) -> None:
+        """Enable the actions that can act on ``document`` now, and pick the main one.
 
-        ``zoomable`` says whether the document has an extent, and ``busy``
-        whether a long task runs.
+        ``busy`` says whether a long task runs.
         """
         tiles, assets = self.selected()
-        self.zoom.setEnabled(zoomable)
-        problem = None if self.scope_row.isHidden() else self.scope_picker.problem()
-        self.scope_hint.setText(problem or "")
-        self.scope_hint.setStyleSheet(f"color: {self._muted()};")
-        self.scope_hint.setVisible(problem is not None)
+        problem = None if self.bar.area.isHidden() else self.scope_picker.problem()
         # "Load full data" waits while the window reads which file has geometry.
         targets = self._targets._replace(load=None) if self._probing else self._targets
+        files = len(tiles) + len(assets)
         state = button_state(
-            document,
-            targets,
-            selected=bool(tiles or assets),
-            ready=problem is None,
-            busy=busy,
+            document, targets, selected=files > 0, ready=problem is None, busy=busy
         )
+        bar = self.bar
         self.add.setEnabled(state.add)
-        self.view_button.setEnabled(state.view)
+        self.download_files.setEnabled(state.download_selected)
+        bar.view.setEnabled(state.view)
         # A filter or SQL with an error stops the load until the user fixes or clears it.
-        self.load_button.setEnabled(state.load and self.sql_tab.problem() is None)
-        self.mosaic_button.setEnabled(state.mosaic)
-        self.load_gdal.setEnabled(state.load)
-        self.mosaic_gdal.setEnabled(state.mosaic)
-        self.download_selected.setEnabled(state.download_selected)
-        self.download_all.setEnabled(state.download_all)
+        bar.load.setEnabled(state.load and self.sql_tab.problem() is None)
+        bar.mosaic.setEnabled(state.mosaic)
+        bar.copy_load_gdal.setEnabled(state.load)
+        bar.copy_mosaic_gdal.setEnabled(state.mosaic)
+        bar.download.setEnabled(state.download_all)
+        self._name_load()
+        main = main_action(
+            document,
+            self._targets,
+            area=self._has_area(),
+            query=not self.sql_tab.query().is_default,
+        )
+        bar.show_main(main)
+        bar.show_selection(files)
+        self._show_note(main)

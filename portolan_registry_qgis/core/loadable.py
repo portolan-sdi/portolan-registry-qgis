@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import html
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, Literal, NamedTuple
 from urllib.parse import urlsplit
 
 from portolan_registry_qgis.core.dates import in_range
@@ -119,7 +119,7 @@ def preview_fits(preview_pixel: float, view_pixel: float) -> bool:
 
 
 def preview_in_dates(asset: Asset, dates: DateRange | None) -> bool:
-    """Return whether the dates of a preview overlap the Item dates ``dates``."""
+    """Return whether the dates of a preview overlap the chosen dates ``dates``."""
     return in_range(asset.start, asset.end, dates)
 
 
@@ -317,7 +317,7 @@ def button_tip(target: Loadable, *, view: bool, document: Document | None = None
         return _(
             "The catalog splits this data into many files at {glob}. "
             "QGIS cannot list files over HTTPS, and the catalog gives no s3:// or gs:// address "
-            "and no items. Add single files from All files instead."
+            "and no items. Add single files from Files instead."
         ).format(glob=glob)
     lead, tip = _lead_and_tip(target, view=view)
     # Translators: {title} names a file, and {format} its format, such as GeoParquet.
@@ -378,8 +378,8 @@ def button_state(
 ) -> ButtonState:
     """Return which buttons the window enables.
 
-    ``busy`` disables the actions that share the progress bar. The All files
-    buttons do not wait for the scope.
+    ``busy`` disables the actions that share the progress bar. The buttons
+    of Files do not wait for the scope.
     """
     load = targets.load
     return ButtonState(
@@ -394,27 +394,34 @@ def button_state(
     )
 
 
-def files_hint(document: Document | None, rows: int) -> str:
-    """Return the note under the file list, or "" when the list needs none.
+def main_action(
+    document: Document | None, targets: Targets, *, area: bool, query: bool
+) -> Literal["view", "load", "mosaic", "download"]:
+    """Return the action of the main button.
 
-    ``rows`` is the number of rows in the list.
+    A chosen ``area`` or ``query`` picks the action that uses it. Else the fastest one comes first.
     """
-    if document is None:
+    view, load = targets
+    clips = load is not None and load.format == "parquet" and not is_table(load)
+    items = document is not None and has_item_files(document)
+    if load is not None and (query or (area and clips)):
+        return "load"
+    if items and area and load is None:
+        return "mosaic"
+    if view is not None:
+        return "view"
+    if load is not None:
+        return "load"
+    return "mosaic" if items else "download"
+
+
+def files_hint(document: Document | None, rows: int) -> str:
+    """Return the note of a document that shows no file, or "" when it needs none.
+
+    ``rows`` is the number of rows in the file list.
+    """
+    if document is None or rows or document.children or has_item_files(document):
         return ""
-    if only_items(document):
-        return _(
-            "To add every file in the area as one layer, use Add as one layer above. "
-            "Select files here to add or download them whole."
-        )
-    if rows:
-        return ""
-    if has_item_files(document):
-        return _(
-            "To add the files of every item in the area as one layer, use Add as one layer "
-            "above. Or choose a dataset in the tree."
-        )
-    if document.children:
-        return _("This entry has no files of its own. Choose a dataset in the tree.")
     return _("This entry lists no files QGIS can open.")
 
 

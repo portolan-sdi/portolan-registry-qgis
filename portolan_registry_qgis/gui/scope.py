@@ -22,11 +22,12 @@ from qgis.gui import QgsMapLayerComboBox, QgsMapTool, QgsRubberBand
 from qgis.PyQt import sip
 from qgis.PyQt.QtCore import Qt, pyqtSignal
 from qgis.PyQt.QtGui import QColor
-from qgis.PyQt.QtWidgets import QCheckBox, QComboBox, QHBoxLayout, QToolButton, QVBoxLayout, QWidget
+from qgis.PyQt.QtWidgets import QButtonGroup, QCheckBox, QRadioButton, QVBoxLayout, QWidget
 
 from portolan_registry_qgis.core import scope as scopes
 from portolan_registry_qgis.core.i18n import N_, _
 from portolan_registry_qgis.core.scope import Area, Everything, MapView, Scope
+from portolan_registry_qgis.gui.controls import push
 from portolan_registry_qgis.qgis_io.crs import WGS84, view_bbox, wgs84
 from portolan_registry_qgis.qgis_io.log import LOG_TAG
 
@@ -37,10 +38,10 @@ FROM_LAYER = "layer"
 # The labels hold English in N_(). The picker translates them when it is built.
 CHOICES = (
     # Translators: A scope choice. Add or download the whole dataset.
-    (EVERYTHING, N_("Everything")),
-    (MAP_VIEW, N_("Map extent")),
-    (DRAW, N_("Draw an area…")),
-    (FROM_LAYER, N_("From a layer…")),
+    (EVERYTHING, N_("Everything"), N_("Read the whole dataset")),
+    (MAP_VIEW, N_("Map view"), N_("Read only the data in the map view. It follows the map.")),
+    (DRAW, N_("Draw on the map"), N_("Draw an area. A right click or a double click ends it.")),
+    (FROM_LAYER, N_("From a layer"), N_("Read only the data inside the polygons of a layer")),
 )
 _STROKE = QColor(65, 99, 204)
 _FILL = QColor(65, 99, 204, 50)
@@ -315,21 +316,28 @@ class ScopePicker(QWidget):
     """
 
     changed = pyqtSignal()
+    # Emits when the user starts or stops drawing an area.
+    drawing_changed = pyqtSignal()
 
     def __init__(self, iface: Any, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._iface = iface
         self._canvas = iface.mapCanvas()
-        self._choice = QComboBox()
-        for key, label in CHOICES:
-            self._choice.addItem(_(label), key)
+        self.choices: dict[str, QRadioButton] = {}
+        self._group = QButtonGroup(self)
+        for key, label, tip in CHOICES:
+            button = QRadioButton(_(label))
+            button.setToolTip(_(tip))
+            self._group.addButton(button)
+            self.choices[key] = button
         self._current = EVERYTHING
-        self.redraw = QToolButton()
-        self.redraw.setText(_("Draw again"))
-        self.redraw.setToolTip(_("Draw a new area on the map"))
+        self.choices[EVERYTHING].setChecked(True)
+        self.redraw = push(_("Draw again"), "link", _("Draw a new area on the map"))
         self.layer_combo = QgsMapLayerComboBox()
         self.layer_combo.setFilters(_polygon_filter())
+        self.layer_combo.setToolTip(_("The layer whose polygons give the area"))
         self.selected = QCheckBox(_("Selected features only"))
+        self.selected.setToolTip(_("Use only the features that are selected in the layer"))
         self._area: Area | None = None
         self._area_band: QgsRubberBand | None = None
         self._tool: PolygonTool | None = None
@@ -339,21 +347,21 @@ class ScopePicker(QWidget):
         # kept until the layer, its selection, or its features change.
         self._layer_area: Area | ScopeError | None = None
 
-        top = QHBoxLayout()
-        top.setContentsMargins(0, 0, 0, 0)
-        top.addWidget(self._choice, 1)
-        top.addWidget(self.redraw)
         self._layer_row = QWidget()
-        bottom = QHBoxLayout(self._layer_row)
-        bottom.setContentsMargins(0, 0, 0, 0)
-        bottom.addWidget(self.layer_combo, 1)
-        bottom.addWidget(self.selected)
+        below = QVBoxLayout(self._layer_row)
+        below.setContentsMargins(24, 0, 0, 0)
+        below.setSpacing(8)
+        below.addWidget(self.layer_combo)
+        below.addWidget(self.selected)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.addLayout(top)
+        layout.setSpacing(10)
+        for key, button in self.choices.items():
+            layout.addWidget(button)
+            button.clicked.connect(lambda _on=False, key=key: self._activated(key))
+            if key == DRAW:
+                layout.addWidget(self.redraw)
         layout.addWidget(self._layer_row)
-
-        self._choice.activated.connect(self._activated)
         self.redraw.clicked.connect(self._draw)
         self.layer_combo.layerChanged.connect(self._layer_changed)
         model = self.layer_combo.model()
@@ -372,12 +380,11 @@ class ScopePicker(QWidget):
 
     def choose(self, key: str) -> None:
         """Select a choice as if the user picked it. ``DRAW`` starts the map tool."""
-        index = self._choice.findData(key)
-        if index < 0:
+        if key not in self.choices:
             msg = f"No scope choice {key!r}"  # i18n: skip
             raise ValueError(msg)
-        self._choice.setCurrentIndex(index)
-        self._activated(index)
+        self.choices[key].setChecked(True)
+        self._activated(key)
 
     def scope(self) -> Scope:
         """Return the chosen scope in EPSG:4326.
@@ -411,13 +418,13 @@ class ScopePicker(QWidget):
         return Everything()
 
     def area_name(self) -> str | None:
-        """Return the chosen area as words in a sentence, such as "the map extent".
+        """Return the chosen area as words in a sentence, such as "the map view".
 
         None for "Everything".
         """
         if self._current == MAP_VIEW:
-            # Translators: the area of interest in a sentence, as in "12 items in the map extent".
-            return _("the map extent")
+            # Translators: the area of interest in a sentence, as in "12 items in the map view".
+            return _("the map view")
         if self._current == DRAW:
             # Translators: the area of interest in a sentence, as in "12 items in the drawn area".
             return _("the drawn area")
@@ -429,6 +436,19 @@ class ScopePicker(QWidget):
                 return _("the selected features of {layer}").format(layer=name)
             return name
         return None
+
+    def label(self) -> str:
+        """Return the chosen area as a short label for a button."""
+        if self._tool is not None:
+            # Translators: the label of the area while the user draws it on the map.
+            return _("Drawing…")
+        if self._current == DRAW:
+            # Translators: the label of an area that the user drew on the map.
+            return _("Drawn")
+        if self._current == FROM_LAYER:
+            layer = self.layer_combo.currentLayer()
+            return layer.name() if layer is not None else _("From a layer")
+        return self.choices[self._current].text()
 
     def problem(self) -> str | None:
         """Return why ``scope`` cannot give a scope now, or None when it can."""
@@ -453,7 +473,10 @@ class ScopePicker(QWidget):
         if self._current == DRAW:
             self._set_current(EVERYTHING)
             self.changed.emit()
-        elif had_area:
+            return
+        # A drawing that stopped leaves its own choice marked.
+        self._set_current(self._current)
+        if had_area:
             self.changed.emit()
 
     def release(self) -> None:
@@ -478,15 +501,14 @@ class ScopePicker(QWidget):
 
     def _set_current(self, key: str) -> None:
         self._current = key
-        self._choice.setCurrentIndex(self._choice.findData(key))
+        self.choices[key].setChecked(True)
         self._update_rows()
 
     def _update_rows(self) -> None:
         self.redraw.setVisible(self._current == DRAW and self._tool is None)
         self._layer_row.setVisible(self._current == FROM_LAYER)
 
-    def _activated(self, index: int) -> None:
-        key = str(self._choice.itemData(index))
+    def _activated(self, key: str) -> None:
         if key == DRAW:
             self._draw()
             return
@@ -505,6 +527,7 @@ class ScopePicker(QWidget):
         self._tool = tool
         self._update_rows()
         self._canvas.setMapTool(tool)
+        self.drawing_changed.emit()
 
     def _end_tool(self) -> None:
         tool, self._tool = self._tool, None
@@ -530,7 +553,10 @@ class ScopePicker(QWidget):
             tool = self._tool
             self._end_tool()
             tool.cancel()
-        self._update_rows()
+            self._update_rows()
+            self.drawing_changed.emit()
+        else:
+            self._update_rows()
 
     def _drawn(self, polygon: QgsGeometry) -> None:
         crs = self._canvas.mapSettings().destinationCrs()
@@ -554,6 +580,7 @@ class ScopePicker(QWidget):
             self._set_current(fallback)
         else:
             self._set_current(DRAW)
+        self.drawing_changed.emit()
 
     def _drop_area(self) -> None:
         self._area = None

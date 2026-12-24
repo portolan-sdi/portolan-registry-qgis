@@ -156,11 +156,15 @@ ignore = [
 # QGIS objects have no stubs in the uv environment.
 "portolan_registry_qgis/plugin.py" = ["N802", "ANN401"]
 "portolan_registry_qgis/gui/*.py" = ["N802"]
+"portolan_registry_qgis/gui/actions.py" = ["ANN401"]
+"portolan_registry_qgis/gui/controls.py" = ["ANN401"]
 "portolan_registry_qgis/gui/details.py" = ["ANN401"]
 "portolan_registry_qgis/gui/downloads.py" = ["ANN401"]
 "portolan_registry_qgis/gui/loading.py" = ["ANN401"]
 "portolan_registry_qgis/gui/registry_list.py" = ["ANN401"]
 "portolan_registry_qgis/gui/scope.py" = ["ANN401"]
+"portolan_registry_qgis/gui/style.py" = ["ANN401"]
+"portolan_registry_qgis/gui/title_drag.py" = ["ANN401"]
 "portolan_registry_qgis/gui/widgets.py" = ["ANN401"]
 "portolan_registry_qgis/gui/window.py" = ["ANN401"]
 "portolan_registry_qgis/qgis_io/canvas.py" = ["ANN401"]
@@ -331,7 +335,11 @@ ignore_names = [
     # Qt calls these overrides of QWidget and QgsMapTool.
     "paintEvent",
     "hasHeightForWidth",
+    "minimumSizeHint",
     "canvasMoveEvent",
+    # Qt calls these overrides of an item delegate and a tree.
+    "paint",
+    "drawBranches",
     # WorldMap keeps the layer alive while the render job reads it, because
     # QgsMapSettings keeps only a weak reference.
     "_layer",

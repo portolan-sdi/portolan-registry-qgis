@@ -49,26 +49,17 @@ msgstr ""
 msgid "A table has no geometry column"
 msgstr "Una tabla no tiene columna de geometría"
 
-#. the title of the section that describes the dataset.
-#: portolan_registry_qgis/gui/details.py
-msgid "About"
-msgstr "Acerca de"
-
-#: portolan_registry_qgis/gui/details.py portolan_registry_qgis/gui/loading.py
+#: portolan_registry_qgis/gui/actions.py portolan_registry_qgis/gui/loading.py
 msgid "Add as one layer"
 msgstr "Añadir como una capa"
 
 #: portolan_registry_qgis/gui/details.py
-msgid "Add selected"
-msgstr "Añadir seleccionados"
+msgid "Add or download single files"
+msgstr "Añadir o descargar archivos sueltos"
 
-#: portolan_registry_qgis/gui/details.py
+#: portolan_registry_qgis/gui/actions.py
 msgid "Add the COG files in the area as one raster layer, clipped to the area"
 msgstr "Añadir los archivos COG del área como una capa ráster, recortada al área"
-
-#: portolan_registry_qgis/gui/details.py
-msgid "Add the data to the map, or download it."
-msgstr "Añada los datos al mapa o descárguelos."
 
 #: portolan_registry_qgis/gui/offers.py
 #, python-brace-format
@@ -85,7 +76,7 @@ msgstr "Añadir la capa al proyecto"
 msgid "Add the mosaic?"
 msgstr "¿Añadir el mosaico?"
 
-#: portolan_registry_qgis/gui/details.py
+#: portolan_registry_qgis/gui/actions.py
 msgid "Add the selected files to the map, whole"
 msgstr "Añadir los archivos seleccionados al mapa, completos"
 
@@ -93,7 +84,7 @@ msgstr "Añadir los archivos seleccionados al mapa, completos"
 msgid "Add this collection to Favorites"
 msgstr "Añadir esta colección a Favoritos"
 
-#: portolan_registry_qgis/gui/details.py
+#: portolan_registry_qgis/gui/actions.py
 msgid "Add to map"
 msgstr "Añadir al mapa"
 
@@ -140,30 +131,18 @@ msgstr ""
 "Añade las teselas vectoriales (PMTiles). Solo se leen las teselas en "
 "pantalla."
 
+#. a button that checks every column.
+#: portolan_registry_qgis/gui/sql_tab.py
+msgid "All"
+msgstr "Todas"
+
 #: portolan_registry_qgis/core/loadable.py
 msgid "All features and attributes, for analysis."
 msgstr "Todos los objetos espaciales y atributos, para análisis."
 
-#: portolan_registry_qgis/gui/details.py
-msgid "All files"
-msgstr "Todos los archivos"
-
-#: portolan_registry_qgis/gui/details.py
-#, python-brace-format
-msgid "All files ({count})"
-msgstr "Todos los archivos ({count})"
-
-#: portolan_registry_qgis/core/facts.py
-msgid "All files and metadata in the Portolan browser"
-msgstr "Todos los archivos y metadatos en el navegador de Portolan"
-
 #: portolan_registry_qgis/core/stac.py
 msgid "All partitions"
 msgstr "Todas las particiones"
-
-#: portolan_registry_qgis/gui/catalog_tree.py
-msgid "All publishers"
-msgstr "Todos los publicadores"
 
 #: portolan_registry_qgis/core/loadable.py
 msgid "All rows and columns, as a table with no geometry."
@@ -187,10 +166,15 @@ msgstr ""
 msgid "Any"
 msgstr "Cualquiera"
 
-#: portolan_registry_qgis/gui/details.py
 #: portolan_registry_qgis/qgis_io/provider.py
 msgid "Area of interest"
 msgstr "Área de interés"
+
+#. a button that shows the chosen area, such as "Area: Map view".
+#: portolan_registry_qgis/gui/actions.py
+#, python-brace-format
+msgid "Area: {area}"
+msgstr "Área: {area}"
 
 #: portolan_registry_qgis/qgis_io/provider.py
 msgid "Automatic"
@@ -200,6 +184,18 @@ msgstr "Automático"
 #: portolan_registry_qgis/core/format.py
 msgid "B"
 msgstr "B"
+
+#: portolan_registry_qgis/gui/window.py
+msgid "Back to the datasets of this publisher"
+msgstr "Volver a los conjuntos de datos de este publicador"
+
+#: portolan_registry_qgis/gui/window.py
+msgid "Back to the publishers"
+msgstr "Volver a los publicadores"
+
+#: portolan_registry_qgis/gui/window.py
+msgid "Back to the search results"
+msgstr "Volver a los resultados de la búsqueda"
 
 #: portolan_registry_qgis/plugin.py
 msgid "Browse the Portolan registry"
@@ -229,6 +225,10 @@ msgstr "Crear un mosaico de {name}"
 #, python-brace-format
 msgid "Build the mosaic {name} again"
 msgstr "Crear de nuevo el mosaico {name}"
+
+#: portolan_registry_qgis/gui/registry_list.py
+msgid "Can't reach the registry"
+msgstr "No se puede acceder al registro"
 
 #: portolan_registry_qgis/gui/tasks.py
 msgid "Cancel"
@@ -272,6 +272,10 @@ msgctxt "docs"
 msgid "Changelog"
 msgstr "Registro de cambios"
 
+#: portolan_registry_qgis/gui/registry_list.py
+msgid "Check your connection. The data on your map is not affected."
+msgstr "Compruebe la conexión. Los datos de su mapa no cambian."
+
 #: portolan_registry_qgis/gui/details.py
 msgid "Checking which file holds the geometry…"
 msgstr "Comprobando qué archivo tiene la geometría…"
@@ -281,30 +285,44 @@ msgstr "Comprobando qué archivo tiene la geometría…"
 msgid "Checksum check failed: {error}"
 msgstr "Falló la verificación de la suma de comprobación: {error}"
 
+#. the page that picks the rows and the columns of a load.
+#: portolan_registry_qgis/gui/sql_tab.py
+msgid "Choose"
+msgstr "Elegir"
+
 #: portolan_registry_qgis/gui/scope.py
 msgid "Choose a polygon layer."
 msgstr "Seleccione una capa de polígonos."
 
-#: portolan_registry_qgis/gui/details.py
-msgid "Choose a publisher on the left to see its data here."
-msgstr "Seleccione un publicador a la izquierda para ver sus datos aquí."
-
-#: portolan_registry_qgis/gui/details.py
-msgid "Choose an area of interest above to keep only the items in it."
-msgstr "Elija un área de interés arriba para conservar solo sus ítems."
+#: portolan_registry_qgis/gui/actions.py
+msgid "Choose rows and columns…"
+msgstr "Elegir filas y columnas…"
 
 #: portolan_registry_qgis/gui/sql_tab.py
 msgid "Choose the GeoParquet file to query."
 msgstr "Elija el archivo GeoParquet que quiere consultar."
+
+#: portolan_registry_qgis/gui/sql_tab.py
+msgid "Choose the rows and columns to load."
+msgstr "Elija las filas y columnas que se cargan."
 
 #: portolan_registry_qgis/gui/catalog_tree.py
 #, python-brace-format
 msgid "Choose {title} to add or download these files"
 msgstr "Seleccione {title} para añadir o descargar estos archivos"
 
-#: portolan_registry_qgis/gui/dates.py portolan_registry_qgis/gui/details.py
+#: portolan_registry_qgis/gui/actions.py portolan_registry_qgis/gui/dates.py
+#: portolan_registry_qgis/gui/sql_tab.py
 msgid "Clear"
 msgstr "Borrar"
+
+#: portolan_registry_qgis/gui/registry_list.py
+msgid "Click the star next to a dataset to keep it here."
+msgstr "Haga clic en la estrella junto a un conjunto de datos para guardarlo aquí."
+
+#: portolan_registry_qgis/gui/sql_tab.py
+msgid "Close this window and keep the choice"
+msgstr "Cerrar esta ventana y conservar la elección"
 
 #: portolan_registry_qgis/qgis_io/credit.py
 #: portolan_registry_qgis/qgis_io/provider.py
@@ -324,7 +342,10 @@ msgstr "La búsqueda de colecciones no está disponible: {reason}"
 msgid "Collection search needs DuckDB."
 msgstr "La búsqueda de colecciones necesita DuckDB."
 
-#. the title of the section that lists the columns of a table.
+#: portolan_registry_qgis/gui/widgets.py
+msgid "Collections"
+msgstr "Colecciones"
+
 #: portolan_registry_qgis/gui/details.py portolan_registry_qgis/gui/sql_tab.py
 msgid "Columns"
 msgstr "Columnas"
@@ -371,19 +392,19 @@ msgstr ""
 "Copie un script para la línea de comandos de DuckDB que exporta la misma "
 "capa."
 
-#: portolan_registry_qgis/gui/details.py
+#: portolan_registry_qgis/gui/actions.py
 msgid "Copy an equivalent GDAL command to run outside QGIS."
 msgstr "Copie un comando GDAL equivalente para ejecutarlo fuera de QGIS."
 
-#: portolan_registry_qgis/gui/details.py
+#: portolan_registry_qgis/gui/actions.py
 msgid "Copy as GDAL command"
 msgstr "Copiar como comando GDAL"
 
-#: portolan_registry_qgis/gui/details.py
+#: portolan_registry_qgis/gui/window.py
 msgid "Copy citation"
 msgstr "Copiar cita"
 
-#: portolan_registry_qgis/gui/details.py
+#: portolan_registry_qgis/gui/window.py
 msgid "Copy the publisher, year, title, and link of this dataset as text, to cite it"
 msgstr ""
 "Copia el editor, el año, el título y el enlace de este conjunto de datos "
@@ -489,12 +510,6 @@ msgid "Could not place {name} on the map: {error}"
 msgstr "No se pudo colocar {name} en el mapa: {error}"
 
 #: portolan_registry_qgis/gui/registry_list.py
-msgid "Could not read the Portolan registry. Check the connection, then reload."
-msgstr ""
-"No se pudo leer el registro de Portolan. Compruebe la conexión y vuelva a "
-"cargar."
-
-#: portolan_registry_qgis/gui/registry_list.py
 #: portolan_registry_qgis/qgis_io/blocking.py
 #, python-brace-format
 msgid "Could not read the Portolan registry: {error}"
@@ -585,16 +600,16 @@ msgstr "Términos personalizados"
 msgid "Datasets of the Portolan registry"
 msgstr "Conjuntos de datos del registro de Portolan"
 
+#. A button that opens a choice of years.
+#: portolan_registry_qgis/gui/dates.py
+msgid "Dates"
+msgstr "Fechas"
+
 #. A button that shows the chosen years, such as "Dates: 2020-2024".
 #: portolan_registry_qgis/gui/dates.py
 #, python-brace-format
 msgid "Dates: {range}"
 msgstr "Fechas: {range}"
-
-#. A button that opens a choice of years.
-#: portolan_registry_qgis/gui/dates.py
-msgid "Dates…"
-msgstr "Fechas…"
 
 #. A catalog label. The publisher asked to deprecate the catalog.
 #: portolan_registry_qgis/core/registry.py portolan_registry_qgis/gui/widgets.py
@@ -605,10 +620,6 @@ msgstr "Obsoleto"
 #, python-brace-format
 msgid "Deprecated since {date}"
 msgstr "Obsoleto desde el {date}"
-
-#: portolan_registry_qgis/gui/details.py
-msgid "Details"
-msgstr "Detalles"
 
 #: mkdocs.yml
 msgctxt "docs"
@@ -631,9 +642,9 @@ msgstr ""
 "El anidamiento de directorios es más profundo de lo que permite la "
 "especificación"
 
-#: portolan_registry_qgis/core/facts.py
-msgid "Documentation"
-msgstr "Documentación"
+#: portolan_registry_qgis/gui/sql_tab.py
+msgid "Done"
+msgstr "Listo"
 
 #: portolan_registry_qgis/gui/browser.py
 #, python-brace-format
@@ -677,11 +688,7 @@ msgstr "La descarga en {folder} terminó: {summary}."
 msgid "Download now?"
 msgstr "¿Descargar ahora?"
 
-#: portolan_registry_qgis/gui/details.py
-msgid "Download selected…"
-msgstr "Descargar seleccionados…"
-
-#: portolan_registry_qgis/gui/details.py
+#: portolan_registry_qgis/gui/actions.py
 #, python-brace-format
 msgid "Download the files of {title} in the area"
 msgstr "Descargar los archivos de {title} en el área"
@@ -716,7 +723,7 @@ msgstr ""
 "Una segunda ejecución en la misma carpeta omite los archivos completos."
 
 #. a button that asks where to download the files.
-#: portolan_registry_qgis/gui/details.py
+#: portolan_registry_qgis/gui/actions.py
 msgid "Download…"
 msgstr "Descargar…"
 
@@ -733,8 +740,22 @@ msgid "Draw an area on the map first."
 msgstr "Dibuje primero un área en el mapa."
 
 #: portolan_registry_qgis/gui/scope.py
-msgid "Draw an area…"
-msgstr "Dibujar un área…"
+msgid "Draw an area. A right click or a double click ends it."
+msgstr "Dibuje un área. Un clic derecho o un doble clic la termina."
+
+#: portolan_registry_qgis/gui/scope.py
+msgid "Draw on the map"
+msgstr "Dibujar en el mapa"
+
+#. the label of the area while the user draws it on the map.
+#: portolan_registry_qgis/gui/scope.py
+msgid "Drawing…"
+msgstr "Dibujando…"
+
+#. the label of an area that the user drew on the map.
+#: portolan_registry_qgis/gui/scope.py
+msgid "Drawn"
+msgstr "Dibujada"
 
 #: portolan_registry_qgis/gui/loading.py
 #: portolan_registry_qgis/qgis_io/blocking.py
@@ -754,10 +775,22 @@ msgstr ""
 "DuckDB {version} es demasiado antiguo. GeoParquet necesita {minimum} o "
 "posterior."
 
+#: portolan_registry_qgis/gui/actions.py
+msgid "Every feature, for analysis"
+msgstr "Todos los objetos, para analizar"
+
+#: portolan_registry_qgis/gui/actions.py
+msgid "Every row, with no geometry"
+msgstr "Todas las filas, sin geometría"
+
 #. A scope choice. Add or download the whole dataset.
 #: portolan_registry_qgis/gui/scope.py
 msgid "Everything"
 msgstr "Todo"
+
+#: portolan_registry_qgis/gui/actions.py
+msgid "Fast. Draws in the publisher's style"
+msgstr "Rápido. Dibuja con el estilo del publicador"
 
 #: portolan_registry_qgis/core/loadable.py
 msgid "Fast. Draws with the publisher's style."
@@ -777,6 +810,10 @@ msgstr "Archivo"
 #, python-brace-format
 msgid "File: {title} ({format})"
 msgstr "Archivo: {title} ({format})"
+
+#: portolan_registry_qgis/gui/details.py
+msgid "Files"
+msgstr "Archivos"
 
 #: portolan_registry_qgis/qgis_io/provider.py
 msgid "Files already present"
@@ -821,13 +858,8 @@ msgid "Finding the files of {title} in the area…"
 msgstr "Buscando los archivos de {title} en el área…"
 
 #: portolan_registry_qgis/gui/details.py
-#, python-brace-format
-msgid "Finding the items in {area}…"
-msgstr "Buscando los ítems en {area}…"
-
-#: portolan_registry_qgis/gui/details.py
-msgid "Finding the items…"
-msgstr "Buscando los ítems…"
+msgid "Finding the files…"
+msgstr "Buscando los archivos…"
 
 #: portolan_registry_qgis/gui/scope.py
 msgid "Finish the area on the map first."
@@ -848,18 +880,19 @@ msgstr "Carpeta"
 msgid "For a quick look, use View on map instead."
 msgstr "Para un vistazo rápido, use Ver en el mapa."
 
+#. {action} is the label of another menu entry, such as "View on map".
+#: portolan_registry_qgis/gui/actions.py
+#, python-brace-format
+msgid "For {action}"
+msgstr "Para {action}"
+
 #: portolan_registry_qgis/qgis_io/provider.py
 msgid "Format"
 msgstr "Formato"
 
-#. The first year of a range of years.
-#: portolan_registry_qgis/gui/dates.py
-msgid "From"
-msgstr "Desde"
-
 #: portolan_registry_qgis/gui/scope.py
-msgid "From a layer…"
-msgstr "Desde una capa…"
+msgid "From a layer"
+msgstr "Desde una capa"
 
 #. The symbol for gigabytes in a file size. French writes "Go", for gigaoctet.
 #: portolan_registry_qgis/core/format.py
@@ -886,14 +919,6 @@ msgstr "GDAL no pudo abrir {url}: {reason}"
 msgid "GDAL gave no reason"
 msgstr "GDAL no dio ningún motivo"
 
-#: portolan_registry_qgis/gui/details.py
-msgid ""
-"GeoParquet loads, mosaics, and downloads read only the data in this area. A "
-"mosaic shows only the pixels inside it."
-msgstr ""
-"Las cargas de GeoParquet, los mosaicos y las descargas leen solo los datos "
-"de esta área. Un mosaico muestra solo los píxeles dentro de ella."
-
 #: portolan_registry_qgis/qgis_io/blocking.py
 #, python-brace-format
 msgid ""
@@ -912,6 +937,11 @@ msgstr "GeoParquet necesita DuckDB {minimum} o posterior, y no está instalado."
 msgid "Give the URL of a collection."
 msgstr "Indique la URL de una colección."
 
+#. the label of the row that links to the publisher's documentation.
+#: portolan_registry_qgis/core/facts.py
+msgid "Guide"
+msgstr "Guía"
+
 #: portolan_registry_qgis/core/download.py
 #, python-brace-format
 msgid "HTTPS cannot list the files of {glob}"
@@ -926,9 +956,22 @@ msgstr "Inicio"
 msgid "How to install it"
 msgstr "Cómo instalarlo"
 
+#. a button that keeps only the data that overlaps the map.
 #: portolan_registry_qgis/gui/registry_list.py
-msgid "In map extent"
-msgstr "En la extensión del mapa"
+msgid "In map view"
+msgstr "En la vista del mapa"
+
+#: portolan_registry_qgis/gui/dates.py
+msgid "Include data without dates"
+msgstr "Incluir los datos sin fecha"
+
+#: portolan_registry_qgis/gui/sql_tab.py
+msgid "Include every column"
+msgstr "Incluir todas las columnas"
+
+#: portolan_registry_qgis/gui/sql_tab.py
+msgid "Include no column but the geometry"
+msgstr "Incluir solo la geometría"
 
 #: mkdocs.yml
 msgctxt "docs"
@@ -939,9 +982,9 @@ msgstr "Instalación"
 msgid "Install it from a terminal with the Python that QGIS uses:"
 msgstr "Instálelo desde una terminal con el Python que usa QGIS:"
 
-#: portolan_registry_qgis/gui/details.py
-msgid "Item dates"
-msgstr "Fechas de los ítems"
+#: portolan_registry_qgis/gui/actions.py
+msgid "Joins the files in the area into one layer"
+msgstr "Une los archivos del área en una sola capa"
 
 #. The symbol for kilobytes in a file size. French writes "ko", for kilooctet.
 #: portolan_registry_qgis/core/format.py
@@ -951,10 +994,6 @@ msgstr "KB"
 #: portolan_registry_qgis/gui/sql_prompt.py
 msgid "Keep empty layer"
 msgstr "Mantener la capa vacía"
-
-#: portolan_registry_qgis/gui/dates.py
-msgid "Keep undated data"
-msgstr "Conservar los datos sin fecha"
 
 #: portolan_registry_qgis/plugin.py
 #, python-brace-format
@@ -966,9 +1005,22 @@ msgstr "{name} quedó vacía. Su SQL del proyecto no se ejecutó."
 msgid "Layers: {layers}"
 msgstr "Capas: {layers}"
 
-#: portolan_registry_qgis/core/facts.py portolan_registry_qgis/qgis_io/credit.py
+#: portolan_registry_qgis/core/facts.py portolan_registry_qgis/gui/details.py
+#: portolan_registry_qgis/qgis_io/credit.py
 msgid "License"
 msgstr "Licencia"
+
+#: portolan_registry_qgis/gui/registry_list.py
+msgid "List every publisher in the registry"
+msgstr "Mostrar todos los publicadores del registro"
+
+#: portolan_registry_qgis/gui/registry_list.py
+msgid "List the datasets that you opened last"
+msgstr "Mostrar los últimos conjuntos de datos que abrió"
+
+#: portolan_registry_qgis/gui/registry_list.py
+msgid "List the datasets that you starred"
+msgstr "Mostrar los conjuntos de datos que marcó con una estrella"
 
 #: portolan_registry_qgis/gui/loading.py
 #, python-brace-format
@@ -1035,14 +1087,21 @@ msgstr ""
 "en el Python de QGIS; el complemento muestra el comando de instalación "
 "cuando falta."
 
-#. the tab with the area of interest and the buttons that add the data.
-#: portolan_registry_qgis/gui/details.py
-msgid "Load"
-msgstr "Cargar"
-
 #: portolan_registry_qgis/gui/loading.py
 msgid "Load GeoParquet"
 msgstr "Cargar GeoParquet"
+
+#: portolan_registry_qgis/gui/actions.py
+msgid ""
+"Load and download only the data in an area. View on map shows the whole "
+"dataset."
+msgstr ""
+"Cargar y descargar solo los datos de un área. Ver en el mapa muestra el "
+"conjunto de datos completo."
+
+#: portolan_registry_qgis/gui/actions.py
+msgid "Load and download only the data in this area."
+msgstr "Cargar y descargar solo los datos de esta área."
 
 #: portolan_registry_qgis/qgis_io/provider.py
 msgid "Load collection"
@@ -1053,8 +1112,16 @@ msgid "Load data"
 msgstr "Cargar datos"
 
 #: portolan_registry_qgis/gui/details.py
+msgid "Load data in area"
+msgstr "Cargar datos del área"
+
+#: portolan_registry_qgis/gui/actions.py portolan_registry_qgis/gui/details.py
 msgid "Load full data"
 msgstr "Cargar datos completos"
+
+#: portolan_registry_qgis/gui/actions.py
+msgid "Load only some rows and columns, look at them first, or write your own SQL"
+msgstr "Cargar solo algunas filas y columnas, verlas antes o escribir su propio SQL"
 
 #: portolan_registry_qgis/gui/details.py
 msgid "Load table"
@@ -1137,14 +1204,27 @@ msgstr "Carga {columns}."
 msgid "MB"
 msgstr "MB"
 
-#: portolan_registry_qgis/gui/scope.py
-msgid "Map extent"
-msgstr "Extensión del mapa"
-
-#. the label of the row that links to more about the dataset.
+#. the label of the row that counts the styles of the vector tiles.
 #: portolan_registry_qgis/core/facts.py
+msgid "Map styles"
+msgstr "Estilos de mapa"
+
+#: portolan_registry_qgis/gui/scope.py
+msgid "Map view"
+msgstr "Vista del mapa"
+
+#. a link that shows the rest of a text.
+#: portolan_registry_qgis/gui/details.py portolan_registry_qgis/gui/window.py
 msgid "More"
 msgstr "Más"
+
+#: portolan_registry_qgis/gui/actions.py
+msgid "More ways to use this data"
+msgstr "Más formas de usar estos datos"
+
+#: portolan_registry_qgis/gui/details.py
+msgid "Newest first"
+msgstr "Los más recientes primero"
 
 #: portolan_registry_qgis/gui/window.py
 #, python-brace-format
@@ -1154,6 +1234,10 @@ msgstr "Ningún COG de {title} está en el área elegida."
 #: portolan_registry_qgis/gui/registry_list.py
 msgid "No collection matches these filters."
 msgstr "Ninguna colección coincide con estos filtros."
+
+#: portolan_registry_qgis/gui/registry_list.py
+msgid "No favorites yet"
+msgstr "Aún no hay favoritos"
 
 #: portolan_registry_qgis/gui/loading.py
 #: portolan_registry_qgis/qgis_io/blocking.py
@@ -1185,8 +1269,16 @@ msgid "No item of {title} in the chosen area has a GeoParquet file."
 msgstr "Ningún ítem de {title} en el área elegida tiene un archivo GeoParquet."
 
 #: portolan_registry_qgis/gui/registry_list.py
+msgid "No matches"
+msgstr "Sin resultados"
+
+#: portolan_registry_qgis/gui/registry_list.py
 msgid "No publisher matches these filters."
 msgstr "Ningún publicador coincide con estos filtros."
+
+#: portolan_registry_qgis/gui/registry_list.py
+msgid "No recent datasets"
+msgstr "No hay conjuntos de datos recientes"
 
 #: portolan_registry_qgis/gui/sql_tab.py
 msgid "No row matches in the area of interest."
@@ -1196,6 +1288,11 @@ msgstr "Ninguna fila coincide en el área de interés."
 #, python-brace-format
 msgid "No style in {title} draws {url}."
 msgstr "Ningún estilo de {title} dibuja {url}."
+
+#. a button that clears every column.
+#: portolan_registry_qgis/gui/sql_tab.py
+msgid "None"
+msgstr "Ninguna"
 
 #: portolan_registry_qgis/core/style.py
 msgid "Not a MapLibre GL style (version 8)"
@@ -1216,12 +1313,14 @@ msgid "Not a STAC catalog, collection, or item (type is {kind})"
 msgstr "No es un catálogo, una colección ni un ítem STAC (el tipo es {kind})"
 
 #: portolan_registry_qgis/gui/details.py
-msgid "Only items in the area of interest"
-msgstr "Solo los ítems del área de interés"
+msgid "Only files in the area"
+msgstr "Solo los archivos del área"
 
-#: portolan_registry_qgis/gui/window.py
-msgid "Open data registry"
-msgstr "Registro de datos abiertos"
+#. {area} is an area in a sentence, such as "the map view".
+#: portolan_registry_qgis/gui/details.py
+#, python-brace-format
+msgid "Only files in {area}"
+msgstr "Solo los archivos de {area}"
 
 #. {arrow} is an arrow that marks a link that leaves QGIS.
 #: portolan_registry_qgis/gui/widgets.py
@@ -1250,6 +1349,10 @@ msgid "Opening {n} COG for the mosaic…"
 msgid_plural "Opening {n} COGs for the mosaic…"
 msgstr[0] "Abriendo {n} COG para el mosaico…"
 msgstr[1] "Abriendo {n} COG para el mosaico…"
+
+#: portolan_registry_qgis/gui/details.py
+msgid "Overview"
+msgstr "Resumen"
 
 #. The symbol for petabytes in a file size. French writes "Po", for pétaoctet.
 #: portolan_registry_qgis/core/format.py
@@ -1285,9 +1388,10 @@ msgstr "Previsualizar {name} con DuckDB"
 msgid "Proprietary"
 msgstr "Propietaria"
 
-#: portolan_registry_qgis/core/facts.py
-msgid "Publisher"
-msgstr "Publicador"
+#: portolan_registry_qgis/gui/registry_list.py
+#: portolan_registry_qgis/gui/window.py
+msgid "Publishers"
+msgstr "Publicadores"
 
 #: portolan_registry_qgis/gui/loading.py
 #: portolan_registry_qgis/qgis_io/blocking.py
@@ -1398,9 +1502,21 @@ msgstr ""
 "QGIS se ejecuta en un Flatpak, así que instale DuckDB en su carpeta de "
 "usuario desde una terminal:"
 
+#: portolan_registry_qgis/gui/actions.py
+msgid "Quick preview zoomed out, full detail zoomed in"
+msgstr "Vista previa rápida al alejar, todo el detalle al acercar"
+
 #: portolan_registry_qgis/qgis_io/provider.py
 msgid "Raster (COG)"
 msgstr "Ráster (COG)"
+
+#: portolan_registry_qgis/gui/scope.py
+msgid "Read only the data in the map view. It follows the map."
+msgstr "Leer solo los datos de la vista del mapa. Sigue el mapa."
+
+#: portolan_registry_qgis/gui/scope.py
+msgid "Read only the data inside the polygons of a layer"
+msgstr "Leer solo los datos dentro de los polígonos de una capa"
 
 #: portolan_registry_qgis/gui/registry_list.py
 msgid "Read the Portolan registry"
@@ -1424,6 +1540,10 @@ msgstr "Se leyeron los primeros {n} documentos de {start} y se omitió el resto.
 #: portolan_registry_qgis/gui/window.py
 msgid "Read the registry again"
 msgstr "Volver a leer el registro"
+
+#: portolan_registry_qgis/gui/scope.py
+msgid "Read the whole dataset"
+msgstr "Leer el conjunto de datos completo"
 
 #. a task in the QGIS task manager that reads the entry of a dataset.
 #: portolan_registry_qgis/gui/browser.py
@@ -1484,7 +1604,11 @@ msgstr "Lee el archivo GeoParquet de cada ítem del área."
 msgid "Recent"
 msgstr "Recientes"
 
-#: portolan_registry_qgis/gui/details.py
+#: portolan_registry_qgis/gui/window.py
+msgid "Refresh the registry"
+msgstr "Actualizar el registro"
+
+#: portolan_registry_qgis/gui/actions.py portolan_registry_qgis/gui/sql_tab.py
 msgid "Remove all row and column selections."
 msgstr "Quite todas las selecciones de filas y columnas."
 
@@ -1516,14 +1640,14 @@ msgid "Replaced by {title}"
 msgstr "Sustituido por {title}"
 
 #: portolan_registry_qgis/gui/report.py
-msgid "Report a bug"
-msgstr "Informar de un error"
+msgid "Report a plugin bug"
+msgstr "Informar de un error del complemento"
 
 #. {arrow} is an arrow that marks a link that leaves QGIS.
-#: portolan_registry_qgis/gui/details.py
+#: portolan_registry_qgis/gui/window.py
 #, python-brace-format
-msgid "Report a problem {arrow}"
-msgstr "Informar de un problema {arrow}"
+msgid "Report a problem with this data {arrow}"
+msgstr "Informar de un problema con estos datos {arrow}"
 
 #. A link that reads the collection index again.
 #: portolan_registry_qgis/gui/registry_list.py
@@ -1539,6 +1663,11 @@ msgstr "Roles: {roles}"
 msgid "Rows"
 msgstr "Filas"
 
+#: portolan_registry_qgis/gui/sql_tab.py
+#, python-brace-format
+msgid "Rows and columns of {title}"
+msgstr "Filas y columnas de {title}"
+
 #: portolan_registry_qgis/gui/sql_prompt.py
 msgid "Run SQL"
 msgstr "Ejecutar SQL"
@@ -1547,21 +1676,46 @@ msgstr "Ejecutar SQL"
 msgid "Run SQL from this project?"
 msgstr "¿Ejecutar el SQL de este proyecto?"
 
-#: portolan_registry_qgis/gui/details.py
+#: portolan_registry_qgis/gui/sql_tab.py
 msgid "SQL"
 msgstr "SQL"
+
+#: portolan_registry_qgis/gui/actions.py
+msgid "Save the files to a folder"
+msgstr "Guardar los archivos en una carpeta"
+
+#: portolan_registry_qgis/gui/actions.py
+msgid "Save the selected files to a folder, whole"
+msgstr "Guardar en una carpeta los archivos seleccionados, completos"
 
 #: portolan_registry_qgis/gui/registry_list.py
 msgid "Search collections and publishers"
 msgstr "Buscar colecciones y publicadores"
 
+#. a button that removes the filter on the map view.
+#: portolan_registry_qgis/gui/registry_list.py
+msgid "Search everywhere"
+msgstr "Buscar en todas partes"
+
 #: portolan_registry_qgis/gui/registry_list.py
 msgid "Search publishers"
 msgstr "Buscar publicadores"
 
-#: portolan_registry_qgis/gui/details.py
+#: portolan_registry_qgis/gui/window.py
+msgid "Search results"
+msgstr "Resultados de la búsqueda"
+
+#: portolan_registry_qgis/gui/window.py
 msgid "See every file and all metadata of this dataset"
 msgstr "Ver todos los archivos y metadatos de este conjunto de datos"
+
+#: portolan_registry_qgis/gui/details.py
+msgid "See what each column holds"
+msgstr "Ver qué contiene cada columna"
+
+#: portolan_registry_qgis/gui/details.py
+msgid "See what this dataset is"
+msgstr "Ver de qué trata este conjunto de datos"
 
 #: portolan_registry_qgis/gui/sql_tab.py
 msgid "Select columns to include. Geometry is always included."
@@ -1580,10 +1734,6 @@ msgstr "Seleccione uno o más objetos espaciales en {layer}."
 msgid "Selected features only"
 msgstr "Solo objetos espaciales seleccionados"
 
-#: portolan_registry_qgis/gui/details.py
-msgid "Show all"
-msgstr "Mostrar todos"
-
 #: portolan_registry_qgis/gui/dates.py
 msgid "Show data from every year"
 msgstr "Mostrar datos de todos los años"
@@ -1595,10 +1745,10 @@ msgstr "Mostrar el detalle completo aquí"
 #: portolan_registry_qgis/gui/dates.py
 msgid ""
 "Show only data from these years. Data that gives no dates stays, unless you "
-"clear Keep undated data."
+"clear Include data without dates."
 msgstr ""
-"Mostrar solo los datos de estos años. Los datos sin fechas se quedan, salvo "
-"que desmarque Conservar los datos sin fecha."
+"Mostrar solo los datos de estos años. Los datos sin fecha se conservan, "
+"salvo que desmarque Incluir los datos sin fecha."
 
 #: portolan_registry_qgis/gui/registry_list.py
 msgid "Show only data that overlaps the map"
@@ -1606,16 +1756,16 @@ msgstr "Mostrar solo los datos que se superponen con el mapa"
 
 #: portolan_registry_qgis/gui/details.py
 #, python-brace-format
-msgid "Show only the items whose extent overlaps {area}."
-msgstr "Mostrar solo los ítems cuya extensión se superpone con {area}."
-
-#: portolan_registry_qgis/gui/registry_list.py
-msgid "Show or hide these collections"
-msgstr "Mostrar u ocultar estas colecciones"
+msgid "Show only the files whose extent overlaps {area}."
+msgstr "Mostrar solo los archivos cuya extensión se superpone con {area}."
 
 #: portolan_registry_qgis/gui/widgets.py
 msgid "Show the publisher's details"
 msgstr "Mostrar los detalles del publicador"
+
+#: portolan_registry_qgis/gui/details.py
+msgid "Show the whole description"
+msgstr "Mostrar la descripción completa"
 
 #: portolan_registry_qgis/gui/widgets.py
 #, python-brace-format
@@ -1624,26 +1774,12 @@ msgstr "Mostrar {shown} más de {total}"
 
 #: portolan_registry_qgis/gui/widgets.py
 #, python-brace-format
-msgid "Show {shown} more of {total} collection"
-msgid_plural "Show {shown} more of {total} collections"
-msgstr[0] "Mostrar {shown} más de {total} colección"
-msgstr[1] "Mostrar {shown} más de {total} colecciones"
-
-#: portolan_registry_qgis/gui/widgets.py
-#, python-brace-format
 msgid "Show {shown} more of {total} item"
 msgid_plural "Show {shown} more of {total} items"
 msgstr[0] "Mostrar {shown} más de {total} ítem"
 msgstr[1] "Mostrar {shown} más de {total} ítems"
 
-#: portolan_registry_qgis/gui/widgets.py
-#, python-brace-format
-msgid "Show {shown} more of {total} publisher"
-msgid_plural "Show {shown} more of {total} publishers"
-msgstr[0] "Mostrar {shown} más de {total} publicador"
-msgstr[1] "Mostrar {shown} más de {total} publicadores"
-
-#: portolan_registry_qgis/core/facts.py
+#: portolan_registry_qgis/core/facts.py portolan_registry_qgis/gui/widgets.py
 msgid "Size"
 msgstr "Tamaño"
 
@@ -1656,6 +1792,10 @@ msgstr "Fuente"
 #: portolan_registry_qgis/gui/widgets.py
 msgid "Stale"
 msgstr "Desactualizado"
+
+#: portolan_registry_qgis/gui/tasks.py
+msgid "Stop this task"
+msgstr "Detener esta tarea"
 
 #: portolan_registry_qgis/gui/loading.py
 #, python-brace-format
@@ -1700,7 +1840,7 @@ msgstr "TB"
 msgid "Tell the plugin maintainers about a fault, on GitHub"
 msgstr "Informe a los mantenedores del complemento de un fallo, en GitHub"
 
-#: portolan_registry_qgis/gui/details.py
+#: portolan_registry_qgis/gui/window.py
 msgid "Tell the publisher about wrong or broken data in this dataset, on GitHub"
 msgstr ""
 "Informe al editor de datos erróneos o dañados en este conjunto de datos, en "
@@ -1751,12 +1891,11 @@ msgstr "El área de interés no limita {format}. QGIS lee el archivo donde está
 msgid ""
 "The catalog splits this data into many files at {glob}. QGIS cannot list "
 "files over HTTPS, and the catalog gives no s3:// or gs:// address and no "
-"items. Add single files from All files instead."
+"items. Add single files from Files instead."
 msgstr ""
 "El catálogo divide estos datos en muchos archivos en {glob}. QGIS no puede "
-"listar archivos por HTTPS, y el catálogo no da ninguna dirección s3:// o "
-"gs:// ni ningún ítem. En su lugar, añada archivos sueltos desde Todos los "
-"archivos."
+"listar archivos por HTTPS, y el catálogo no da una dirección s3:// o gs:// "
+"ni ítems. Añada archivos sueltos desde Archivos."
 
 #: portolan_registry_qgis/qgis_io/mosaic.py
 msgid "The clip is not WKT"
@@ -1772,6 +1911,10 @@ msgstr ""
 #: portolan_registry_qgis/gui/details.py
 msgid "The columns that the publisher lists for this data"
 msgstr "Las columnas que el publicador indica para estos datos"
+
+#: portolan_registry_qgis/gui/registry_list.py
+msgid "The datasets that you open show here."
+msgstr "Aquí se muestran los conjuntos de datos que abre."
 
 #: portolan_registry_qgis/core/mirror.py
 msgid "The file has no bbox or assets column"
@@ -1789,6 +1932,14 @@ msgstr "El archivo no tiene columnas"
 #: portolan_registry_qgis/core/geoparquet.py
 msgid "The file has no geometry column that its metadata names"
 msgstr "El archivo no tiene la columna de geometría que nombran sus metadatos"
+
+#: portolan_registry_qgis/gui/actions.py
+msgid ""
+"The file list, Add as one layer, and downloads keep only the files from "
+"these years. Collection search uses the same years."
+msgstr ""
+"La lista de archivos, Añadir como una capa y las descargas conservan solo "
+"los archivos de estos años. La búsqueda de colecciones usa los mismos años."
 
 #: portolan_registry_qgis/core/loadable.py
 #, python-brace-format
@@ -1822,17 +1973,13 @@ msgstr "El filtro está vacío"
 msgid "The first year to show"
 msgstr "El primer año que se muestra"
 
-#: portolan_registry_qgis/gui/details.py
-msgid ""
-"The item list, Add as one layer, and downloads keep only the items from "
-"these years. Collection search uses the same years."
-msgstr ""
-"La lista de ítems, Añadir como una capa y las descargas conservan solo los "
-"ítems de estos años. La búsqueda de colecciones usa los mismos años."
-
 #: portolan_registry_qgis/gui/dates.py
 msgid "The last year to show"
 msgstr "El último año que se muestra"
+
+#: portolan_registry_qgis/gui/scope.py
+msgid "The layer whose polygons give the area"
+msgstr "La capa cuyos polígonos dan el área"
 
 #: portolan_registry_qgis/gui/sql_prompt.py
 #, python-brace-format
@@ -1892,34 +2039,23 @@ msgstr[1] ""
 "El complemento se detuvo después de {n} documentos. La colección puede tener"
 " más ítems."
 
-#: portolan_registry_qgis/gui/details.py
+#: portolan_registry_qgis/gui/viewer.py
+#, python-brace-format
 msgid ""
-"The preview is one small file for the whole dataset. It loads fast, but it "
-"looks blurry up close. Full detail reads only the files in the area on "
-"screen."
+"The preview of {title} does not cover the chosen dates. View on map adds "
+"full detail for the area on screen."
 msgstr ""
-"La vista previa es un solo archivo pequeño para todo el conjunto de datos. "
-"Carga rápido, pero se ve borrosa de cerca. El detalle completo lee solo los "
-"archivos del área en pantalla."
+"La vista previa de {title} no cubre las fechas elegidas. Ver en el mapa "
+"añade todo el detalle del área en pantalla."
 
 #: portolan_registry_qgis/gui/viewer.py
 #, python-brace-format
 msgid ""
-"The preview of {title} does not cover the Item dates. View on map adds full "
-"detail for the area on screen."
+"The preview of {title} does not cover the chosen dates. Zoom in on the data,"
+" then use View on map again for full detail."
 msgstr ""
-"La vista previa de {title} no cubre las Fechas de los ítems. Ver en el mapa "
-"añade el detalle completo del área en pantalla."
-
-#: portolan_registry_qgis/gui/viewer.py
-#, python-brace-format
-msgid ""
-"The preview of {title} does not cover the Item dates. Zoom in on the data, "
-"then use View on map again for full detail."
-msgstr ""
-"La vista previa de {title} no cubre las Fechas de los ítems. Amplíe el mapa "
-"sobre los datos y luego use Ver en el mapa de nuevo para el detalle "
-"completo."
+"La vista previa de {title} no cubre las fechas elegidas. Acérquese a los "
+"datos y use otra vez Ver en el mapa para ver todo el detalle."
 
 #: portolan_registry_qgis/gui/offers.py
 #, python-brace-format
@@ -1937,29 +2073,14 @@ msgstr ""
 "sin sus ediciones. Para conservar las ediciones, exporte la capa con Guardar"
 " objetos espaciales como."
 
-#: portolan_registry_qgis/gui/details.py
-#, python-brace-format
-msgid ""
-"The publisher made {n} style for these vector tiles. After you add the "
-"tiles, switch styles from the layer's Styles menu."
-msgid_plural ""
-"The publisher made {n} styles for these vector tiles. After you add the "
-"tiles, switch styles from the layer's Styles menu."
-msgstr[0] ""
-"El publicador creó {n} estilo para estas teselas vectoriales. Después de "
-"añadir las teselas, cambie de estilo desde el menú Estilos de la capa."
-msgstr[1] ""
-"El publicador creó {n} estilos para estas teselas vectoriales. Después de "
-"añadir las teselas, cambie de estilo desde el menú Estilos de la capa."
-
 #: portolan_registry_qgis/qgis_io/index.py
 msgid "The read returned nothing"
 msgstr "La lectura no devolvió nada"
 
 #: portolan_registry_qgis/gui/sql_tab.py
-msgid "The search for the files stopped. Open this tab again to repeat it."
+msgid "The search for the files stopped. Open this window again to repeat it."
 msgstr ""
-"La búsqueda de los archivos se detuvo. Abra de nuevo esta pestaña para "
+"La búsqueda de los archivos se detuvo. Abra otra vez esta ventana para "
 "repetirla."
 
 #: portolan_registry_qgis/gui/loading.py
@@ -1969,12 +2090,6 @@ msgstr "Después reinicie QGIS."
 #: portolan_registry_qgis/qgis_io/downloader.py
 msgid "This QGIS has no file downloader"
 msgstr "Este QGIS no tiene descargador de archivos"
-
-#: portolan_registry_qgis/core/loadable.py
-msgid "This entry has no files of its own. Choose a dataset in the tree."
-msgstr ""
-"Esta entrada no tiene archivos propios. Seleccione un conjunto de datos en "
-"el árbol."
 
 #: portolan_registry_qgis/core/loadable.py
 msgid "This entry lists no files QGIS can open."
@@ -1987,36 +2102,18 @@ msgid_plural "This level lists {n} more"
 msgstr[0] "Este nivel lista {n} más"
 msgstr[1] "Este nivel lista {n} más"
 
-#. The last year of a range of years.
-#: portolan_registry_qgis/gui/dates.py
-msgid "To"
-msgstr "Hasta"
-
-#: portolan_registry_qgis/core/loadable.py
-msgid ""
-"To add every file in the area as one layer, use Add as one layer above. "
-"Select files here to add or download them whole."
-msgstr ""
-"Para añadir todos los archivos del área como una capa, use Añadir como una "
-"capa arriba. Seleccione archivos aquí para añadirlos o descargarlos "
-"completos."
-
 #: portolan_registry_qgis/gui/loading.py
 msgid "To add fewer files, draw a smaller area."
 msgstr "Para añadir menos archivos, dibuje un área más pequeña."
-
-#: portolan_registry_qgis/core/loadable.py
-msgid ""
-"To add the files of every item in the area as one layer, use Add as one "
-"layer above. Or choose a dataset in the tree."
-msgstr ""
-"Para añadir los archivos de todos los ítems del área como una capa, use "
-"Añadir como una capa arriba. O seleccione un conjunto de datos en el árbol."
 
 #. A PMTiles directory is the index that locates the tiles.
 #: portolan_registry_qgis/core/pmtiles.py
 msgid "Truncated directory"
 msgstr "Directorio truncado"
+
+#: portolan_registry_qgis/gui/registry_list.py
+msgid "Try again"
+msgstr "Reintentar"
 
 #. A catalog status. The registry gives no status.
 #: portolan_registry_qgis/gui/widgets.py
@@ -2027,6 +2124,10 @@ msgstr "Desconocido"
 msgctxt "docs"
 msgid "Use"
 msgstr "Uso"
+
+#: portolan_registry_qgis/gui/scope.py
+msgid "Use only the features that are selected in the layer"
+msgstr "Usar solo los objetos seleccionados en la capa"
 
 #: portolan_registry_qgis/core/format.py
 msgid "Various"
@@ -2051,11 +2152,11 @@ msgstr "Verificar {path}"
 msgid "Verifying {path}"
 msgstr "Verificando {path}"
 
-#: portolan_registry_qgis/gui/details.py
+#: portolan_registry_qgis/gui/actions.py
 msgid "View on map"
 msgstr "Ver en el mapa"
 
-#: portolan_registry_qgis/gui/details.py portolan_registry_qgis/gui/sql_tab.py
+#: portolan_registry_qgis/gui/sql_tab.py
 msgid "View the DuckDB query used to load the layer."
 msgstr "Vea la consulta de DuckDB que carga la capa."
 
@@ -2099,23 +2200,17 @@ msgid_plural "Wrote {n} features of {name} to {path}."
 msgstr[0] "Se escribió {n} objeto espacial de {name} en {path}."
 msgstr[1] "Se escribieron {n} objetos espaciales de {name} en {path}."
 
-#: portolan_registry_qgis/gui/details.py
+#: portolan_registry_qgis/gui/sql_tab.py
+msgid "Your SQL replaces the rows, the columns, and the area."
+msgstr "Su SQL sustituye las filas, las columnas y el área."
+
+#: portolan_registry_qgis/gui/window.py
 msgid "Zoom the map to the extent of this dataset"
 msgstr "Hacer zoom del mapa a la extensión de este conjunto de datos"
 
-#. a button that zooms the map to the dataset's extent.
-#: portolan_registry_qgis/gui/details.py
-msgid "Zoom to"
-msgstr "Zoom a"
-
-#: portolan_registry_qgis/gui/details.py
-msgid ""
-"Zoomed out, View on map shows a quick preview of the whole dataset. Zoomed "
-"in, it shows full detail for the area on screen."
-msgstr ""
-"Con el mapa alejado, Ver en el mapa muestra una vista previa rápida de todo "
-"el conjunto de datos. Con el mapa ampliado, muestra el detalle completo del "
-"área en pantalla."
+#: portolan_registry_qgis/gui/window.py
+msgid "Zoom to this dataset"
+msgstr "Acercar a este conjunto de datos"
 
 #: portolan_registry_qgis/core/progress.py
 #, python-brace-format
@@ -2149,19 +2244,15 @@ msgstr "da {n} archivos de banda, y las otras fuentes dan {width}"
 msgid "the catalog lists no items"
 msgstr "el catálogo no lista ningún ítem"
 
-#: portolan_registry_qgis/gui/details.py
-msgid "the chosen dates"
-msgstr "las fechas elegidas"
-
 #. the area of interest in a sentence, as in "12 items in the drawn area".
 #: portolan_registry_qgis/gui/scope.py
 msgid "the drawn area"
 msgstr "el área dibujada"
 
-#. the area of interest in a sentence, as in "12 items in the map extent".
-#: portolan_registry_qgis/gui/scope.py
-msgid "the map extent"
-msgstr "la extensión del mapa"
+#. the area of interest in a sentence, as in "12 items in the map view".
+#: portolan_registry_qgis/gui/details.py portolan_registry_qgis/gui/scope.py
+msgid "the map view"
+msgstr "la vista del mapa"
 
 #. the area of interest in a sentence. {layer} is a layer name.
 #: portolan_registry_qgis/gui/scope.py
@@ -2173,6 +2264,17 @@ msgstr "los objetos seleccionados de {layer}"
 #, python-brace-format
 msgid "the server answered HTTP {status}"
 msgstr "el servidor respondió HTTP {status}"
+
+#. The word between the first and the last year of a range of years.
+#: portolan_registry_qgis/gui/dates.py
+msgid "to"
+msgstr "a"
+
+#. {date} is the day of the last change to a dataset.
+#: portolan_registry_qgis/gui/details.py
+#, python-brace-format
+msgid "updated {date}"
+msgstr "actualizado el {date}"
 
 #: portolan_registry_qgis/qgis_io/layers.py
 #, python-brace-format
@@ -2198,12 +2300,18 @@ msgid "{first} and {second}"
 msgstr "{first} y {second}"
 
 #. {kept} columns of the {n} in the file go into the load.
-#: portolan_registry_qgis/core/query.py portolan_registry_qgis/gui/sql_tab.py
+#: portolan_registry_qgis/core/query.py
 #, python-brace-format
 msgid "{kept} of {n} column"
 msgid_plural "{kept} of {n} columns"
 msgstr[0] "{kept} de {n} columna"
 msgstr[1] "{kept} de {n} columnas"
+
+#. {kept} columns of the {total} in the file go into the load.
+#: portolan_registry_qgis/gui/sql_tab.py
+#, python-brace-format
+msgid "{kept} of {total}. Geometry always loads."
+msgstr "{kept} de {total}. La geometría siempre se carga."
 
 #: portolan_registry_qgis/gui/scope.py
 #, python-brace-format
@@ -2226,6 +2334,14 @@ msgstr "{message} {percent} %"
 #, python-brace-format
 msgid "{message} {percent}%, {left}"
 msgstr "{message} {percent} %, {left}"
+
+#. {name} is an organization, and {n} counts the organizations that are not shown.
+#: portolan_registry_qgis/core/format.py
+#, python-brace-format
+msgid "{name} and {n} more"
+msgid_plural "{name} and {n} more"
+msgstr[0] "{name} y {n} más"
+msgstr[1] "{name} y {n} más"
 
 #: portolan_registry_qgis/gui/loading.py
 #, python-brace-format
@@ -2296,7 +2412,7 @@ msgid_plural "{n} checksums verified"
 msgstr[0] "{n} suma de comprobación verificada"
 msgstr[1] "{n} sumas de comprobación verificadas"
 
-#: portolan_registry_qgis/core/format.py
+#: portolan_registry_qgis/core/format.py portolan_registry_qgis/gui/details.py
 #: portolan_registry_qgis/gui/registry_list.py
 #, python-brace-format
 msgid "{n} collection"
@@ -2370,40 +2486,19 @@ msgstr[1] ""
 "{n} archivos de {title} están en el área elegida. GDAL abre cada archivo "
 "para crear el mosaico, lo que lleva tiempo."
 
+#: portolan_registry_qgis/gui/actions.py
+#, python-brace-format
+msgid "{n} file selected"
+msgid_plural "{n} files selected"
+msgstr[0] "{n} archivo seleccionado"
+msgstr[1] "{n} archivos seleccionados"
+
 #: portolan_registry_qgis/core/loadable.py
 #, python-brace-format
 msgid "{n} file, at least {size}."
 msgid_plural "{n} files, at least {size}."
 msgstr[0] "{n} archivo, al menos {size}."
 msgstr[1] "{n} archivos, al menos {size}."
-
-#: portolan_registry_qgis/core/items.py
-#, python-brace-format
-msgid "{n} item"
-msgid_plural "{n} items"
-msgstr[0] "{n} ítem"
-msgstr[1] "{n} ítems"
-
-#: portolan_registry_qgis/core/items.py
-#, python-brace-format
-msgid "{n} item from {years}, of {total}"
-msgid_plural "{n} items from {years}, of {total}"
-msgstr[0] "{n} ítem de {years}, de {total}"
-msgstr[1] "{n} ítems de {years}, de {total}"
-
-#: portolan_registry_qgis/core/items.py
-#, python-brace-format
-msgid "{n} item in {area} from {years}, of {total}"
-msgid_plural "{n} items in {area} from {years}, of {total}"
-msgstr[0] "{n} ítem en {area} de {years}, de {total}"
-msgstr[1] "{n} ítems en {area} de {years}, de {total}"
-
-#: portolan_registry_qgis/core/items.py
-#, python-brace-format
-msgid "{n} item in {area}, of {total}"
-msgid_plural "{n} items in {area}, of {total}"
-msgstr[0] "{n} ítem en {area}, de {total}"
-msgstr[1] "{n} ítems en {area}, de {total}"
 
 #: portolan_registry_qgis/core/loadable.py
 #, python-brace-format
@@ -2442,12 +2537,26 @@ msgstr[1] ""
 "{n} de ellos no tienen geometría, porque su tipo de geometría no corresponde"
 " a una capa {geometry_type}."
 
+#. {n} files pass the filter, of {total} in the collection.
+#: portolan_registry_qgis/core/items.py
+#, python-brace-format
+msgid "{n} of {total}"
+msgstr "{n} de {total}"
+
 #: portolan_registry_qgis/gui/registry_list.py
 #, python-brace-format
 msgid "{n} publisher"
 msgid_plural "{n} publishers"
 msgstr[0] "{n} publicador"
 msgstr[1] "{n} publicadores"
+
+#. The value of the "Map styles" row. The menu is in the QGIS Layers panel.
+#: portolan_registry_qgis/core/facts.py
+#, python-brace-format
+msgid "{n}, in the layer's Styles menu"
+msgid_plural "{n}, in the layer's Styles menu"
+msgstr[0] "{n}, en el menú Estilos de la capa"
+msgstr[1] "{n}, en el menú Estilos de la capa"
 
 #: portolan_registry_qgis/qgis_io/downloader.py
 #, python-brace-format
@@ -2525,31 +2634,31 @@ msgstr[1] "{title} tiene {n} archivos {format}. La capa contiene solo {name}."
 #, python-brace-format
 msgid ""
 "{title}: the area has {n} date of the same tiles. The commands use the "
-"latest, {period}. To use another year, set Item dates."
+"latest, {period}. To use another year, set Dates."
 msgid_plural ""
 "{title}: the area has {n} dates of the same tiles. The commands use the "
-"latest, {period}. To use another year, set Item dates."
+"latest, {period}. To use another year, set Dates."
 msgstr[0] ""
 "{title}: el área tiene {n} fecha de las mismas teselas. Los comandos usan la"
-" más reciente, {period}. Para usar otro año, defina Fechas de los ítems."
+" más reciente, {period}. Para usar otro año, cambie Fechas."
 msgstr[1] ""
 "{title}: el área tiene {n} fechas de las mismas teselas. Los comandos usan "
-"la más reciente, {period}. Para usar otro año, defina Fechas de los ítems."
+"la más reciente, {period}. Para usar otro año, cambie Fechas."
 
 #: portolan_registry_qgis/gui/loading.py
 #, python-brace-format
 msgid ""
 "{title}: the area has {n} date of the same tiles. The layer shows the "
-"latest, {period}. To add another year, set Item dates."
+"latest, {period}. To add another year, set Dates."
 msgid_plural ""
 "{title}: the area has {n} dates of the same tiles. The layer shows the "
-"latest, {period}. To add another year, set Item dates."
+"latest, {period}. To add another year, set Dates."
 msgstr[0] ""
 "{title}: el área tiene {n} fecha de las mismas teselas. La capa muestra la "
-"más reciente, {period}. Para añadir otro año, defina Fechas de los ítems."
+"más reciente, {period}. Para añadir otro año, cambie Fechas."
 msgstr[1] ""
 "{title}: el área tiene {n} fechas de las mismas teselas. La capa muestra la "
-"más reciente, {period}. Para añadir otro año, defina Fechas de los ítems."
+"más reciente, {period}. Para añadir otro año, cambie Fechas."
 
 #: portolan_registry_qgis/qgis_io/network.py
 #, python-brace-format
@@ -2590,3 +2699,8 @@ msgstr "{value} cm"
 #, python-brace-format
 msgid "{value} m"
 msgstr "{value} m"
+
+#. The mark of a file that a layer on the map reads already.
+#: portolan_registry_qgis/gui/widgets.py
+msgid "✓ On map"
+msgstr "✓ En el mapa"

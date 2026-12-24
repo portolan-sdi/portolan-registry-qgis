@@ -403,3 +403,16 @@ def test_layer_area_of_an_empty_layer():
     layer = QgsVectorLayer("Polygon?crs=EPSG:4326", "empty", "memory")
     with pytest.raises(ScopeError, match="has no polygon"):
         layer_area(layer, selected_only=False)
+
+
+def test_the_earlier_choice_ends_a_drawing(picker, iface, pan):
+    states = []
+    picker.drawing_changed.connect(lambda: states.append(picker.label()))
+    picker.choose(DRAW)
+    picker.choose(EVERYTHING)
+    assert states == ["Drawing…", "Everything"]
+    assert iface.canvas.mapTool() is pan
+    picker.choose(DRAW)
+    picker.clear()
+    assert states[-1] == "Everything"
+    assert picker.choices[EVERYTHING].isChecked()

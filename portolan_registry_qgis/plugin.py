@@ -1,4 +1,4 @@
-"""The plugin object QGIS loads: menu entry, toolbar button, and window."""
+"""The plugin object QGIS loads: menu entry, toolbar button, and panel."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from qgis.core import (
     QgsVectorTileLayer,
 )
 from qgis.PyQt import sip
+from qgis.PyQt.QtCore import Qt
 from qgis.PyQt.QtGui import QIcon
 from qgis.PyQt.QtWidgets import QAction
 
@@ -52,7 +53,7 @@ def _remove_stale() -> None:
 
 
 class PortolanRegistryPlugin:
-    """Adds the Portolan Registry window to QGIS."""
+    """Adds the Portolan Registry panel to QGIS."""
 
     def __init__(self, iface: Any) -> None:
         self.iface = iface
@@ -152,6 +153,7 @@ class PortolanRegistryPlugin:
             self.window.disconnect_canvas()
             self.window.visibility_changed.disconnect(self._window_visibility)
             self.window.close()
+            self.iface.removeDockWidget(self.window)
             self.window.deleteLater()
             self.window = None
         if self.action is not None:
@@ -197,16 +199,24 @@ class PortolanRegistryPlugin:
 
     def _toggle(self, visible: bool) -> None:  # noqa: FBT001 - the toggled(bool) signal gives the value by position
         if self.window is None:
-            from portolan_registry_qgis.gui.window import RegistryWindow
-
-            self.window = RegistryWindow(self.iface, self.server, registry_url(), browser_base())
-            self.window.visibility_changed.connect(self._window_visibility)
-            if self.adder is not None:
-                self.window.share_offer(self.adder.offer)
+            self._open_window()
         self.window.setVisible(visible)
         if visible:
+            # The panel can share its place with others as a tab.
             self.window.raise_()
-            self.window.activateWindow()
+
+    def _open_window(self) -> None:
+        """Build the panel and dock it where it was in the last session, else at the right."""
+        from portolan_registry_qgis.gui.window import DOCK_WIDTH, RegistryWindow
+
+        self.window = RegistryWindow(self.iface, self.server, registry_url(), browser_base())
+        self.window.visibility_changed.connect(self._window_visibility)
+        if self.adder is not None:
+            self.window.share_offer(self.adder.offer)
+        self.iface.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.window)
+        main = self.iface.mainWindow()
+        if not main.restoreDockWidget(self.window):
+            main.resizeDocks([self.window], [DOCK_WIDTH], Qt.Orientation.Horizontal)
 
     def _window_visibility(self, visible: bool) -> None:  # noqa: FBT001 - the visibility_changed(bool) signal gives the value by position
         if self.action is not None and self.action.isChecked() != visible:

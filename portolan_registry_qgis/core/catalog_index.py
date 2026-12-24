@@ -42,7 +42,7 @@ REQUIRED = frozenset(
     }
 )
 # The SHOULD columns that the search reads when the file has them.
-OPTIONAL = ("title", "keywords")
+OPTIONAL = ("title", "keywords", "producers")
 _QUERY = """
 SELECT
     id,
@@ -54,7 +54,8 @@ SELECT
     list_transform(parents, lambda p: p.href),
     bbox.xmin, bbox.ymin, bbox.xmax, bbox.ymax,
     epoch(start_datetime),
-    epoch(end_datetime)
+    epoch(end_datetime),
+    {producers}
 FROM read_parquet(?)
 WHERE type = 'Collection'
 """  # i18n: skip - SQL
@@ -87,6 +88,8 @@ class IndexRow:
     bbox: Bbox | None
     start: datetime | None
     end: datetime | None
+    # The organizations that made the data. An older index does not give them.
+    producers: tuple[str, ...] = ()
     folded_title: str = field(init=False, repr=False, compare=False)
     folded_keywords: str = field(init=False, repr=False, compare=False)
     folded_description: str = field(init=False, repr=False, compare=False)
@@ -153,6 +156,7 @@ def row_of(values: tuple[object, ...], base: str = "") -> IndexRow | None:
         *box,
         start,
         end,
+        producers,
     ) = values
     if not isinstance(href, str) or not href:
         return None
@@ -169,6 +173,7 @@ def row_of(values: tuple[object, ...], base: str = "") -> IndexRow | None:
         bbox=_bbox(tuple(box)),
         start=from_epoch(start),
         end=from_epoch(end),
+        producers=_strings(producers),
     )
 
 

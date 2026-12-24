@@ -6,6 +6,7 @@ import time
 import urllib.parse
 from html import escape as html_escape
 from pathlib import Path
+from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -21,14 +22,12 @@ from qgis.core import (
     QgsVectorLayer,
     QgsVectorTileLayer,
 )
-from qgis.gui import QgsCollapsibleGroupBox
-from qgis.PyQt.QtCore import QSize
+from qgis.PyQt.QtCore import QEvent, QSize, Qt
 from qgis.PyQt.QtGui import QColor, QDesktopServices, QPalette
 from qgis.PyQt.QtWidgets import QComboBox, QFileDialog, QMessageBox, QPushButton
 
 import portolan_registry_qgis
 from portolan_registry_qgis import plugin as plugin_module
-from portolan_registry_qgis.core import facts as facts_module
 from portolan_registry_qgis.core import loadable, parquet_query
 from portolan_registry_qgis.core import stac as stac_module
 from portolan_registry_qgis.core.credits import Dataset, credit_of
@@ -38,15 +37,14 @@ from portolan_registry_qgis.core.stac import Asset, read_document
 from portolan_registry_qgis.gui import details as details_module
 from portolan_registry_qgis.gui import downloads as downloads_module
 from portolan_registry_qgis.gui import loading as loading_module
-from portolan_registry_qgis.gui import pictures
+from portolan_registry_qgis.gui import pictures, style
 from portolan_registry_qgis.gui import registry_list as registry_list_module
 from portolan_registry_qgis.gui import tasks as tasks_module
 from portolan_registry_qgis.gui import widgets as widgets_module
 from portolan_registry_qgis.gui import window as window_module
-from portolan_registry_qgis.gui.details import SETTINGS_GROUP
-from portolan_registry_qgis.gui.scope import EVERYTHING, FROM_LAYER, MAP_VIEW
-from portolan_registry_qgis.gui.widgets import BADGE_ROLE, ON_MAP_ROLE, ROLE
-from portolan_registry_qgis.gui.window import RegistryWindow
+from portolan_registry_qgis.gui.scope import DRAW, EVERYTHING, FROM_LAYER, MAP_VIEW
+from portolan_registry_qgis.gui.widgets import DETAIL_ROLE, ON_MAP_ROLE, ROLE
+from portolan_registry_qgis.gui.window import SETTINGS_GROUP, RegistryWindow
 from portolan_registry_qgis.qgis_io import layers as layer_io
 from portolan_registry_qgis.qgis_io import mosaic, network, parquet_layer
 from portolan_registry_qgis.qgis_io.canvas import PREVIEW_OF, PREVIEW_TITLE, add_layers
@@ -93,6 +91,14 @@ def shown(window):
     return f"{window.details.title.text()} {window.details.description.text()} {window.details.facts.text()}"
 
 
+def float_window(window, width=1000, height=700):
+    """Show ``window`` as a floating panel of this size."""
+    window.setFloating(True)
+    window.show()
+    window.resize(width, height)
+    QgsApplication.processEvents()
+
+
 def open_window(iface, server, catalog):
     window = RegistryWindow(iface, server, f"{catalog['base']}/registry.json")
     # Recent lists the collections that earlier windows opened, above the catalog.
@@ -119,19 +125,31 @@ def open_collection(window):
 
 def test_registry_lists_and_filters(iface, server, catalog):
     window = open_window(iface, server, catalog)
-    assert window.registry_list.shown.text() == "1 publisher"
-    assert window.registry_list.search.placeholderText() == "Search publishers"
-    window.registry_list.search.setText("nothing like this")
-    assert rows(window.registry_list.catalogs) == ["No publisher matches these filters."]
-    assert window.registry_list.shown.text() == "0 of 1 publisher"
-    window.registry_list.search.setText("test")
-    assert rows(window.registry_list.catalogs) == ["Test catalog"]
+    listed = window.registry_list
+    assert listed.tabs.text("publishers") == "Publishers  1"
+    assert listed.search.placeholderText() == "Search publishers"
+    assert listed.shown.isHidden()
+    listed.search.setText("nothing like this")
+    assert rows(listed.catalogs) == []
+    assert listed.message.title.text() == "No matches"
+    assert listed.message.text.text() == "No publisher matches these filters."
+    assert listed.message.button.isHidden()
+    assert listed.shown.text() == "0 of 1 publisher"
+    listed.search.setText("test")
+    assert rows(listed.catalogs) == ["Test catalog"]
+    assert listed.message.isHidden()
     # Far from the catalog's extent, the extent filter hides it.
     iface.canvas.setExtent(QgsRectangle(-80, 30, -70, 40))
-    window.registry_list.in_extent.setChecked(True)
-    assert rows(window.registry_list.catalogs) == ["No publisher matches these filters."]
+    listed.in_extent.setChecked(True)
+    assert rows(listed.catalogs) == []
+    # One button drops the filter on the map view.
+    assert listed.message.button.text() == "Search everywhere"
+    listed.message.button.click()
+    assert not listed.in_extent.isChecked()
+    assert rows(listed.catalogs) == ["Test catalog"]
+    listed.in_extent.setChecked(True)
     iface.canvas.setExtent(QgsRectangle(10, 43, 14, 46))
-    assert rows(window.registry_list.catalogs) == ["Test catalog"]
+    assert rows(listed.catalogs) == ["Test catalog"]
     window.disconnect_canvas()
 
 
@@ -172,11 +190,17 @@ def test_deprecated_publisher_shows_a_label_and_its_successor(iface, server, cat
 
 def test_unreachable_registry_says_so(iface, server, catalog):
     window = RegistryWindow(iface, server, f"{catalog['base']}/gone.json")
-    wait_for(
-        lambda: rows(window.registry_list.catalogs)[0].startswith(
-            "Could not read the Portolan registry"
-        )
-    )
+    message = window.registry_list.message
+    assert message.title.text() == "Reading the Portolan registry\u2026"
+    wait_for(lambda: message.title.text() == "Can't reach the registry")
+    assert any("Could not read the Portolan" in item.text() for item in iface.bar.items())
+    # A search has no list to filter, so the message stays.
+    window.registry_list.search.setText("test")
+    assert not message.isHidden()
+    window.registry_list.search.clear()
+    message.button.click()
+    assert message.title.text() == "Reading the Portolan registry\u2026"
+    wait_for(lambda: message.title.text() == "Can't reach the registry")
     window.disconnect_canvas()
 
 
@@ -196,26 +220,24 @@ def test_assets_show_only_files_qgis_opens(collection_window):
     # the "visual" asset shows once. Styles and the thumbnail do not show.
     assert names == ["Point tiles", "geojson", "relief", "data"]
     badges = {
-        name: window.details.assets.topLevelItem(i).data(0, BADGE_ROLE)[0]
+        name: window.details.assets.topLevelItem(i).data(0, DETAIL_ROLE)[0]
         for i, name in enumerate(names)
     }
     assert badges["Point tiles"] == "PMTiles"
     assert badges["data"] == "GeoParquet"
     assert badges["relief"] == "COG"
-    assert window.details.files_box.title() == f"All files ({len(names)})"
-    assert "2 styles" in window.details.tile_styles.text()
-    assert not window.details.tile_styles.isHidden()
+    assert window.details.tabs.text("files") == f"Files  {len(names)}"
+    assert "Map styles" in window.details.facts.text()
 
 
 def test_details_show_plain_facts(collection_window):
     window = collection_window
     assert "Test points" in shown(window)
     assert "CC-BY-4.0" in shown(window)
-    # The facts name the publisher and the total size, in plain words. They
-    # show no STAC type or ID, and no extent coordinates.
+    # The line under the title names the makers. The facts give the total size,
+    # and show no STAC type or ID, and no extent coordinates.
     facts = window.details.facts.text()
-    assert ">Publisher<" in facts
-    assert "Test catalog" in facts
+    assert window.details.byline.text().startswith("City of Bologna")
     total = sum(asset.size for asset in window.document.assets)
     assert ">Size<" in facts
     assert human_size(total) in facts
@@ -223,26 +245,59 @@ def test_details_show_plain_facts(collection_window):
         assert hidden not in facts
 
 
-def test_details_buttons_start_in_their_sections(collection_window):
+def test_the_bar_acts_on_the_dataset_or_on_the_selected_files(collection_window):
     details = collection_window.details
-    assert not details.scope_row.isHidden()
-    assert details.zoom.isEnabled()
-    assert details.download_all.isEnabled()
-    # All files acts only on rows the user selects, so nothing starts
-    # selected, and its buttons wait.
+    bar = details.bar
+    assert not bar.area.isHidden()
+    assert collection_window.zoom.isEnabled()
+    assert bar.download.isEnabled()
+    # Nothing starts selected, so the bar acts on the dataset.
     assert details.assets.selectedItems() == []
-    assert not details.add.isEnabled()
-    assert not details.download_selected.isEnabled()
-    assert details.add.text() == "Add selected"
-    # Each section holds its own buttons. Add to map holds the area first.
-    assert details.files_box.isAncestorOf(details.add)
-    assert details.files_box.isAncestorOf(details.download_files)
-    assert details.add_box.isAncestorOf(details.download_area)
-    # Zoom to and the browser link sit next to the dataset's name.
-    assert details.title_row.isAncestorOf(details.zoom)
-    assert details.title_row.isAncestorOf(details.open_browser)
-    add_layout = details.scope_row.parentWidget().layout()
-    assert add_layout.indexOf(details.scope_row) == 0
+    assert bar.selection_row.isHidden()
+    assert bar.split.main.text() == "View on map"
+    details.tabs.choose("files")
+    asset_row(collection_window, "data").setSelected(True)
+    asset_row(collection_window, "geojson").setSelected(True)
+    assert bar.selected.text() == "2 files selected"
+    assert details.add.text() == "Add to map"
+    assert details.add.isEnabled()
+    assert details.download_files.isEnabled()
+    assert bar.main_row.isHidden()
+    # Another page hides the files, so their selection goes.
+    details.tabs.choose("overview")
+    assert details.assets.selectedItems() == []
+    assert not bar.main_row.isHidden()
+
+
+def test_the_main_button_follows_the_area(collection_window):
+    details = collection_window.details
+    main = details.bar.split.main
+    assert details.bar.area.text().startswith("Area: Everything")
+    details.scope_picker.choose(MAP_VIEW)
+    assert details.bar.area.text().startswith("Area: Map view")
+    assert main.text() == "Load data in area"
+    # The vector tiles show the whole dataset, so the menu keeps them.
+    assert details.bar.view.isEnabled()
+    details.scope_picker.choose(EVERYTHING)
+    assert main.text() == "View on map"
+    assert details.bar.load.text() == "Load full data"
+
+
+def test_a_long_description_shows_its_first_lines(collection_window):
+    description = collection_window.details.description
+    description.resize(300, 200)
+    description.setText("Trees of the city. " * 60)
+    assert description.full.isHidden()
+    assert not description.more.isHidden()
+    description.more.click()
+    assert not description.full.isHidden()
+    assert description.more.isHidden()
+    description.setText("See the [guide](https://x.test/guide).")
+    # The links take the color of the panel, not the blue of the application.
+    assert 'href="https://x.test/guide"' in description.full.text()
+    assert style.link(style.theme()).name() in description.full.text()
+    assert not description.full.isHidden()
+    assert description.more.isHidden()
 
 
 def form_fields(url):
@@ -252,10 +307,8 @@ def form_fields(url):
 def test_report_a_problem_opens_the_registry_form(collection_window, monkeypatch):
     opened = []
     monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: opened.append(url.toString()))
-    details = collection_window.details
-    assert details.details_box.isAncestorOf(details.report)
-    assert not details.report.isHidden()
-    details.report.click()
+    assert collection_window.report.isVisible()
+    collection_window.report.trigger()
     (url,) = opened
     assert url.startswith("https://github.com/portolan-sdi/portolan-registry/issues/new?")
     fields = form_fields(url)
@@ -268,16 +321,14 @@ def test_report_a_problem_opens_the_registry_form(collection_window, monkeypatch
     assert f", QGIS {Qgis.version()}" in fields["tool"]
 
 
-def test_report_a_problem_hides_outside_the_registry(collection_window):
+def test_report_a_problem_hides_outside_the_registry(collection_window, monkeypatch):
     window = collection_window
     entry = catalog_row(window).data(ROLE)
     outside = dataclasses.replace(entry, id=entry.url)
-    window.details.show_document(window.document, outside, None)
-    assert window.details.report.isHidden()
-    window.details.show_document(window.document, None, None)
-    assert window.details.report.isHidden()
-    window.details.show_document(window.document, entry, None)
-    assert not window.details.report.isHidden()
+    for opened, offered in ((outside, False), (None, False), (entry, True)):
+        monkeypatch.setattr(window, "_catalog", opened)
+        window.show_document(window.document)
+        assert window.report.isVisible() is offered
 
 
 @pytest.mark.parametrize("duckdb", ["1.5.0", None], ids=["duckdb", "no-duckdb"])
@@ -286,8 +337,8 @@ def test_report_a_bug_fills_the_versions(iface, server, catalog, monkeypatch, du
     monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: opened.append(url.toString()))
     monkeypatch.setattr(parquet_query, "duckdb_status", lambda: (duckdb is not None, duckdb))
     window = open_window(iface, server, catalog)
-    assert window.report_bug.text() == "Report a bug"
-    window.report_bug.click()
+    assert window.report_bug.text() == "Report a plugin bug \u2197"
+    window.report_bug.trigger()
     (url,) = opened
     assert url.startswith("https://github.com/portolan-sdi/portolan-registry-qgis/issues/new?")
     fields = form_fields(url)
@@ -307,35 +358,292 @@ def test_a_missing_collection_says_so_in_the_details(collection_window):
 
 def test_pictures_and_navigation(iface, server, catalog):
     window = open_window(iface, server, catalog)
-    # Before a choice, the details pane shows a hint and no sections.
-    assert not window.details.empty.isHidden()
-    assert window.details.about_box.isHidden()
+    float_window(window)
+    assert window.screen_name == window_module.HOME
+    assert not window.logo.isHidden()
+    assert window.back.isHidden()
     open_catalog(window)
     assert window.pages.currentIndex() == 1
-    assert window.details.empty.isHidden()
-    assert not window.details.about_box.isHidden()
-    assert window.catalog_tree.back.text() == "All publishers"
+    assert window.back.text() == "\u2039  Publishers"
     assert window.catalog_tree.header.title.text() == "Test catalog"
     assert "1 collection" in window.catalog_tree.header.summary.text()
-    # The registry's logo shows in the header, and the collection's
-    # currentColor icon replaces its kind icon in the tree.
+    # The registry's logo shows in the header.
     wait_for(lambda: not window.catalog_tree.header.logo.isHidden())
-    icon_url = f"{catalog['base']}/leaf.svg"
-    wait_for(lambda: window.images.get(icon_url) is not None)
-    assert window.images.get(icon_url).monochrome
     window.catalog_tree.tree.setCurrentItem(window.catalog_tree.tree.topLevelItem(0))
     wait_for(lambda: window.details.hero.has_picture)
     # The header brings back the catalog's own details.
     window.catalog_tree.header.clicked.emit()
     wait_for(lambda: window.document is not None and window.document.kind == "catalog")
-    assert "no files of its own" in window.details.no_assets.text()
+    assert window.details.bar.split.main.text() == "Download\u2026"
     # The catalog lists no sized files, so the registry's total stands in.
     assert "123.5 KB" in window.details.facts.text()
-    window.catalog_tree.back.click()
+    window.back.click()
     assert window.pages.currentIndex() == 0
     # Opening the same catalog again keeps its tree.
     window.registry_list.catalogs.itemClicked.emit(window.registry_list.catalogs.item(0))
     assert rows(window.catalog_tree.tree) == ["Test points", "Missing"]
+    window.close()
+    window.disconnect_canvas()
+
+
+def test_the_progress_stays_in_sight_when_a_dataset_cannot_be_read(iface, server, catalog):
+    window = open_window(iface, server, catalog)
+    float_window(window)
+    open_collection(window)
+    bar = window.details.bar
+    assert bar.isAncestorOf(window.tasks)
+    tree = window.catalog_tree.tree
+    tree.setCurrentItem(tree.topLevelItem(1))
+    assert not bar.isAncestorOf(window.tasks)
+    wait_for(lambda: "Could not read" in window.details.description.text())
+    assert bar.isHidden()
+    assert not bar.isAncestorOf(window.tasks)
+    window.disconnect_canvas()
+
+
+def test_a_read_that_ends_leaves_the_focus(iface, server, catalog):
+    window = open_window(iface, server, catalog)
+    float_window(window)
+    window.activateWindow()
+    open_catalog(window)
+    tree = window.catalog_tree.tree
+    tree.setCurrentItem(tree.topLevelItem(0))
+    window.search.setFocus()
+    wait_for(lambda: window.details.assets.topLevelItemCount() > 0)
+    assert not tree.hasFocus()
+    window.disconnect_canvas()
+
+
+def open_favorites_offline(iface, server, catalog):
+    """Return a window that lists one favorite and cannot read its registry."""
+    window = open_window(iface, server, catalog)
+    open_collection(window)
+    window.details.favorite.click()
+    listed = window.registry_list
+    listed.reload(f"{catalog['base']}/no-registry.json")
+    wait_for(lambda: listed.message.title.text() == "Can't reach the registry")
+    listed.tabs.choose("favorites")
+    return window
+
+
+def open_a_favorite_offline(iface, server, catalog):
+    """Return a window that shows a favorite, and that has no registry entry for its catalog."""
+    window = open_favorites_offline(iface, server, catalog)
+    window._catalog = None  # noqa: SLF001 - a new panel has no open catalog
+    listed = window.registry_list.catalogs
+    listed.itemClicked.emit(listed.item(0))
+    wait_for(lambda: window.document is not None and window.document.kind == "collection")
+    return window
+
+
+def test_saved_collections_open_without_the_registry(iface, server, catalog):
+    window = open_favorites_offline(iface, server, catalog)
+    listed = window.registry_list
+    assert rows(listed.catalogs) == ["Test points"]
+    assert listed.message.isHidden()
+    listed.tabs.choose("publishers")
+    assert listed.message.title.text() == "Can't reach the registry"
+    assert listed.message.button.text() == "Try again"
+    listed.toggle_favorite(listed.favorites[0])
+    window.disconnect_canvas()
+
+
+def test_a_drawing_during_an_open_leaves_the_filter_on(iface, server, catalog):
+    window = open_item_files(iface, server, catalog)
+    details = window.details
+    details.scope_picker.choose(DRAW)
+    window.show_document(window.document)
+    assert not details.items_filter.isEnabled()
+    details.scope_picker.choose(EVERYTHING)
+    assert details.items_filter.isEnabled()
+    assert not details.items_filter.isChecked()
+    window.disconnect_canvas()
+
+
+def test_the_open_catalog_gets_its_entry_when_the_registry_arrives(iface, server, catalog):
+    window = open_a_favorite_offline(iface, server, catalog)
+    listed = window.registry_list
+    assert not window.report.isVisible()
+    listed.reload(f"{catalog['base']}/registry.json")
+    wait_for(window.report.isVisible)
+    assert window.catalog_tree.header.title.text() == "Test catalog"
+    assert rows(window.catalog_tree.tree) == ["Test points", "Missing"]
+    listed.toggle_favorite(listed.favorites[0])
+    window.disconnect_canvas()
+
+
+def test_the_registry_arrives_while_a_saved_collection_opens(iface, server, catalog, monkeypatch):
+    window = open_favorites_offline(iface, server, catalog)
+    listed = window.registry_list
+    saved = listed.favorites[0]
+    root = f"{catalog['base']}/catalog.json"
+    held: list[Any] = []
+    read = window._documents.open  # noqa: SLF001 - the test ends the reads itself
+
+    def hold(href, then, *, quiet=False):
+        if href == root:
+            held.append(then)
+        else:
+            read(href, then, quiet=quiet)
+
+    monkeypatch.setattr(window._documents, "open", hold)  # noqa: SLF001 - as above
+    window._catalog = None  # noqa: SLF001 - a new panel has no open catalog
+    # The catalog has no link to the second collection.
+    gone = dataclasses.replace(saved, path=(f"{catalog['base']}/gone.json",))
+    for target in (saved, gone):
+        listed.collection_chosen.emit(target)
+    listed.reload(f"{catalog['base']}/registry.json")
+    wait_for(lambda: window._catalog.registered)  # noqa: SLF001 - the menu needs a document
+    monkeypatch.setattr(window._documents, "open", read)  # noqa: SLF001 - as above
+    for then in held:
+        read(root, then)
+    wait_for(lambda: window.document is not None and window.document.href == saved.href)
+    assert rows(window.catalog_tree.tree) == ["Test points", "Missing"]
+    listed.toggle_favorite(saved)
+    window.disconnect_canvas()
+
+
+def test_a_late_read_does_not_replace_the_chosen_page(iface, server, catalog, monkeypatch):
+    window = open_window(iface, server, catalog)
+    held: list[Any] = []
+    read = window._documents.open  # noqa: SLF001 - the test ends the read itself
+    monkeypatch.setattr(
+        window._documents,  # noqa: SLF001 - as above
+        "open",
+        lambda _href, then, **_kwargs: held.append(then),
+    )
+    listed = window.registry_list.entries[0]
+    slow = dataclasses.replace(listed, url=f"{catalog['base']}/slow.json")
+    window.registry_list.catalog_chosen.emit(slow)
+    monkeypatch.setattr(window._documents, "open", read)  # noqa: SLF001 - as above
+    window.registry_list.catalog_chosen.emit(listed)
+    wait_for(lambda: window.document is not None)
+    for then in held:
+        then(None, OSError("too late"))
+    assert window.document.href == listed.url
+    assert "too late" not in window.details.description.text()
+    window.disconnect_canvas()
+
+
+def test_the_extent_of_a_publisher_shows_when_the_registry_arrives(iface, server, catalog):
+    window = open_a_favorite_offline(iface, server, catalog)
+    listed = window.registry_list
+    window.catalog_tree.header.clicked.emit()
+    wait_for(lambda: window.document is not None and window.document.kind == "catalog")
+    assert window.details.hero.isHidden()
+    listed.reload(f"{catalog['base']}/registry.json")
+    wait_for(lambda: not window.details.hero.isHidden())
+    listed.toggle_favorite(listed.favorites[0])
+    window.disconnect_canvas()
+
+
+def test_a_publisher_opens_on_its_own_page_again(iface, server, catalog):
+    window = open_window(iface, server, catalog)
+    float_window(window)
+    window.activateWindow()
+    open_catalog(window)
+    window.back.click()
+    window._catalog = None  # noqa: SLF001 - as after a visit to another publisher
+    window.registry_list.catalogs.itemClicked.emit(catalog_row(window))
+    wait_for(lambda: window.document is not None)
+    QgsApplication.processEvents()
+    assert window.catalog_tree.tree.hasFocus()
+    assert window.document.kind == "catalog"
+    window.disconnect_canvas()
+
+
+def test_a_cleared_panel_takes_the_last_events(iface, server, catalog):
+    window = open_window(iface, server, catalog)
+    body = window.__dict__.pop("body")
+    assert not window.eventFilter(body, QEvent(QEvent.Type.Resize))
+    window.body = body
+    window.disconnect_canvas()
+
+
+def test_the_header_keeps_its_mark_when_the_panel_widens(iface, server, catalog):
+    window = open_window(iface, server, catalog)
+    float_window(window, width=400)
+    open_catalog(window)
+    header = window.catalog_tree.header
+    window.catalog_tree.mark_header(chosen=True)
+    # The sidebar marks the open page. A screen of its own has nothing to mark.
+    assert header._shade != "wash"  # noqa: SLF001 - the shade shows only in the paint
+    window.resize(1000, 700)
+    wait_for(lambda: header._shade == "wash")  # noqa: SLF001 - the shade shows only in the paint
+    window.disconnect_canvas()
+
+
+def test_the_byline_keeps_the_spelling_of_a_maker(iface, server, catalog):
+    window = open_window(iface, server, catalog)
+    open_collection(window)
+    byline = window.details._byline  # noqa: SLF001 - the text needs no whole catalog
+    assert byline(window.document, None, ("geoBoundaries",)).startswith("geoBoundaries")
+    assert not byline(window.document, None, ()).startswith("updated")
+    window.disconnect_canvas()
+
+
+def test_a_fact_keeps_the_text_of_its_link(iface, server, catalog):
+    window = open_window(iface, server, catalog)
+    window.details.facts.show_facts([("Source", '<a href="https://x.test/@link-ed">x</a>')])
+    assert "https://x.test/@link-ed" in window.details.facts.text()
+    window.disconnect_canvas()
+
+
+def test_a_narrow_panel_shows_one_screen_at_a_time(iface, server, catalog):
+    window = open_window(iface, server, catalog)
+    float_window(window, 360)
+    open_catalog(window)
+    assert window.screen_name == window_module.PUBLISHER
+    assert not window.catalog_tree.isHidden()
+    assert window.details.isHidden()
+    assert window.search.isHidden()
+    tree = window.catalog_tree.tree
+    tree.setCurrentItem(tree.topLevelItem(0))
+    tree.itemClicked.emit(tree.topLevelItem(0), 0)
+    assert window.screen_name == window_module.DATASET
+    assert window.catalog_tree.isHidden()
+    assert not window.details.isHidden()
+    assert window.back.text() == "\u2039  Test catalog"
+    # A wide panel shows both again, and the back button leads to the publishers.
+    float_window(window, 760)
+    assert not window.catalog_tree.isHidden()
+    assert not window.details.isHidden()
+    assert window.back.text() == "\u2039  Publishers"
+    float_window(window, 360)
+    window.back.click()
+    assert window.screen_name == window_module.PUBLISHER
+    window.back.click()
+    assert window.screen_name == window_module.HOME
+    assert not window.search.isHidden()
+    window.close()
+    window.disconnect_canvas()
+
+
+def test_a_search_beside_a_dataset_shows_its_results(iface, server, catalog):
+    window = open_window(iface, server, catalog)
+    float_window(window)
+    open_collection(window)
+    window.search.setText("test")
+    window.search.textEdited.emit("test")
+    assert window.screen_name == window_module.HOME
+    assert rows(window.registry_list.catalogs) == ["Test catalog"]
+    window.close()
+    window.disconnect_canvas()
+
+
+def test_the_menu_shows_what_acts_on_the_open_dataset(iface, server, catalog):
+    window = open_window(iface, server, catalog)
+    inside = (window.zoom, window.open_browser, window.cite, window.report)
+    assert not any(action.isVisible() for action in inside)
+    assert window.refresh.isVisible()
+    open_collection(window)
+    assert all(action.isVisible() for action in inside)
+    window.menu.open_at(window.more)
+    assert window.menu.isVisible()
+    window.menu.hide()
+    window.refresh.trigger()
+    assert window.screen_name == window_module.HOME
+    assert not any(action.isVisible() for action in inside)
     window.disconnect_canvas()
 
 
@@ -370,7 +678,7 @@ def test_add_styled_tiles_and_assets(iface, server, catalog):
     assert tiles.customProperty(PMTILES_PROPERTY).endswith("points.pmtiles")
     assert added["geojson"].isValid()
     assert added["points"].featureCount() == 200
-    window.details.zoom.click()
+    window.zoom.trigger()
     extent = iface.canvas.extent()
     assert extent.contains(QgsRectangle(11.5, 44.2, 12.5, 44.8))
     window.disconnect_canvas()
@@ -410,11 +718,11 @@ def test_parquet_in_a_small_extent(iface, server, catalog):
     iface.canvas.setExtent(QgsRectangle(11.095, 44.0, 11.305, 45.0))
     window.details.scope_picker.choose(MAP_VIEW)
     # Load full data reads only the area.
-    window.details.load_button.click()
+    window.details.bar.load.trigger()
     wait_for(lambda: len(QgsProject.instance().mapLayers()) == 1, timeout=60)
     (layer,) = QgsProject.instance().mapLayers().values()
     assert 0 < layer.featureCount() < 200
-    # Add selected under All files adds the whole file, whatever the area.
+    # Add to map under Files adds the whole file, whatever the area.
     asset_row(window, "data").setSelected(True)
     window.details.add.click()
     wait_for(lambda: len(QgsProject.instance().mapLayers()) == 2, timeout=60)
@@ -454,31 +762,31 @@ def test_two_buttons_say_which_file_to_use(iface, server, catalog):
     open_collection(window)
     # The advice lives in the two buttons, not in the file rows.
     assert not hasattr(window_module, "VIEW_OR_ANALYZE")
-    assert window.details.view_button.text() == "View on map"
-    assert window.details.load_button.text() == "Load full data"
+    assert window.details.bar.view.text() == "View on map"
+    assert window.details.bar.load.text() == "Load full data"
     # Each tooltip names the format first.
-    assert window.details.view_button.toolTip().startswith("Adds the vector tiles (PMTiles).")
-    assert window.details.load_button.toolTip().startswith("Loads the GeoParquet.")
-    assert loadable.VIEW_TIP in window.details.view_button.toolTip()
-    assert "Point tiles (PMTiles)" in window.details.view_button.toolTip()
-    assert loadable.LOAD_TIP in window.details.load_button.toolTip()
-    assert "data (GeoParquet)" in window.details.load_button.toolTip()
+    assert window.details.bar.view.toolTip().startswith("Adds the vector tiles (PMTiles).")
+    assert window.details.bar.load.toolTip().startswith("Loads the GeoParquet.")
+    assert loadable.VIEW_TIP in window.details.bar.view.toolTip()
+    assert "Point tiles (PMTiles)" in window.details.bar.view.toolTip()
+    assert loadable.LOAD_TIP in window.details.bar.load.toolTip()
+    assert "data (GeoParquet)" in window.details.bar.load.toolTip()
     for name in ("data", "Point tiles", "geojson"):
         tip = asset_row(window, name).toolTip(0)
         assert loadable.VIEW_TIP not in tip
         assert loadable.LOAD_TIP not in tip
-    assert window.details.mosaic_button.isHidden()
+    assert not window.details.bar.mosaic.isVisible()
     window.disconnect_canvas()
 
 
 def test_view_on_map_adds_the_tiles_and_load_full_data_the_parquet(iface, server, catalog):
     window = open_window(iface, server, catalog)
     open_collection(window)
-    window.details.view_button.click()
+    window.details.bar.view.trigger()
     wait_for(lambda: len(QgsProject.instance().mapLayers()) == 1, timeout=60)
     (tiles,) = QgsProject.instance().mapLayers().values()
     assert isinstance(tiles, QgsVectorTileLayer)
-    window.details.load_button.click()
+    window.details.bar.load.trigger()
     wait_for(lambda: len(QgsProject.instance().mapLayers()) == 2, timeout=60)
     added = {layer.name(): layer for layer in QgsProject.instance().mapLayers().values()}
     assert added["points"].featureCount() == 200
@@ -489,7 +797,7 @@ def test_a_copy_that_ends_after_the_window_leaves_no_file(iface, server, catalog
     window = open_window(iface, server, catalog)
     open_collection(window)
     made = slow_down(monkeypatch, parquet_layer, "prepare")
-    window.details.load_button.click()
+    window.details.bar.load.trigger()
     wait_for(lambda: made, timeout=60)
     window.disconnect_canvas()
     wait_for(lambda: not made[0].path.exists())
@@ -497,7 +805,7 @@ def test_a_copy_that_ends_after_the_window_leaves_no_file(iface, server, catalog
 
 
 def add_whole(window, name):
-    """Add the file in row ``name`` with Add selected."""
+    """Add the file in row ``name`` with Add to map."""
     window.details.assets.clearSelection()
     asset_row(window, name).setSelected(True)
     window.details.add.click()
@@ -574,11 +882,11 @@ def test_buttons_fall_back_to_other_formats(iface, server, catalog, monkeypatch)
     monkeypatch.setattr(parquet_query, "duckdb_status", lambda: (False, None))
     window = open_window(iface, server, catalog)
     window.show_document(_points_without_tiles(catalog))
-    assert window.details.view_button.toolTip().endswith("relief (COG)")
-    assert window.details.load_button.toolTip().endswith("geojson (GeoJSON)")
-    assert window.details.tile_styles.isHidden()
-    window.details.view_button.click()
-    window.details.load_button.click()
+    assert window.details.bar.view.toolTip().endswith("relief (COG)")
+    assert window.details.bar.load.toolTip().endswith("geojson (GeoJSON)")
+    assert "Map styles" not in window.details.facts.text()
+    window.details.bar.view.trigger()
+    window.details.bar.load.trigger()
     names = sorted(layer.name() for layer in QgsProject.instance().mapLayers().values())
     assert names == ["geojson", "relief"]
     window.disconnect_canvas()
@@ -588,13 +896,12 @@ def test_view_on_map_adds_an_overview_cog(iface, server, catalog):
     # A collection whose only raster is an overview adds it with View on map.
     window = open_window(iface, server, catalog)
     window.show_document(_points_without_tiles(catalog, relief=["visual", "overview"]))
-    tip = window.details.view_button.toolTip()
+    tip = window.details.bar.view.toolTip()
     assert "relief (COG)" in tip
     assert tip.endswith("\nA quick preview of the whole dataset.")
-    # No item gives full detail, so the zoom does not matter and no note shows.
-    assert window.details.preview_note.isHidden()
+    # No item gives full detail, so the zoom does not matter.
     iface.canvas.setExtent(ZOOMED_IN)
-    window.details.view_button.click()
+    window.details.bar.view.trigger()
     (layer,) = QgsProject.instance().mapLayers().values()
     assert layer.name() == "Test points (preview)"
     assert not layer.customProperty(PREVIEW_OF)
@@ -632,7 +939,7 @@ def show_preview(iface, server, catalog, **overview):
         **overview,
     }
     window.show_document(read_document(raw, href))
-    wait_for(window.details.mosaic_button.isEnabled)
+    wait_for(window.details.bar.mosaic.isEnabled)
     return window
 
 
@@ -646,14 +953,11 @@ def _detail_layer(name):
 def test_view_on_map_adds_the_preview_when_zoomed_out(iface, server, catalog):
     window = show_preview(iface, server, catalog)
     details = window.details
-    assert not details.preview_note.isHidden()
-    assert details.preview_note.text().startswith("Zoomed out, View on map shows a quick preview")
-    assert details.preview_note.toolTip()
-    assert details.view_button.toolTip().endswith(
+    assert details.bar.view.toolTip().endswith(
         "Zoomed in, the button adds full detail for the area on screen."
     )
     iface.canvas.setExtent(ZOOMED_OUT)
-    details.view_button.click()
+    details.bar.view.trigger()
     (layer,) = QgsProject.instance().mapLayers().values()
     assert layer.name() == "Yearly tiles (preview)"
     assert layer.customProperty(PREVIEW_OF) == f"{catalog['base']}/yearly/collection.json"
@@ -664,7 +968,7 @@ def test_view_on_map_adds_the_preview_when_zoomed_out(iface, server, catalog):
 def test_view_on_map_adds_full_detail_when_zoomed_in(iface, server, catalog):
     window = show_preview(iface, server, catalog)
     iface.canvas.setExtent(ZOOMED_IN)
-    window.details.view_button.click()
+    window.details.bar.view.trigger()
     layer = _detail_layer("Yearly tiles 2022 (full detail)")
     # The map view covers tile a only, and the stack keeps its latest year.
     assert mosaic.sources(layer) == [f"{catalog['base']}/yearly/2022/a/a.tif"]
@@ -686,18 +990,18 @@ def test_view_on_map_away_from_the_collection_adds_the_preview(iface, server, ca
     )
     details = window.details
     iface.canvas.setExtent(QgsRectangle(100.0, 0.0, 100.4, 0.4))
-    details.view_button.click()
+    details.bar.view.trigger()
     (layer,) = QgsProject.instance().mapLayers().values()
     assert layer.name() == "Yearly tiles (preview)"
     assert iface.canvas.extent().intersects(layer.extent())
-    assert not any("Item dates" in item.text() for item in iface.bar.items())
-    # Outside the Item dates, a note says how to get full detail.
+    assert not any("chosen dates" in item.text() for item in iface.bar.items())
+    # Outside the chosen dates, a note says how to get full detail.
     QgsProject.instance().clear()
     details.item_dates.start.setValue(2020)
     details.item_dates.end.setValue(2020)
-    wait_for(details.mosaic_button.isEnabled)
+    wait_for(details.bar.mosaic.isEnabled)
     iface.canvas.setExtent(QgsRectangle(100.0, 0.0, 100.4, 0.4))
-    details.view_button.click()
+    details.bar.view.trigger()
     assert QgsProject.instance().mapLayersByName("Yearly tiles (preview)")
     texts = [item.text() for item in iface.bar.items()]
     assert any("Zoom in on the data, then use View on map again" in text for text in texts)
@@ -716,7 +1020,7 @@ def test_the_catalog_pixel_size_decides_without_a_read(iface, server, catalog):
         **{"proj:transform": [1.0, 0, -180, 0, -1.0, 90], "proj:code": "EPSG:4326"},
     )
     iface.canvas.setExtent(ZOOMED_OUT)
-    window.details.view_button.click()
+    window.details.bar.view.trigger()
     layer = _detail_layer("Yearly tiles 2022 (full detail)")
     assert sorted(mosaic.sources(layer)) == _yearly_sources(catalog, 2022)
     window.disconnect_canvas()
@@ -733,14 +1037,14 @@ def test_view_on_map_adds_full_detail_outside_the_preview_dates(iface, server, c
     details = window.details
     details.item_dates.start.setValue(2020)
     details.item_dates.end.setValue(2020)
-    wait_for(details.mosaic_button.isEnabled)
+    wait_for(details.bar.mosaic.isEnabled)
     iface.canvas.setExtent(ZOOMED_OUT)
-    details.view_button.click()
+    details.bar.view.trigger()
     # One year in the range is no stack, so the name has no year.
     layer = _detail_layer("Yearly tiles (full detail)")
     assert sorted(mosaic.sources(layer)) == _yearly_sources(catalog, 2020)
     texts = [item.text() for item in iface.bar.items()]
-    assert any("does not cover the Item dates" in text for text in texts)
+    assert any("does not cover the chosen dates" in text for text in texts)
     details.item_dates.clear.click()
     window.disconnect_canvas()
 
@@ -748,7 +1052,7 @@ def test_view_on_map_adds_full_detail_outside_the_preview_dates(iface, server, c
 def test_zooming_past_a_preview_offers_full_detail_once(iface, server, catalog):
     window = show_preview(iface, server, catalog)
     iface.canvas.setExtent(ZOOMED_OUT)
-    window.details.view_button.click()
+    window.details.bar.view.trigger()
     assert QgsProject.instance().mapLayersByName("Yearly tiles (preview)")
     iface.bar.clearWidgets()
     iface.canvas.setExtent(ZOOMED_IN)
@@ -776,7 +1080,7 @@ def test_zooming_past_a_preview_offers_full_detail_once(iface, server, catalog):
 def test_a_hidden_preview_offers_nothing(iface, server, catalog):
     window = show_preview(iface, server, catalog)
     iface.canvas.setExtent(ZOOMED_OUT)
-    window.details.view_button.click()
+    window.details.bar.view.trigger()
     (layer,) = QgsProject.instance().mapLayersByName("Yearly tiles (preview)")
     QgsProject.instance().layerTreeRoot().findLayer(layer.id()).setItemVisibilityChecked(False)
     iface.bar.clearWidgets()
@@ -809,7 +1113,7 @@ def test_download_all(iface, server, catalog, tmp_path, asked):
     open_collection(window)
     window.catalog_tree.header.clicked.emit()
     wait_for(lambda: window.document is not None and window.document.kind == "catalog")
-    window.details.download_all.trigger()
+    window.details.bar.download.trigger()
     wait_for(
         lambda: not window.is_busy() and asked and not window.tasks.cancel.isVisible(), timeout=60
     )
@@ -843,22 +1147,27 @@ def test_cancelled_listing_asks_nothing(iface, server, catalog, tmp_path, monkey
 def test_plugin_lifecycle(iface, catalog):
     settings = QgsSettings()
     settings.setValue(REGISTRY_URL_SETTING, f"{catalog['base']}/registry.json")
+    # The panel reports that it shows and hides only inside a window that shows.
+    iface.window.show()
     plugin = portolan_registry_qgis.classFactory(iface)
     plugin.initGui()
-    assert [action.text() for action in iface.menu] == ["Portolan Registry", "Report a bug"]
+    assert [action.text() for action in iface.menu] == ["Portolan Registry", "Report a plugin bug"]
     assert Path(portolan_registry_qgis.__file__).with_name("icon.svg").is_file()
     assert plugin.action is not None
     plugin.action.setChecked(True)
     window = plugin.window
+    # The panel docks in the QGIS window.
     assert window.isVisible()
     assert window.parent() is iface.window
-    assert not window.isModal()
+    assert not window.isFloating()
+    wait_for(lambda: iface.window.dockWidgetArea(window) == Qt.DockWidgetArea.RightDockWidgetArea)
     wait_for(lambda: rows(window.registry_list.catalogs) == ["Test catalog"])
     # Closing the window clears the toolbar button.
     window.close()
-    assert not plugin.action.isChecked()
+    wait_for(lambda: not plugin.action.isChecked())
     plugin.action.setChecked(True)
     assert window.isVisible()
+    iface.window.hide()
     settings.remove(REGISTRY_URL_SETTING)
     plugin.unload()
     assert iface.menu == []
@@ -949,91 +1258,82 @@ def test_lists_show_one_page_at_a_time(iface, server, catalog, monkeypatch):
     wait_for(lambda: rows(window.catalog_tree.tree) == ["Test points", "Show 1 more of 1"])
     window.catalog_tree.tree.itemClicked.emit(window.catalog_tree.tree.topLevelItem(1), 0)
     assert rows(window.catalog_tree.tree) == ["Test points", "Missing"]
-    # Five copies of the one registered catalog fill two pages and a half.
-    window.registry_list.entries *= 5
-    assert rows(window.registry_list.catalogs)[2] == "Show 2 more of 3 publishers"
-    window.registry_list.catalogs.itemClicked.emit(window.registry_list.catalogs.item(2))
-    assert rows(window.registry_list.catalogs)[2:] == [
-        "Test catalog",
-        "Test catalog",
-        "Show 1 more of 1 publisher",
-    ]
-    assert window.registry_list.shown.text() == "5 publishers"
+    # The list of publishers adds rows as the user scrolls to its end.
+    window.back.click()
+    float_window(window, 700, 400)
+    listed = window.registry_list
+    listed.entries *= 60
+    assert listed.tabs.text("publishers") == "Publishers  60"
+    for _ in range(20):
+        QgsApplication.processEvents()
+    held = listed.catalogs.count()
+    # The rows fill the list, and the rest waits.
+    assert listed.catalogs.verticalScrollBar().maximum() > 0
+    assert 2 < held < 60
+    listed.catalogs.scrollToBottom()
+    wait_for(lambda: listed.catalogs.count() > held)
+    window.close()
     window.disconnect_canvas()
 
 
 def test_window_layout_defaults_and_header(iface, server, catalog):
     window = open_window(iface, server, catalog)
+    window.setFloating(True)
     assert window.size() == window_module.DEFAULT_SIZE
-    assert window.splitter.widget(0) is window.pages
-    assert window.splitter.widget(1).widget().isAncestorOf(window.details.about_box)
-    # The task bar spans both panes, below the splitter, and shows only
-    # while a task runs.
-    assert not window.splitter.isAncestorOf(window.tasks)
+    assert window.splitter.widget(0) is window.catalog_tree
+    assert window.splitter.widget(1) is window.details
+    # The task strip shows only while a task runs.
     assert window.tasks.isHidden()
-    assert window.tagline.text() == "Open data registry"
     assert not window.logo.pixmap().isNull()
     # The browser link waits until the window can build its URL.
-    assert window.details.open_browser.text() == "Open in Portolan browser \u2197"
-    assert window.details.open_browser.isHidden()
-    assert not window.refresh.isHidden()
+    assert window.open_browser.text() == "Open in Portolan browser \u2197"
+    assert not window.open_browser.isVisible()
+    assert window.refresh.isVisible()
     window.disconnect_canvas()
 
 
 def test_window_restores_its_layout(iface, server, catalog):
     window = open_window(iface, server, catalog)
-    window.show()
     # Qt 6 keeps a restored window inside the screen, which is 800 pixels
     # wide offscreen, so the size fits it.
-    window.resize(720, 560)
-    window.splitter.setSizes([300, 520])
+    float_window(window, 720, 560)
+    open_catalog(window)
+    window.splitter.setSizes([260, 460])
     QgsApplication.processEvents()
     sizes = window.splitter.sizes()
     window.close()
-    assert not QgsSettings().value(window_module.GEOMETRY_SETTING).isEmpty()
+    assert QgsSettings().value(window_module.GEOMETRY_SETTING) == QSize(720, 560)
     window.disconnect_canvas()
 
     again = open_window(iface, server, catalog)
+    again.setFloating(True)
     again.show()
-    QgsApplication.processEvents()
     assert again.size() == QSize(720, 560)
+    open_catalog(again)
+    QgsApplication.processEvents()
     assert again.splitter.sizes() == sizes
     again.close()
     again.disconnect_canvas()
 
 
-def test_sections_collapse_and_remember(iface, server, catalog):
+def test_the_pages_of_a_dataset(iface, server, catalog):
     window = open_window(iface, server, catalog)
-    boxes = {
-        "About": window.details.about_box,
-        "Add to map": window.details.add_box,
-        "All files": window.details.files_box,
-        "Details": window.details.details_box,
-    }
-    for title, box in boxes.items():
-        assert isinstance(box, QgsCollapsibleGroupBox)
-        assert box.title() == title
-        assert box.settingGroup() == SETTINGS_GROUP
-        # The list of every file starts closed. The buttons cover most needs.
-        assert box.isCollapsed() is (box is window.details.files_box)
     open_collection(window)
-    window.show()
-    QgsApplication.processEvents()
-    window.details.details_box.setCollapsed(True)
-    # A collapse hides the content, but the window's own choices stay.
-    assert not window.details.facts.isVisible()
-    assert not window.details.facts.isHidden()
-    window.close()
+    details = window.details
+    assert [key for key in ("overview", "columns", "files") if details.tabs.is_shown(key)] == [
+        "overview",
+        "files",
+    ]
+    details.tabs.choose("files")
+    assert details.pages.currentIndex() == 2
+    # Another document starts at its overview, and a page with nothing to show goes.
+    tree = window.catalog_tree.tree
+    tree.setCurrentItem(tree.topLevelItem(1))
+    wait_for(lambda: "Could not read" in details.description.text())
+    assert details.tabs.current() == "overview"
+    assert details.tabs.isHidden()
+    assert details.bar.isHidden()
     window.disconnect_canvas()
-
-    again = open_window(iface, server, catalog)
-    again.show()
-    QgsApplication.processEvents()
-    assert again.details.details_box.isCollapsed()
-    assert not again.details.about_box.isCollapsed()
-    again.details.details_box.setCollapsed(False)
-    again.close()
-    again.disconnect_canvas()
 
 
 def test_hero_shows_thumbnail_or_extent(iface, server, catalog):
@@ -1082,7 +1382,7 @@ def test_pmtiles_shows_once(iface, server, catalog):
         for i in range(window.details.assets.topLevelItemCount())
     ]
     assert shown_hrefs.count(archive) == 1
-    # The rows allow more than one choice, for Add selected and Download.
+    # The rows allow more than one choice, for Add to map and Download.
     assert (
         window.details.assets.selectionMode()
         == window.details.assets.SelectionMode.ExtendedSelection
@@ -1097,7 +1397,7 @@ def test_browser_links_of_the_open_node(iface, server, catalog, monkeypatch):
         iface, server, f"{catalog['base']}/registry.json", "https://mirror.test/browse"
     )
     wait_for(lambda: rows(window.registry_list.catalogs) == ["Test catalog"])
-    assert window.details.open_browser.isHidden()
+    assert not window.open_browser.isVisible()
     entry = window.registry_list.catalogs.item(0).data(ROLE)
     # The publisher row's context menu opens the catalog in the browser.
     (action,) = window.registry_list.catalog_menu(entry).actions()
@@ -1110,15 +1410,11 @@ def test_browser_links_of_the_open_node(iface, server, catalog, monkeypatch):
     collection = f"{catalog['base']}/points/collection.json"
     link = f"https://mirror.test/browse/#/external/http:/{host}/points/collection.json"
     assert window.browser_link(collection) == link
-    assert not window.details.open_browser.isHidden()
-    window.details.open_browser.click()
+    assert window.open_browser.isVisible()
+    window.open_browser.trigger()
     assert opened[-1] == link
-    # Details link to the browser, the license, and the publisher's docs,
-    # but not to the raw STAC document. Each is one row of the table.
+    # The facts do not link to the raw STAC document.
     facts = window.details.facts.text()
-    assert ">More<" in facts
-    assert facts_module.BROWSER_LINK in facts
-    assert link in facts
     assert "STAC document" not in facts
     assert "<p>" not in facts
     window.disconnect_canvas()
@@ -1145,7 +1441,7 @@ def test_details_are_one_list_of_facts(iface, server, catalog):
     window.show_document(read_document(raw, href))
     facts = window.details.facts.text()
     keys = [cell.split("</td>")[0].rsplit(">", 1)[-1] for cell in facts.split("<tr>")[1:]]
-    assert keys == ["Publisher", "License", "Size", "Documentation", "Source", "More"]
+    assert keys == ["License", "Size", "Map styles", "Source", "Guide"]
     assert facts.count(">License<") == 1
     assert "Custom terms: " in facts
     assert facts.count(portal) == 1
@@ -1188,8 +1484,8 @@ def test_check_mark_after_add(iface, server, catalog):
     assert "already reads this file" in row.toolTip(0)
     assert not asset_row(window, "relief").data(0, ON_MAP_ROLE)
     # A GeoParquet copy and the vector tiles keep their source in a property.
-    window.details.view_button.click()
-    window.details.load_button.click()
+    window.details.bar.view.trigger()
+    window.details.bar.load.trigger()
     wait_for(lambda: len(QgsProject.instance().mapLayers()) == 3, timeout=60)
     assert asset_row(window, "Point tiles").data(0, ON_MAP_ROLE)
     assert asset_row(window, "data").data(0, ON_MAP_ROLE)
@@ -1225,8 +1521,8 @@ def test_scope_area_drives_a_parquet_add(iface, server, catalog):
     area = _polygon_layer(L_SHAPE)
     window.details.scope_picker.choose(FROM_LAYER)
     window.details.scope_picker.layer_combo.setLayer(area)
-    assert window.details.load_button.isEnabled()
-    window.details.load_button.click()
+    assert window.details.bar.load.isEnabled()
+    window.details.bar.load.trigger()
     wait_for(lambda: len(QgsProject.instance().mapLayers()) == 2, timeout=60)
     (layer,) = QgsProject.instance().mapLayersByName("points")
     assert sorted(f["id"] for f in layer.getFeatures()) == list(range(10, 21))
@@ -1239,15 +1535,15 @@ def test_an_incomplete_scope_blocks_the_parquet_load(iface, server, catalog):
     open_collection(window)
     window.details.scope_picker.choose(FROM_LAYER)
     # No polygon layer is in the project, so the scope is not complete.
-    assert not window.details.load_button.isEnabled()
-    assert not window.details.download_all.isEnabled()
-    assert window.details.scope_hint.text() == "Choose a polygon layer."
-    assert not window.details.scope_hint.isHidden()
+    assert not window.details.bar.load.isEnabled()
+    assert not window.details.bar.download.isEnabled()
+    assert window.details.bar.note.text() == "Choose a polygon layer."
+    assert not window.details.bar.note_row.isHidden()
     # The vector tiles do not read the scope, so View on map still works.
-    assert window.details.view_button.isEnabled()
+    assert window.details.bar.view.isEnabled()
     window.details.scope_picker.choose(EVERYTHING)
-    assert window.details.load_button.isEnabled()
-    assert window.details.scope_hint.isHidden()
+    assert window.details.bar.load.isEnabled()
+    assert window.details.bar.note_row.isHidden()
     window.disconnect_canvas()
 
 
@@ -1291,13 +1587,13 @@ def test_plain_parquet_is_a_table(iface, server, catalog):
     }
     window.show_document(read_document(raw, href))
     row = asset_row(window, "plain")
-    assert row.data(0, BADGE_ROLE)[0] == "Parquet"
-    assert window.details.load_button.text() == "Load table"
-    assert loadable.TABLE_TIP in window.details.load_button.toolTip()
-    assert "plain (Parquet)" in window.details.load_button.toolTip()
+    assert row.data(0, DETAIL_ROLE)[0] == "Parquet"
+    assert window.details.bar.load.text() == "Load table"
+    assert loadable.TABLE_TIP in window.details.bar.load.toolTip()
+    assert "plain (Parquet)" in window.details.bar.load.toolTip()
     # A table has no geometry, so no area applies to it.
-    assert window.details.scope_row.isHidden()
-    window.details.load_button.click()
+    assert window.details.bar.area.isHidden()
+    window.details.bar.load.trigger()
     wait_for(lambda: len(QgsProject.instance().mapLayers()) == 1, timeout=60)
     (layer,) = QgsProject.instance().mapLayers().values()
     assert not layer.isSpatial()
@@ -1342,18 +1638,18 @@ def _show_census(iface, server, catalog):
 def test_load_full_data_takes_the_file_with_geometry(iface, server, catalog):
     window, census = _show_census(iface, server, catalog)
     # The button waits while the window reads which file has geometry.
-    assert not window.details.load_button.isEnabled()
-    assert window.details.load_button.toolTip() == "Checking which file holds the geometry…"
+    assert not window.details.bar.load.isEnabled()
+    assert window.details.bar.load.toolTip() == "Checking which file holds the geometry…"
     wait_for(lambda: window.details.targets.load.title == "radios")
-    assert asset_row(window, "metadata").data(0, BADGE_ROLE)[0] == "Parquet"
-    assert asset_row(window, "radios").data(0, BADGE_ROLE)[0] == "GeoParquet"
-    assert "radios (GeoParquet)" in window.details.load_button.toolTip()
-    wait_for(window.details.load_button.isEnabled)
+    assert asset_row(window, "metadata").data(0, DETAIL_ROLE)[0] == "Parquet"
+    assert asset_row(window, "radios").data(0, DETAIL_ROLE)[0] == "GeoParquet"
+    assert "radios (GeoParquet)" in window.details.bar.load.toolTip()
+    wait_for(window.details.bar.load.isEnabled)
     # The window keeps the answer, so the same document shows it at once.
     window.show_document(census)
     assert window.details.targets.load.title == "radios"
-    assert window.details.load_button.isEnabled()
-    window.details.load_button.click()
+    assert window.details.bar.load.isEnabled()
+    window.details.bar.load.trigger()
     wait_for(lambda: len(QgsProject.instance().mapLayers()) == 1, timeout=60)
     (layer,) = QgsProject.instance().mapLayers().values()
     assert layer.isSpatial()
@@ -1385,7 +1681,7 @@ def test_an_unreadable_file_does_not_start_the_read_again(iface, server, catalog
     window, _census_document = _show_census(iface, server, catalog)
     wait_for(lambda: reads and not window.reading_kinds())
     # The window marks the files once. That starts no second read.
-    wait_for(window.details.load_button.isEnabled)
+    wait_for(window.details.bar.load.isEnabled)
     assert len(reads) == 1
     # The catalog's own columns decide, so the first file loads.
     assert window.details.targets.load.title == "metadata"
@@ -1417,8 +1713,8 @@ def test_the_end_of_a_geometry_read_keeps_the_users_choices(iface, server, catal
     wait_for(lambda: window.details.targets.load.title == "radios")
     assert window.document.href == census.href
     assert asset_row(window, "radios").isSelected()
-    assert asset_row(window, "radios").data(0, BADGE_ROLE)[0] == "GeoParquet"
-    assert asset_row(window, "metadata").data(0, BADGE_ROLE)[0] == "Parquet"
+    assert asset_row(window, "radios").data(0, DETAIL_ROLE)[0] == "GeoParquet"
+    assert asset_row(window, "metadata").data(0, DETAIL_ROLE)[0] == "Parquet"
     assert sql.file.currentIndex() == 1
     window.disconnect_canvas()
 
@@ -1440,9 +1736,9 @@ def test_a_read_for_another_document_ends_the_wait(iface, server, catalog, held_
     window.show_document(shared)
     # The read of a.parquet ends, but points.parquet is still unknown.
     wait_for(lambda: f"{catalog['base']}/parts/a/a.parquet" in window.known_kinds(shared))
-    assert not window.details.load_button.isEnabled()
+    assert not window.details.bar.load.isEnabled()
     held_geometry.set()
-    wait_for(window.details.load_button.isEnabled)
+    wait_for(window.details.bar.load.isEnabled)
     assert window.details.targets.load.title == "points"
     window.disconnect_canvas()
 
@@ -1482,9 +1778,9 @@ def test_an_https_glob_disables_load_full_data(iface, server, catalog):
         "assets": {"data": {"href": "./zone=*/*.parquet", "roles": ["data"]}},
     }
     window.show_document(read_document(raw, f"{catalog['base']}/table/collection.json"))
-    assert not window.details.load_button.isHidden()
-    assert not window.details.load_button.isEnabled()
-    tip = window.details.load_button.toolTip()
+    assert window.details.bar.load.isVisible()
+    assert not window.details.bar.load.isEnabled()
+    tip = window.details.bar.load.toolTip()
     assert f"{catalog['base']}/table/zone=*/*.parquet" in tip
     assert "s3://" in tip
     window.disconnect_canvas()
@@ -1516,9 +1812,9 @@ def test_a_listed_glob_downloads_each_partition(iface, server, listed_glob, aske
     window = open_window(iface, server, listed_glob)
     open_catalog(window)
     _show_glob(window, listed_glob)
-    assert window.details.load_button.isEnabled()
+    assert window.details.bar.load.isEnabled()
     asset_row(window, "data").setSelected(True)
-    window.details.download_selected.trigger()
+    window.details.download_files.click()
     wait_for((tmp_path / "parts" / "b" / "b.parquet").is_file, timeout=60)
     assert (tmp_path / "parts" / "a" / "a.parquet").is_file()
     window.disconnect_canvas()
@@ -1530,7 +1826,7 @@ def test_an_unlisted_glob_says_why_it_neither_adds_nor_downloads(iface, server, 
     _show_glob(window, catalog)
     asset_row(window, "data").setSelected(True)
     window.details.add.click()
-    window.details.download_selected.trigger()
+    window.details.download_files.click()
     wait_for(lambda: sum("cannot list" in item.text() for item in iface.bar.items()) == 2)
     assert QgsProject.instance().mapLayers() == {}
     window.disconnect_canvas()
@@ -1545,9 +1841,9 @@ def test_an_https_glob_with_items_loads_the_items(iface, server, catalog):
     assert isinstance(raw, dict)
     raw["assets"] = {"data": {"href": "./*/*.parquet", "roles": ["data"]}}
     window.show_document(read_document(raw, href))
-    wait_for(window.details.load_button.isEnabled)
-    assert "each item" in window.details.load_button.toolTip()
-    window.details.load_button.click()
+    wait_for(window.details.bar.load.isEnabled)
+    assert "each item" in window.details.bar.load.toolTip()
+    window.details.bar.load.trigger()
     wait_for(lambda: len(QgsProject.instance().mapLayers()) == 1, timeout=60)
     (layer,) = QgsProject.instance().mapLayers().values()
     assert layer.name() == "parts"
@@ -1563,9 +1859,9 @@ def test_geoparquet_items_add_as_one_layer(iface, server, catalog):
     wait_for(lambda: rows(window.details.assets) == ["a", "b"])
     # Each item row shows its GeoParquet file once the item is read.
     wait_for(lambda: hasattr(asset_row(window, "b").data(0, ROLE), "asset"))
-    assert asset_row(window, "b").data(0, BADGE_ROLE)[:2] == ("GeoParquet", "parquet")
-    wait_for(window.details.mosaic_button.isEnabled)
-    window.details.mosaic_button.click()
+    assert asset_row(window, "b").data(0, DETAIL_ROLE)[0] == "2026-01-01"
+    wait_for(window.details.bar.mosaic.isEnabled)
+    window.details.bar.mosaic.trigger()
     wait_for(lambda: len(QgsProject.instance().mapLayers()) == 1, timeout=60)
     (layer,) = QgsProject.instance().mapLayers().values()
     assert layer.name() == "Test parts"
@@ -1580,14 +1876,14 @@ def test_item_collection_adds_one_mosaic(iface, server, catalog):
     window.catalog_tree.tree.setCurrentItem(collection.child(0))
     wait_for(lambda: window.document is not None)
     assert window.document.title == "Test tiles"
-    assert not window.details.mosaic_button.isHidden()
-    assert window.details.view_button.isHidden()
-    assert window.details.load_button.isHidden()
-    assert "Add as one layer" in window.details.no_assets.text()
+    assert window.details.bar.mosaic.isVisible()
+    assert not window.details.bar.view.isVisible()
+    assert not window.details.bar.load.isVisible()
+    assert window.details.bar.split.main.text() == "Add as one layer"
     # The map view covers item a only.
     iface.canvas.setExtent(QgsRectangle(10.9, 43.9, 11.5, 44.7))
     window.details.scope_picker.choose(MAP_VIEW)
-    window.details.mosaic_button.click()
+    window.details.bar.mosaic.trigger()
     wait_for(lambda: len(QgsProject.instance().mapLayers()) == 1, timeout=60)
     (layer,) = QgsProject.instance().mapLayers().values()
     assert layer.name() == "Test tiles"
@@ -1602,8 +1898,17 @@ def show_yearly(iface, server, catalog):
     open_catalog(window)
     href = f"{catalog['base']}/yearly/collection.json"
     window.show_document(read_document(network.fetch_json(href), href))
-    wait_for(window.details.mosaic_button.isEnabled)
+    wait_for(window.details.bar.mosaic.isEnabled)
     return window
+
+
+def add_whole_mosaic(details):
+    """Add every item of the open collection as one layer, and return the layer."""
+    details.scope_picker.choose(EVERYTHING)
+    details.bar.mosaic.trigger()
+    wait_for(lambda: len(QgsProject.instance().mapLayers()) == 1, timeout=60)
+    (layer,) = QgsProject.instance().mapLayers().values()
+    return layer
 
 
 def _yearly_sources(catalog, year):
@@ -1614,14 +1919,10 @@ def test_year_catalogs_add_the_latest_year_as_one_layer(iface, server, catalog):
     window = show_yearly(iface, server, catalog)
     details = window.details
     # The mirror lists the items below the year catalogs.
-    assert not details.mosaic_button.isHidden()
-    assert not details.mosaic_gdal.isHidden()
-    assert not details.dates_row.isHidden()
-    assert "Add as one layer" in details.no_assets.text()
-    details.scope_picker.choose(EVERYTHING)
-    details.mosaic_button.click()
-    wait_for(lambda: len(QgsProject.instance().mapLayers()) == 1, timeout=60)
-    (layer,) = QgsProject.instance().mapLayers().values()
+    assert details.bar.mosaic.isVisible()
+    assert details.bar.copy_mosaic_gdal.isVisible()
+    assert not details.item_dates.isHidden()
+    layer = add_whole_mosaic(details)
     assert sorted(mosaic.sources(layer)) == _yearly_sources(catalog, 2022)
     notice = "the area has 2 dates of the same tiles. The layer shows the latest, 2022."
     assert any(notice in item.text() for item in iface.bar.items())
@@ -1634,9 +1935,9 @@ def test_item_dates_choose_another_year_of_the_stack(iface, server, catalog):
     details.item_dates.start.setValue(2020)
     details.item_dates.end.setValue(2020)
     details.scope_picker.choose(EVERYTHING)
-    wait_for(details.mosaic_button.isEnabled)
+    wait_for(details.bar.mosaic.isEnabled)
     iface.bar.clearWidgets()
-    details.mosaic_button.click()
+    details.bar.mosaic.trigger()
     wait_for(lambda: len(QgsProject.instance().mapLayers()) == 1, timeout=60)
     (layer,) = QgsProject.instance().mapLayers().values()
     assert sorted(mosaic.sources(layer)) == _yearly_sources(catalog, 2020)
@@ -1649,19 +1950,19 @@ def test_item_dates_choose_another_year_of_the_stack(iface, server, catalog):
 def open_item_files(iface, server, catalog):
     """Open the "2 files" row of the tiles catalog, and wait until a mosaic can start."""
     window, collection = open_tiles(iface, server, catalog)
-    # The item list searches the mirror only while "All files" is open.
-    window.details.files_box.setCollapsed(False)
     window.catalog_tree.tree.setCurrentItem(collection.child(0))
-    wait_for(lambda: window.document is not None and window.details.mosaic_button.isEnabled())
+    wait_for(lambda: window.document is not None and window.details.bar.mosaic.isEnabled())
+    # The item list searches the mirror only while the files show.
+    window.details.tabs.choose("files")
     return window
 
 
 def _check_waits(window, iface, reason):
     """Check that the long actions wait while a task runs, and say ``reason``."""
     assert window.is_busy()
-    assert not window.details.mosaic_button.isEnabled()
-    assert not window.details.download_all.isEnabled()
-    assert not window.details.download_selected.isEnabled()
+    assert not window.details.bar.mosaic.isEnabled()
+    assert not window.details.bar.download.isEnabled()
+    assert not window.details.download_files.isEnabled()
     # A direct call does nothing either.
     before = window.tasks.progress.format()
     window.add_mosaic()
@@ -1731,11 +2032,11 @@ def test_one_task_uses_the_progress_bar_at_a_time(iface, server, catalog, asked,
     monkeypatch.setattr(DownloadJob, "start", lambda _job: None)
     wait_for(lambda: hasattr(asset_row(window, "a").data(0, ROLE), "asset"))
     asset_row(window, "a").setSelected(True)
-    window.details.download_selected.trigger()
+    window.details.download_files.click()
     _check_waits(window, iface, "Wait for the download to finish")
     window.tasks.cancel.click()
     wait_for(lambda: not window.is_busy())
-    assert window.details.mosaic_button.isEnabled()
+    assert window.details.bar.mosaic.isEnabled()
     window.disconnect_canvas()
 
 
@@ -1777,10 +2078,10 @@ def test_a_failed_mosaic_search_does_not_leave_the_window_busy(iface, server, ca
 
     # The search ends, and its callback fails before the build starts.
     monkeypatch.setattr(loading_module, "clip_wkt", broken)
-    window.details.mosaic_button.click()
+    window.details.bar.mosaic.trigger()
     wait_for(lambda: not window.is_busy(), timeout=60)
     monkeypatch.undo()
-    window.details.mosaic_button.click()
+    window.details.bar.mosaic.trigger()
     wait_for(lambda: len(QgsProject.instance().mapLayers()) == 1, timeout=60)
     window.disconnect_canvas()
 
@@ -1809,7 +2110,7 @@ def _start_held_listing(window, monkeypatch):
     window.catalog_tree.header.clicked.emit()
     wait_for(lambda: window.document is not None and window.document.kind == "catalog")
     reading, release = _held_fetch(monkeypatch)
-    window.details.download_all.trigger()
+    window.details.bar.download.trigger()
     wait_for(reading.is_set)
     return release
 
@@ -1817,7 +2118,7 @@ def _start_held_listing(window, monkeypatch):
 def test_cancel_stops_a_mosaic_search(iface, server, catalog, monkeypatch):
     window = open_item_files(iface, server, catalog)
     searching = _held_search(monkeypatch)
-    window.details.mosaic_button.click()
+    window.details.bar.mosaic.trigger()
     wait_for(searching.is_set)
     assert not window.tasks.cancel.isHidden()
     window.tasks.cancel.click()
@@ -1841,7 +2142,7 @@ def test_cancel_stops_a_mosaic_build(iface, server, catalog, monkeypatch):
         raise mosaic.MosaicCancelledError(msg)
 
     monkeypatch.setattr(mosaic, "write_vrt", held)
-    window.details.mosaic_button.click()
+    window.details.bar.mosaic.trigger()
     wait_for(building.is_set, timeout=60)
     wait_for(lambda: not window.tasks.cancel.isHidden())
     window.tasks.cancel.click()
@@ -1882,11 +2183,11 @@ def test_a_failed_listing_does_not_leave_the_window_busy(
     monkeypatch.setattr(QMessageBox, "question", broken)
     logged: list[str] = []
     monkeypatch.setattr(network, "report_failure", logged.append)
-    window.details.download_all.trigger()
+    window.details.bar.download.trigger()
     wait_for(lambda: logged, timeout=60)
     assert "broken on purpose" in logged[0]
     assert not window.is_busy()
-    assert window.details.download_all.isEnabled()
+    assert window.details.bar.download.isEnabled()
     window.disconnect_canvas()
 
 
@@ -1911,8 +2212,8 @@ def test_large_mosaic_asks_first(iface, server, catalog, monkeypatch):
     window, collection = open_tiles(iface, server, catalog)
     window.catalog_tree.tree.setCurrentItem(collection)
     wait_for(lambda: window.document is not None)
-    window.details.mosaic_button.click()
-    wait_for(lambda: asked and window.details.mosaic_button.isEnabled(), timeout=60)
+    window.details.bar.mosaic.trigger()
+    wait_for(lambda: asked and window.details.bar.mosaic.isEnabled(), timeout=60)
     assert asked[0].startswith("2 files of Test tiles")
     assert QgsProject.instance().mapLayers() == {}
     window.disconnect_canvas()
@@ -1958,7 +2259,7 @@ def test_download_keeps_the_items_in_the_scope(iface, server, catalog, tmp_path,
     wait_for(lambda: window.document is not None)
     iface.canvas.setExtent(QgsRectangle(10.9, 43.9, 11.5, 44.7))
     window.details.scope_picker.choose(MAP_VIEW)
-    window.details.download_all.trigger()
+    window.details.bar.download.trigger()
     wait_for(
         lambda: asked and not window.is_busy() and not window.tasks.cancel.isVisible(), timeout=60
     )
@@ -1975,8 +2276,8 @@ def test_download_clips_the_parquet_to_the_scope(iface, server, catalog, tmp_pat
     area = _polygon_layer(L_SHAPE)
     window.details.scope_picker.choose(FROM_LAYER)
     window.details.scope_picker.layer_combo.setLayer(area)
-    # Download in Add to map downloads everything in the area.
-    window.details.download_all.trigger()
+    # Download… downloads everything in the area.
+    window.details.bar.download.trigger()
     clipped = tmp_path / "points.gpkg"
     wait_for(lambda: clipped.is_file() and not window.is_busy(), timeout=60)
     wait_for(lambda: any("Wrote 11 features" in item.text() for item in iface.bar.items()))
@@ -2007,13 +2308,13 @@ def test_quarter_rows_add_the_browse_mosaic_not_the_index(iface, server, catalog
         f"{catalog['base']}/quarters/quarter={quarter}/overview.tif"
         for quarter in ("2025.Q3", "2025.Q4")
     ]
-    assert all(row.data(0, BADGE_ROLE)[:2] == ("COG", "cog") for row in read_rows())
-    assert not window.details.mosaic_button.isHidden()
+    assert all(row.data(0, DETAIL_ROLE)[0] for row in read_rows())
+    assert window.details.bar.mosaic.isVisible()
     window.disconnect_canvas()
 
 
-ROW_A = "2026-01-01 \u00b7 a"
-ROW_B = "2020-01-01 \u00b7 b"
+ROW_A = "a"
+ROW_B = "b"
 
 
 def test_item_collection_lists_its_files(iface, server, catalog, monkeypatch):
@@ -2024,15 +2325,11 @@ def test_item_collection_lists_its_files(iface, server, catalog, monkeypatch):
     # that lists the rest. Add as one layer covers every file, so no row
     # stands for all of them.
     wait_for(lambda: rows(details.assets) == [ROW_A, "Show 1 more of 1 item"])
-    # The line counts the items, and the title counts nothing.
-    assert details.items_line.text() == "2 items"
-    assert details.files_box.title() == "All files"
+    assert details.items_line.text() == "Newest first"
+    assert details.tabs.text("files") == "Files  2"
     a = asset_row(window, "a")
-    assert a.data(0, BADGE_ROLE)[:2] == ("COG", "cog")
+    assert a.data(0, DETAIL_ROLE)[0].startswith("2026-01-01")
     assert a.data(0, ROLE).href == f"{catalog['base']}/tiles/a/a.tif"
-    # The explanation stays under the list, not in place of it.
-    assert not details.no_assets.isHidden()
-    assert not details.assets.isHidden()
     details.assets.itemClicked.emit(details.assets.topLevelItem(1), 0)
     wait_for(lambda: rows(details.assets) == [ROW_A, ROW_B])
     assert details.assets.selectedItems() == []
@@ -2040,7 +2337,7 @@ def test_item_collection_lists_its_files(iface, server, catalog, monkeypatch):
     # A single item file adds as its own layer, and its row shows the mark.
     asset_row(window, "b").setSelected(True)
     assert details.add.isEnabled()
-    assert details.download_selected.isEnabled()
+    assert details.download_files.isEnabled()
     details.add.click()
     wait_for(lambda: len(QgsProject.instance().mapLayers()) == 1, timeout=60)
     assert asset_row(window, "b").data(0, ON_MAP_ROLE)
@@ -2057,7 +2354,7 @@ def test_the_thumbnail_shows_when_the_kinds_change(iface, server, catalog, monke
     picture = window.images.get(thumb)
     pending = []
     monkeypatch.setattr(window.images, "request", lambda url, show: pending.append((url, show)))
-    window.details.show_document(document, None, None)
+    window.details.show_document(document, None)
     assert not window.details.hero.has_picture
     # The window marks the GeoParquet kinds in a copy while the thumbnail loads.
     monkeypatch.setattr(window, "_document", dataclasses.replace(document))
@@ -2167,7 +2464,7 @@ def test_the_item_rows_fill_when_the_kinds_change(iface, server, catalog, monkey
 
     monkeypatch.setattr(DocumentCache, "open", deferred)
     document = window.document
-    details.show_document(document, None, None)
+    details.show_document(document, None)
     assert not hasattr(asset_row(window, "a").data(0, ROLE), "asset")
     # The window marks the GeoParquet kinds in a copy while the items load.
     monkeypatch.setattr(window, "_document", dataclasses.replace(document))
@@ -2197,27 +2494,40 @@ def test_the_item_filter_keeps_the_items_in_the_area(iface, server, catalog):
     window = open_item_files(iface, server, catalog)
     details = window.details
     wait_for(lambda: rows(details.assets) == [ROW_A, ROW_B])
-    # With "Everything", the filter is off and waits for an area.
+    # With "Everything", the filter is off and offers the map view.
     assert not details.items_filter.isChecked()
+    assert details.items_filter.text() == "Only files in the map view"
+    # An area without a layer cannot filter the files.
+    details.scope_picker.choose(FROM_LAYER)
     assert not details.items_filter.isEnabled()
-    assert "Choose an area of interest" in details.items_filter.toolTip()
+    assert not details.items_filter.isChecked()
+    assert details.items_filter.toolTip() == details.scope_picker.problem()
+    details.scope_picker.choose(MAP_VIEW)
+    assert details.items_filter.isEnabled()
+    assert details.items_filter.isChecked()
     # A chosen area turns the filter on. The line names the area and the total.
     iface.canvas.setExtent(QgsRectangle(10.9, 43.9, 11.5, 44.7))
     details.scope_picker.choose(MAP_VIEW)
     assert details.items_filter.isChecked()
-    assert details.items_filter.isEnabled()
-    assert "the map extent" in details.items_filter.toolTip()
     wait_for(lambda: rows(details.assets) == [ROW_A])
-    assert details.items_line.text().startswith("1 item in the map extent, of 2")
-    assert 'href="all"' in details.items_line.text()
+    assert details.items_line.text() == "1 of 2"
     # A move of the map lists the items again.
     iface.canvas.setExtent(QgsRectangle(11.9, 43.9, 12.5, 44.7))
     wait_for(lambda: rows(details.assets) == [ROW_B])
-    # "Show all" turns the filter off, and the area stays.
-    details.items_line.linkActivated.emit("all")
-    assert not details.items_filter.isChecked()
+    # A drawing that stops brings the filter back, also when the map moved.
+    details.scope_picker.choose(DRAW)
+    assert not details.items_filter.isEnabled()
+    iface.canvas.setExtent(QgsRectangle(10.9, 43.9, 11.5, 44.7))
+    details.scope_picker.choose(MAP_VIEW)
+    assert details.items_filter.isEnabled()
+    assert details.items_filter.isChecked()
+    wait_for(lambda: rows(details.assets) == [ROW_A])
+    iface.canvas.setExtent(QgsRectangle(11.9, 43.9, 12.5, 44.7))
+    wait_for(lambda: rows(details.assets) == [ROW_B])
+    # The user can turn the filter off, and the area stays.
+    details.items_filter.setChecked(False)
     wait_for(lambda: rows(details.assets) == [ROW_A, ROW_B])
-    assert details.items_line.text() == "2 items"
+    assert details.items_line.text() == "Newest first"
     assert details.scope_picker.choice() == MAP_VIEW
     # The user can turn it on again. "Everything" turns it off.
     details.items_filter.setChecked(True)
@@ -2225,20 +2535,22 @@ def test_the_item_filter_keeps_the_items_in_the_area(iface, server, catalog):
     details.scope_picker.choose(EVERYTHING)
     assert not details.items_filter.isChecked()
     wait_for(lambda: rows(details.assets) == [ROW_A, ROW_B])
+    # Without a chosen area, the filter chooses the map view.
+    details.items_filter.setChecked(True)
+    assert details.scope_picker.choice() == MAP_VIEW
+    wait_for(lambda: rows(details.assets) == [ROW_B])
     window.disconnect_canvas()
 
 
-def test_the_item_list_waits_for_all_files_to_open(iface, server, catalog):
+def test_the_item_list_waits_for_the_files_to_show(iface, server, catalog):
     window = open_item_files(iface, server, catalog)
     details = window.details
     wait_for(lambda: rows(details.assets) == [ROW_A, ROW_B])
-    details.files_box.setCollapsed(True)
+    details.tabs.choose("overview")
     iface.canvas.setExtent(QgsRectangle(10.9, 43.9, 11.5, 44.7))
     details.scope_picker.choose(MAP_VIEW)
     wait_for(lambda: rows(details.assets) == [])
-    # A box that does not show sends no signal, so the test sends the one of a click.
-    details.files_box.setCollapsed(False)
-    details.files_box.collapsedStateChanged.emit(False)
+    details.tabs.choose("files")
     wait_for(lambda: rows(details.assets) == [ROW_A])
     window.disconnect_canvas()
 
@@ -2251,11 +2563,11 @@ def test_the_item_filter_reads_the_items_without_duckdb(iface, server, catalog, 
     # Without DuckDB and with no filter, the rows page the item documents of the collection.
     wait_for(lambda: all(hasattr(asset_row(window, k).data(0, ROLE), "asset") for k in "ab"))
     assert rows(details.assets) == ["a", "b"]
-    assert details.items_line.text() == "2 items"
+    assert details.tabs.text("files") == "Files  2"
     iface.canvas.setExtent(QgsRectangle(11.9, 43.9, 12.5, 44.7))
     details.scope_picker.choose(MAP_VIEW)
     wait_for(lambda: rows(details.assets) == [ROW_B])
-    assert details.items_line.text().startswith("1 item in the map extent, of 2")
+    assert details.items_line.text() == "1 of 2"
     window.disconnect_canvas()
 
 
@@ -2270,12 +2582,13 @@ def test_the_item_list_keeps_its_answer_when_the_kinds_change(iface, server, cat
     monkeypatch.setattr(details_module, "find_items", slow)
     window, collection = open_tiles(iface, server, catalog)
     details = window.details
-    details.files_box.setCollapsed(False)
     try:
         window.catalog_tree.tree.setCurrentItem(collection.child(0))
+        wait_for(lambda: window.document is not None)
+        details.tabs.choose("files")
         wait_for(
             lambda: (
-                window.document is not None and details.items_line.text() == "Finding the items…"
+                window.document is not None and details.items_line.text() == "Finding the files…"
             )
         )
         copy = dataclasses.replace(window.document)
@@ -2284,7 +2597,7 @@ def test_the_item_list_keeps_its_answer_when_the_kinds_change(iface, server, cat
     finally:
         release.set()
     wait_for(lambda: rows(details.assets) == [ROW_A, ROW_B])
-    assert details.items_line.text() == "2 items"
+    assert details.items_line.text() == "Newest first"
     window.disconnect_canvas()
 
 
@@ -2313,11 +2626,11 @@ def test_an_index_that_the_kinds_reveal_lists_the_items(
         ),
     )
     monkeypatch.setattr(window, "_document", plain)
-    details.show_document(plain, None, None)
+    details.show_document(plain, None)
     if linked:
         # Each row reads its item document.
         wait_for(lambda: rows(details.assets)[-2:] == ["a", "b"])
-    assert details.dates_row.isHidden() is not linked
+    assert details.item_dates.isHidden() is not linked
     marked = dataclasses.replace(
         plain,
         assets=tuple(
@@ -2327,7 +2640,7 @@ def test_an_index_that_the_kinds_reveal_lists_the_items(
     )
     monkeypatch.setattr(window, "_document", marked)
     details.apply_kinds(marked, probing=False)
-    assert not details.dates_row.isHidden()
+    assert not details.item_dates.isHidden()
     wait_for(lambda: rows(details.assets)[-2:] == [ROW_A, ROW_B])
     window.disconnect_canvas()
 
@@ -2345,11 +2658,11 @@ def test_the_window_says_when_the_map_does_not_fit_the_file(
         texts = [item.text() for item in iface.bar.items()]
         return len([text for text in texts if "does not fit the CRS" in text])
 
-    window.details.load_button.click()
+    window.details.bar.load.trigger()
     wait_for(lambda: QgsProject.instance().mapLayers(), timeout=60)
     assert notices() == 1
     iface.bar.clearWidgets()
-    window.details.download_all.trigger()
+    window.details.bar.download.trigger()
     wait_for(lambda: any("Wrote 200" in item.text() for item in iface.bar.items()), timeout=60)
     assert notices() == 1
     assert asked

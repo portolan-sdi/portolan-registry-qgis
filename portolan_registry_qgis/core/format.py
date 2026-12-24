@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from urllib.parse import urlsplit
 
-from portolan_registry_qgis.core.i18n import N_, _, count, decimal
+from portolan_registry_qgis.core.i18n import N_, _, count, decimal, ngettext, number
 
 # The symbols of the byte units, from bytes to petabytes.
 _UNITS = (
@@ -108,9 +108,28 @@ def catalog_summary(
     return ", ".join(parts)
 
 
-def collection_summary(catalog_title: str, license_id: str | None, years: str) -> str:
-    """Return one line about a collection: its catalog, its license, and its years."""
-    return ", ".join(part for part in (catalog_title, license_id, years) if part)
+def short_title(title: str, above: str) -> str:
+    """Return ``title`` without the title of its parent ``above`` at its start.
+
+    A tree cuts a long title at its end, where the titles of siblings differ.
+    """
+    rest = title.removeprefix(above) if above else title
+    words = rest.lstrip(" ,;:-\u2013\u2014|/(")
+    if rest in (title, words) or len(words) < 2:
+        return title
+    if rest.lstrip().startswith("("):
+        words = words.removesuffix(")")
+    return words[:1].upper() + words[1:]
+
+
+def makers_label(names: tuple[str, ...]) -> str:
+    """Return the first of ``names`` and the number of the others, or "" when there is none."""
+    if len(names) < 2:
+        return "".join(names)
+    others = len(names) - 1
+    # Translators: {name} is an organization, and {n} counts the organizations that are not shown.
+    message = ngettext("{name} and {n} more", "{name} and {n} more", others)
+    return message.format(name=names[0], n=number(others))
 
 
 # STAC license values that name no license. The details say what they mean.

@@ -9,6 +9,8 @@ from portolan_registry_qgis.core.format import (
     human_size,
     license_name,
     link_label,
+    makers_label,
+    short_title,
 )
 
 
@@ -62,6 +64,32 @@ def test_format_label_defaults_to_not_tabular():
 )
 def test_catalog_summary(args, text):
     assert catalog_summary(*args) == text
+
+
+@pytest.mark.parametrize(
+    ("names", "text"),
+    [((), ""), (("a",), "a"), (("a", "b"), "a and 1 more"), (("a", "b", "c"), "a and 2 more")],
+)
+def test_makers_label(names, text):
+    assert makers_label(names) == text
+
+
+@pytest.mark.parametrize(
+    ("title", "above", "text"),
+    [
+        ("Roads, 2024", "Roads", "2024"),
+        ("Roads (north)", "Roads", "North"),
+        ("Roads \u2013 main (old)", "Roads", "Main (old)"),
+        # The title goes on with the same word, so the start is no parent title.
+        ("Roadside trees", "Road", "Roadside trees"),
+        ("Roads", "Roads", "Roads"),
+        ("Roads 1", "Roads", "Roads 1"),
+        ("Parks", "Roads", "Parks"),
+        ("Parks", "", "Parks"),
+    ],
+)
+def test_short_title(title, above, text):
+    assert short_title(title, above) == text
 
 
 @pytest.mark.parametrize(

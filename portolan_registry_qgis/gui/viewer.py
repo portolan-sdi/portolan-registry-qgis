@@ -79,7 +79,7 @@ class Viewer:
             if not in_dates:
                 self._messages.info(
                     _(
-                        "The preview of {title} does not cover the Item dates. Zoom in on "
+                        "The preview of {title} does not cover the chosen dates. Zoom in on "
                         "the data, then use View on map again for full detail."
                     ).format(title=title)
                 )
@@ -90,7 +90,7 @@ class Viewer:
                 dataset,
                 dates,
                 _(
-                    "The preview of {title} does not cover the Item dates. "
+                    "The preview of {title} does not cover the chosen dates. "
                     "View on map adds full detail for the area on screen."
                 ).format(title=title),
             )

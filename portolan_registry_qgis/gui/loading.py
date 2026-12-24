@@ -73,17 +73,17 @@ def stack_notice(stack: str, title: str, period: mirror.Period) -> str:
     if stack == STACK_COMMANDS:
         text = ngettext(
             "{title}: the area has {n} date of the same tiles. The commands use the "
-            "latest, {period}. To use another year, set Item dates.",
+            "latest, {period}. To use another year, set Dates.",
             "{title}: the area has {n} dates of the same tiles. The commands use the "
-            "latest, {period}. To use another year, set Item dates.",
+            "latest, {period}. To use another year, set Dates.",
             period.dates,
         )
     else:
         text = ngettext(
             "{title}: the area has {n} date of the same tiles. The layer shows the "
-            "latest, {period}. To add another year, set Item dates.",
+            "latest, {period}. To add another year, set Dates.",
             "{title}: the area has {n} dates of the same tiles. The layer shows the "
-            "latest, {period}. To add another year, set Item dates.",
+            "latest, {period}. To add another year, set Dates.",
             period.dates,
         )
     return text.format(n=number(period.dates), title=title, period=period.label)

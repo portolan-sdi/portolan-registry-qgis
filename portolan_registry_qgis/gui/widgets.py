@@ -3,23 +3,21 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any
 
 from qgis.core import QgsApplication
 from qgis.PyQt.QtCore import QRect, QRectF, QSize, Qt, QUrl, pyqtSignal
 from qgis.PyQt.QtGui import (
     QColor,
     QDesktopServices,
-    QFont,
     QFontMetrics,
     QIcon,
     QPainter,
+    QPainterPath,
     QPalette,
 )
 from qgis.PyQt.QtWidgets import (
-    QApplication,
     QHBoxLayout,
-    QLabel,
     QSizePolicy,
     QStyle,
     QStyledItemDelegate,
@@ -28,19 +26,18 @@ from qgis.PyQt.QtWidgets import (
     QWidget,
 )
 
-from portolan_registry_qgis.core.format import catalog_summary
+from portolan_registry_qgis.core.format import catalog_summary, human_size, makers_label
 from portolan_registry_qgis.core.i18n import N_, _, ngettext, number
 from portolan_registry_qgis.core.registry import CatalogEntry
+from portolan_registry_qgis.gui import style
+from portolan_registry_qgis.gui.controls import Elide, Pane, quiet, scaled
 from portolan_registry_qgis.gui.pictures import (
-    ACCENT,
-    FORMAT_COLORS,
     WARNING,
     ExtentPicture,
-    ImageCache,
     Picture,
     WorldMap,
+    cover,
     is_dark,
-    mix,
     muted,
     paint_extent,
     pixmap,
@@ -52,22 +49,18 @@ if TYPE_CHECKING:
     from portolan_registry_qgis.core.stac import Bbox
 
 ROLE = Qt.ItemDataRole.UserRole
-# Asset rows keep (badge text, format, size text) here, for AssetDelegate.
-BADGE_ROLE = Qt.ItemDataRole.UserRole + 1
+# File rows keep the text of their second line and their size here, for AssetDelegate.
+DETAIL_ROLE = Qt.ItemDataRole.UserRole + 1
 # Asset rows keep True here when a layer in the project already reads the file.
 ON_MAP_ROLE = Qt.ItemDataRole.UserRole + 2
 # Item rows of the file list keep True here, so a new list of items replaces them.
 ITEM_ROW_ROLE = Qt.ItemDataRole.UserRole + 3
-# The mark that an asset row draws when the file is on the map.
-ON_MAP_MARK = "\u2713"
 # The tree and the file list show this many rows, then a row that shows the
-# next page. The tree reads the child documents of each page it shows, for
-# their icons.
+# next page. The tree reads the child documents of each page it shows, to know
+# which rows can open.
 NODE_PAGE = 50
 # Marks a link that leaves QGIS.
 EXTERNAL = "\u2197"
-
-_PAD = 8
 
 # The registry statuses a catalog row shows. A row does not show "valid".
 # An unlisted status shows as the registry wrote it.
@@ -117,21 +110,14 @@ class ResultRow:
     """A collection row in the publisher list: a search result or a bookmark.
 
     ``target`` is the ``IndexRow`` or ``Bookmark`` that a click opens.
+    ``cells`` holds the texts at the right of a wide row.
     """
 
     title: str
     summary: str
     bbox: Bbox | None
     target: Any
-
-
-@dataclass(frozen=True)
-class Section:
-    """The heading row of a group of rows, such as Favorites. A click opens or closes it."""
-
-    name: str
-    label: str
-    is_open: bool
+    cells: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -140,26 +126,10 @@ class More:
 
     rest: tuple[Any, ...]
 
-    def label(self, page: int, kind: Literal["", "publisher", "collection", "item"] = "") -> str:
-        """Return the row's text. ``kind`` names what the rows hold, or is empty.
-
-        Each kind has its own whole message, so a translation can place the
-        number and the noun where its language needs them.
-        """
+    def label(self, page: int, *, items: bool = False) -> str:
+        """Return the row's text. ``items`` says that the rows are the items of a collection."""
         total = len(self.rest)
-        if kind == "publisher":
-            text = ngettext(
-                "Show {shown} more of {total} publisher",
-                "Show {shown} more of {total} publishers",
-                total,
-            )
-        elif kind == "collection":
-            text = ngettext(
-                "Show {shown} more of {total} collection",
-                "Show {shown} more of {total} collections",
-                total,
-            )
-        elif kind == "item":
+        if items:
             text = ngettext(
                 "Show {shown} more of {total} item", "Show {shown} more of {total} items", total
             )
@@ -168,36 +138,68 @@ class More:
         return text.format(shown=number(min(page, total)), total=number(total))
 
 
-_TILE = QSize(66, 44)
-_LOGO = QSize(60, 30)
+# ---------- drawing ----------
+
+_LEFT = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+_RIGHT = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
 
 
-def _selected(option: QStyleOptionViewItem) -> bool:
+def is_selected(option: QStyleOptionViewItem) -> bool:
+    """Return whether the row of ``option`` is selected."""
     return bool(option.state & QStyle.StateFlag.State_Selected)
 
 
-def _panel(painter: QPainter, option: QStyleOptionViewItem) -> None:
-    """Draw the row background the style uses for hover and selection."""
-    style = option.widget.style() if option.widget is not None else QApplication.style()
-    style.drawPrimitive(
-        QStyle.PrimitiveElement.PE_PanelItemViewItem, option, painter, option.widget
+def paint_back(painter: QPainter, option: QStyleOptionViewItem) -> None:
+    """Draw the background of a selected row, or of the row under the pointer."""
+    if is_selected(option):
+        painter.fillRect(option.rect, style.wash(style.theme()))
+    elif option.state & QStyle.StateFlag.State_MouseOver:
+        painter.fillRect(option.rect, style.hover(style.theme()))
+
+
+@dataclass(frozen=True)
+class _Words:
+    """The two lines of a row: the title, the second line, and a warning before it."""
+
+    title: str
+    detail: str
+    warning: str | None = None
+
+
+def _two_lines(painter: QPainter, option: QStyleOptionViewItem, area: QRect, words: _Words) -> None:
+    """Draw a title in semibold and a muted line below it, in the middle of ``area``."""
+    strong = scaled(option.font, strong=True)
+    title_metrics, metrics = QFontMetrics(strong), QFontMetrics(option.font)
+    detail = words.detail or words.warning
+    height = title_metrics.height() + (metrics.height() + 1 if detail else 0)
+    top = area.center().y() - height // 2 + 1
+    line = QRect(area.left(), top, area.width(), title_metrics.height())
+    painter.setFont(strong)
+    painter.setPen(style.theme().color(QPalette.ColorRole.Text))
+    painter.drawText(line, _LEFT, title_metrics.elidedText(words.title, style.ELIDE, area.width()))
+    if not detail:
+        return
+    painter.setFont(option.font)
+    line = QRect(area.left(), line.bottom() + 2, area.width(), metrics.height())
+    if words.warning:
+        painter.setPen(WARNING)
+        painter.drawText(line, _LEFT, words.warning)
+        line.adjust(metrics.horizontalAdvance(words.warning + "  "), 0, 0, 0)
+    painter.setPen(muted(style.theme()))
+    painter.drawText(
+        line, _LEFT, metrics.elidedText(words.detail, style.ELIDE, max(0, line.width()))
     )
-
-
-def _text_color(option: QStyleOptionViewItem) -> QColor:
-    role = QPalette.ColorRole.HighlightedText if _selected(option) else QPalette.ColorRole.Text
-    return option.palette.color(role)
 
 
 def _logo(
     painter: QPainter, area: QRect, picture: Picture, palette: QPalette, text: QColor
 ) -> None:
-    """Draw a logo right-aligned in ``area``, on a light chip in a dark theme."""
+    """Draw a logo in the middle of ``area``, on a light chip in a dark theme."""
     ratio = painter.device().devicePixelRatioF() if painter.device() else 1.0
     image = pixmap(picture, area.size(), text, ratio)
     size = image.size() / ratio
     target = QRect(
-        area.right() - size.width() + 1,
+        area.center().x() - size.width() // 2,
         area.center().y() - size.height() // 2,
         size.width(),
         size.height(),
@@ -205,319 +207,160 @@ def _logo(
     if is_dark(palette) and not picture.monochrome:
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QColor("#fcfcfa"))
-        painter.drawRoundedRect(QRectF(target).adjusted(-4, -3, 4, 3), 3, 3)
+        painter.drawRoundedRect(QRectF(target).adjusted(-2, -2, 2, 2), 3, 3)
     painter.drawPixmap(target, image)
 
 
-def _wrap(metrics: QFontMetrics, text: str, width: int) -> list[str]:
-    """Break ``text`` into at most two lines of ``width``, eliding the second."""
-    words = text.split()
-    first = ""
-    while words and metrics.horizontalAdvance(f"{first} {words[0]}".strip()) <= width:
-        first = f"{first} {words.pop(0)}".strip()
-    if not first:
-        return [metrics.elidedText(text, Qt.TextElideMode.ElideRight, width)]
-    if not words:
-        return [first]
-    return [first, metrics.elidedText(" ".join(words), Qt.TextElideMode.ElideRight, width)]
+# ---------- the publisher list ----------
+
+# The widths of the cells at the right of a publisher row and of a search result.
+CATALOG_CELLS = (96, 80)
+RESULT_CELLS = (90, 120)
+_GAP = 14
 
 
 class CatalogDelegate(QStyledItemDelegate):
-    """A registry row: the extent map, the title, one line of facts, and the logo.
+    """A row of the publisher list: the extent map, two lines of text, and the cells at the right.
 
-    A collection row has no logo. A section row is a heading that opens or closes.
+    A narrow list draws a smaller map and no cells.
     """
 
-    def __init__(self, view: Any, images: ImageCache, world: WorldMap) -> None:
+    def __init__(self, view: Any, world: WorldMap) -> None:
         super().__init__(view)
-        self._view = view
-        self._images = images
+        self.narrow = False
         self._world = world
-        images.loaded.connect(lambda _url: view.viewport().update())
         world.ready.connect(view.viewport().update)
 
-    @staticmethod
-    def _bold(option: QStyleOptionViewItem) -> QFont:
-        font = QFont(option.font)
-        font.setBold(True)
-        return font
-
-    @staticmethod
-    def _text_span(left: int, right: int, *, has_logo: bool) -> tuple[int, int]:
-        """Return the left edge and width of the text, beside the tile and the logo."""
-        start = left + _PAD + _TILE.width() + _PAD + 4
-        end = right - _PAD - (_LOGO.width() + _PAD * 2 - 4 if has_logo else 0)
-        return start, max(0, end - start)
-
-    def sizeHint(self, option: QStyleOptionViewItem, index: QModelIndex) -> QSize:
-        """Return the row size, with room for a title on two lines."""
-        line = option.fontMetrics.height()
-        entry = index.data(ROLE)
-        if isinstance(entry, More):
-            return QSize(0, line * 3)
-        if isinstance(entry, Section):
-            return QSize(0, line * 2)
-        if isinstance(entry, CatalogEntry):
-            title, has_logo = entry.title, bool(entry.logo_url)
-        elif isinstance(entry, ResultRow):
-            title, has_logo = entry.title, False
-        else:
-            return QSize(0, line * 4)
-        # Measure as if the scrollbar shows. A width that changes when it
-        # appears would leave rows at a stale height.
-        scrollbar = self._view.style().pixelMetric(QStyle.PixelMetric.PM_ScrollBarExtent)
-        width = self._view.width() - 2 * self._view.frameWidth() - scrollbar
-        _left, text_width = self._text_span(0, width, has_logo=has_logo)
-        bold = QFontMetrics(self._bold(option))
-        lines = len(_wrap(bold, title, text_width))
-        text_height = bold.height() * lines + 2 + line
-        return QSize(0, max(_TILE.height(), text_height) + 2 * _PAD + 1)
-
-    def paint(self, painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex) -> None:
-        """Draw the row."""
-        entry = index.data(ROLE)
-        if isinstance(entry, Section):
-            _paint_section(painter, option, entry)
-            return
-        if not isinstance(entry, (CatalogEntry, ResultRow)):
-            _paint_note(painter, option, index, more=isinstance(entry, More))
-            return
-        rect = option.rect
-        palette = option.palette
-        painter.save()
-        _panel(painter, option)
-        tile = QRectF(
-            rect.left() + _PAD,
-            rect.center().y() - _TILE.height() / 2 + 0.5,
-            _TILE.width(),
-            _TILE.height(),
-        )
-        paint_extent(painter, tile, ExtentPicture(entry.bbox, self._world, palette))
-        if isinstance(entry, CatalogEntry):
-            picture = self._images.get(entry.logo_url)
-            if picture is not None:
-                area = QRect(
-                    rect.right() - _PAD - _LOGO.width() + 1,
-                    rect.center().y() - _LOGO.height() // 2,
-                    _LOGO.width(),
-                    _LOGO.height(),
-                )
-                _logo(painter, area, picture, palette, _text_color(option))
-            summary = catalog_summary(
-                entry.collection_count, entry.total_size_bytes, entry.licenses
-            )
-            status = catalog_label(entry)
-            lines = _Lines(entry.title, summary, status, has_logo=bool(entry.logo_url))
-        else:
-            lines = _Lines(entry.title, entry.summary, None, has_logo=False)
-        self._paint_text(painter, option, lines)
-        painter.setPen(
-            mix(palette.color(QPalette.ColorRole.Base), palette.color(QPalette.ColorRole.Text), 0.1)
-        )
-        painter.drawLine(rect.left() + _PAD, rect.bottom(), rect.right() - _PAD, rect.bottom())
-        painter.restore()
-
-    def _paint_text(self, painter: QPainter, option: QStyleOptionViewItem, lines: _Lines) -> None:
-        """Draw the title, and below it the status and the facts."""
-        rect = option.rect
-        left, width = self._text_span(rect.left(), rect.right(), has_logo=lines.has_logo)
-        bold = self._bold(option)
-        bold_metrics = QFontMetrics(bold)
-        metrics = option.fontMetrics
-        title = _wrap(bold_metrics, lines.title, width)
-        height = bold_metrics.height() * len(title) + 2 + metrics.height()
-        top = rect.center().y() - height // 2
-        painter.setFont(bold)
-        painter.setPen(_text_color(option))
-        for row, words in enumerate(title):
-            painter.drawText(
-                QRect(left, top + row * bold_metrics.height(), width, bold_metrics.height()),
-                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                words,
-            )
-        painter.setFont(option.font)
-        second = QRect(left, top + bold_metrics.height() * len(title) + 2, width, metrics.height())
-        selected = _selected(option)
-        if lines.status:
-            painter.setPen(_text_color(option) if selected else WARNING)
-            painter.drawText(
-                second, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, lines.status
-            )
-            shift = metrics.horizontalAdvance(lines.status + "  ")
-            second.adjust(shift, 0, 0, 0)
-        painter.setPen(muted(option.palette, selected=selected))
-        painter.drawText(
-            second,
-            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-            metrics.elidedText(lines.summary, Qt.TextElideMode.ElideRight, second.width()),
-        )
-
-
-@dataclass(frozen=True)
-class _Lines:
-    """The text of a row: its title, its facts, a status or None, and whether a logo shows."""
-
-    title: str
-    summary: str
-    status: str | None
-    has_logo: bool
-
-
-# The marks of a closed and an open section.
-_CLOSED = "\u25b8"
-_OPEN = "\u25be"
-
-
-def _paint_section(painter: QPainter, option: QStyleOptionViewItem, section: Section) -> None:
-    """Draw a section heading with a mark that shows whether it is open."""
-    painter.save()
-    _panel(painter, option)
-    bold = QFont(option.font)
-    bold.setBold(True)
-    painter.setFont(bold)
-    painter.setPen(muted(option.palette, selected=_selected(option)))
-    mark = _OPEN if section.is_open else _CLOSED
-    painter.drawText(
-        option.rect.adjusted(_PAD, 0, -_PAD, 0),
-        Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-        f"{mark} {section.label}",
-    )
-    painter.restore()
-
-
-def _paint_note(
-    painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex, *, more: bool
-) -> None:
-    """Draw a row that holds no catalog: the "more" row, or a note such as an error."""
-    painter.save()
-    if more:
-        _panel(painter, option)
-        painter.setPen(ACCENT if not _selected(option) else _text_color(option))
-    else:
-        painter.setPen(muted(option.palette))
-    painter.drawText(
-        option.rect.adjusted(_PAD * 2, 0, -_PAD * 2, 0),
-        Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap,
-        str(index.data(Qt.ItemDataRole.DisplayRole) or ""),
-    )
-    painter.restore()
-
-
-class AssetDelegate(QStyledItemDelegate):
-    """An asset row: a format badge, the title, the size, and a mark when it is on the map."""
-
-    def __init__(self, view: Any) -> None:
-        super().__init__(view)
-        self._badge_width = 0
-
-    @staticmethod
-    def _small(option: QStyleOptionViewItem) -> QFont:
-        font = QFont(option.font)
-        font.setPointSizeF(max(6.0, font.pointSizeF() * 0.85))
-        font.setBold(True)
-        return font
+    def _tile(self) -> QSize:
+        return QSize(48, 36) if self.narrow else QSize(60, 42)
 
     def sizeHint(self, option: QStyleOptionViewItem, index: QModelIndex) -> QSize:
         """Return the row size."""
         del index
-        return QSize(0, option.fontMetrics.height() + 14)
+        text = QFontMetrics(scaled(option.font, strong=True)).height()
+        text += QFontMetrics(option.font).height() + 1
+        return QSize(0, max(self._tile().height(), text) + 19)
+
+    def _words(self, entry: CatalogEntry | ResultRow) -> _Words:
+        if isinstance(entry, ResultRow):
+            return _Words(entry.title, entry.summary)
+        who = makers_label(entry.producers) or ", ".join(entry.licenses)
+        return _Words(entry.title, who, catalog_label(entry))
+
+    def _cells(self, entry: CatalogEntry | ResultRow) -> list[tuple[str, int]]:
+        """Return the text and the width of each cell, from the left."""
+        if self.narrow:
+            return []
+        if isinstance(entry, ResultRow):
+            return list(zip(entry.cells, RESULT_CELLS, strict=False))
+        held = number(entry.collection_count) if entry.collection_count is not None else ""
+        return list(zip((held, human_size(entry.total_size_bytes)), CATALOG_CELLS, strict=True))
 
     def paint(self, painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex) -> None:
         """Draw the row."""
-        badge = index.data(BADGE_ROLE)
-        if not badge:
-            super().paint(painter, option, index)
+        entry = index.data(ROLE)
+        if not isinstance(entry, (CatalogEntry, ResultRow)):
             return
-        label, format_key, size = badge
         painter.save()
-        _panel(painter, option)
-        box = self._paint_badge(painter, option, label, format_key)
-        metrics = option.fontMetrics
-        rect = option.rect
+        paint_back(painter, option)
+        rect = option.rect.adjusted(style.NARROW_MARGIN, 0, -style.NARROW_MARGIN, -1)
+        size = self._tile()
+        top = rect.center().y() - size.height() / 2 + 0.5
+        tile = QRectF(rect.left(), top, size.width(), size.height())
+        paint_extent(
+            painter, tile, ExtentPicture(entry.bbox, self._world, style.theme(), radius=5.0)
+        )
+        right = rect.right() + 1
         painter.setFont(option.font)
-        right = _paint_trailing(painter, option, on_map=bool(index.data(ON_MAP_ROLE)), size=size)
-        left = int(box.right()) + 10
-        painter.setPen(_text_color(option))
-        title = str(index.data(Qt.ItemDataRole.DisplayRole) or "")
-        painter.drawText(
-            QRect(left, rect.top(), max(0, right - left), rect.height()),
-            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-            metrics.elidedText(title, Qt.TextElideMode.ElideRight, max(0, right - left)),
+        painter.setPen(muted(style.theme()))
+        for text, width in reversed(self._cells(entry)):
+            cell = QRect(right - width, rect.top(), width, rect.height())
+            painter.drawText(cell, _RIGHT, option.fontMetrics.elidedText(text, style.ELIDE, width))
+            right -= width + _GAP
+        left = rect.left() + size.width() + _GAP
+        area = QRect(left, rect.top(), max(0, right - left), rect.height())
+        _two_lines(painter, option, area, self._words(entry))
+        painter.fillRect(
+            QRect(rect.left(), option.rect.bottom(), rect.width(), 1),
+            style.hairline(style.theme()),
         )
         painter.restore()
 
-    def _paint_badge(
-        self, painter: QPainter, option: QStyleOptionViewItem, label: str, format_key: str
-    ) -> QRectF:
-        """Draw the format badge at the left of the row, and return its box."""
-        palette = option.palette
-        rect = option.rect
-        small = self._small(option)
-        small_metrics = QFontMetrics(small)
-        if not self._badge_width:
-            self._badge_width = small_metrics.horizontalAdvance("GeoParquet") + 12
-        color = FORMAT_COLORS.get(format_key)
-        base = palette.color(QPalette.ColorRole.Base)
-        text = palette.color(QPalette.ColorRole.Text)
-        fill = color if color is not None else mix(base, text, 0.14)
-        ink = QColor("#fcfcfa") if color is not None else mix(base, text, 0.75)
-        height = small_metrics.height() + 4
-        box = QRectF(
-            rect.left() + 6, rect.center().y() - height / 2 + 0.5, self._badge_width, height
-        )
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(fill)
-        painter.drawRoundedRect(box, 3, 3)
-        painter.setFont(small)
-        painter.setPen(ink)
-        painter.drawText(
-            box,
-            Qt.AlignmentFlag.AlignCenter,
-            small_metrics.elidedText(label, Qt.TextElideMode.ElideRight, int(box.width()) - 6),
-        )
-        return box
+
+class ColumnHeads(QWidget):
+    """The names of the two cells of a publisher row, above the list."""
+
+    def __init__(self, view: Any) -> None:
+        super().__init__()
+        self._view = view
+        self.setFixedHeight(self.fontMetrics().height() + 8)
+
+    def paintEvent(self, _event: object) -> None:
+        """Draw the names over their cells, and the line above the first row."""
+        painter = QPainter(self)
+        margin = style.NARROW_MARGIN
+        right = self._view.viewport().width() - margin
+        painter.setPen(muted(style.theme()))
+        painter.setFont(scaled(self.font(), 0.92))
+        names = (_("Collections"), _("Size"))
+        for name, width in reversed(list(zip(names, CATALOG_CELLS, strict=True))):
+            painter.drawText(QRect(right - width, 0, width, self.height() - 6), _RIGHT, name)
+            right -= width + _GAP
+        line = QRect(margin, self.height() - 1, self._view.viewport().width() - 2 * margin, 1)
+        painter.fillRect(line, style.hairline(style.theme()))
+        painter.end()
 
 
-def _paint_trailing(
-    painter: QPainter, option: QStyleOptionViewItem, *, on_map: bool, size: str
-) -> int:
-    """Draw the on-map mark and the size at the right of an asset row.
-
-    Returns:
-        The right edge that is left for the title.
-    """
-    rect = option.rect
-    metrics = option.fontMetrics
-    right = rect.right() - 6
-    if on_map:
-        mark_width = metrics.horizontalAdvance(ON_MAP_MARK)
-        painter.setPen(_text_color(option) if _selected(option) else ACCENT)
-        painter.drawText(
-            QRect(right - mark_width, rect.top(), mark_width, rect.height()),
-            Qt.AlignmentFlag.AlignVCenter,
-            ON_MAP_MARK,
-        )
-        right -= mark_width + 10
-    if size:
-        size_width = metrics.horizontalAdvance(size)
-        painter.setPen(muted(option.palette, selected=_selected(option)))
-        painter.drawText(
-            QRect(right - size_width, rect.top(), size_width, rect.height()),
-            Qt.AlignmentFlag.AlignVCenter,
-            size,
-        )
-        right -= size_width + 10
-    return right
+# ---------- the file list ----------
 
 
-class RoomyDelegate(QStyledItemDelegate):
-    """The default row, with more height, for the catalog tree."""
+class AssetDelegate(QStyledItemDelegate):
+    """A file row: its name, a second line, its size, and a mark when it is on the map."""
+
+    # The room between the edge of the list and the text, set to the margin of the panel.
+    margin = style.WIDE_MARGIN
 
     def sizeHint(self, option: QStyleOptionViewItem, index: QModelIndex) -> QSize:
         """Return the row size."""
-        hint = super().sizeHint(option, index)
-        return QSize(hint.width(), max(hint.height(), option.fontMetrics.height()) + 8)
+        del index
+        text = QFontMetrics(scaled(option.font, strong=True)).height()
+        return QSize(0, text + QFontMetrics(option.font).height() + 20)
+
+    def paint(self, painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex) -> None:
+        """Draw the row."""
+        painter.save()
+        paint_back(painter, option)
+        rect = option.rect.adjusted(self.margin, 0, -self.margin, -1)
+        title = str(index.data(Qt.ItemDataRole.DisplayRole) or "")
+        detail, size = index.data(DETAIL_ROLE) or ("", "")
+        painter.setFont(option.font)
+        if isinstance(index.data(ROLE), More):
+            painter.setPen(style.link(style.theme()))
+            painter.drawText(rect, _LEFT, title)
+            painter.restore()
+            return
+        metrics = option.fontMetrics
+        right = rect.right() + 1
+        painter.setPen(muted(style.theme()))
+        # Translators: The mark of a file that a layer on the map reads already.
+        mark = _("\u2713 On map") if index.data(ON_MAP_ROLE) else ""
+        for text, least in ((size, 74), (mark, 0)):
+            width = max(least, metrics.horizontalAdvance(text))
+            if text or least:
+                painter.drawText(
+                    QRect(right - width, rect.top(), width, rect.height()), _RIGHT, text
+                )
+                right -= width + 10
+        area = QRect(rect.left(), rect.top(), max(0, right - rect.left()), rect.height())
+        _two_lines(painter, option, area, _Words(title, detail))
+        painter.fillRect(
+            QRect(rect.left(), option.rect.bottom(), rect.width(), 1),
+            style.hairline(style.theme()),
+        )
+        painter.restore()
+
+
+# ---------- pictures ----------
 
 
 class ExtentTile(QWidget):
@@ -538,7 +381,7 @@ class ExtentTile(QWidget):
     def paintEvent(self, _event: object) -> None:
         """Draw the picture."""
         painter = QPainter(self)
-        picture = ExtentPicture(self._bbox, self._world, self.palette())
+        picture = ExtentPicture(self._bbox, self._world, style.theme(), radius=5.0)
         paint_extent(painter, QRectF(self.rect()), picture)
         painter.end()
 
@@ -556,11 +399,13 @@ class HeroView(QWidget):
         self._bbox: Bbox | None = None
         self._picture: Picture | None = None
         self.painted_extent = False
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        policy = self.sizePolicy()
-        policy.setHeightForWidth(True)
-        self.setSizePolicy(policy)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.set_narrow(narrow=False)
         world.ready.connect(self.update)
+
+    def set_narrow(self, *, narrow: bool) -> None:
+        """Take the height for a narrow panel, or for a wide one."""
+        self.setFixedHeight(150 if narrow else 200)
 
     def show_extent(self, bbox: Bbox | None, picture: Picture | None = None) -> None:
         """Show ``bbox``, or ``picture`` instead when there is one."""
@@ -578,58 +423,53 @@ class HeroView(QWidget):
         """Whether a thumbnail shows."""
         return self._picture is not None
 
-    def hasHeightForWidth(self) -> bool:
-        """Keep the picture at a fixed ratio to its width."""
-        return True
-
-    def heightForWidth(self, width: int) -> int:
-        """Return the height for ``width``."""
-        return int(min(220, max(110, width * 0.5)))
-
-    def sizeHint(self) -> QSize:
-        """Return the preferred size."""
-        return QSize(320, self.heightForWidth(320))
-
     def paintEvent(self, _event: object) -> None:
-        """Draw the picture."""
+        """Draw the picture, cropped to fill the view."""
         painter = QPainter(self)
         rect = QRectF(self.rect())
-        palette = self.palette()
+        palette = style.theme()
         self.painted_extent = self._picture is None
         if self._picture is None:
-            extent = ExtentPicture(self._bbox, self._world, palette, min_span=40.0, radius=4.0)
+            extent = ExtentPicture(self._bbox, self._world, palette, min_span=40.0, radius=8.0)
             paint_extent(painter, rect, extent)
             painter.end()
             return
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        base = palette.color(QPalette.ColorRole.Base)
-        text = palette.color(QPalette.ColorRole.Text)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(mix(base, text, 0.05))
-        painter.drawRoundedRect(rect, 4, 4)
-        ratio = self.devicePixelRatioF()
-        image = pixmap(self._picture, rect.size().toSize(), text, ratio)
-        size = image.size() / ratio
-        painter.drawPixmap(
-            int(rect.center().x() - size.width() / 2),
-            int(rect.center().y() - size.height() / 2),
-            image,
-        )
+        clip = QPainterPath()
+        clip.addRoundedRect(rect, 8, 8)
+        painter.setClipPath(clip)
+        painter.fillRect(rect, style.hover(palette))
+        if self._picture.monochrome:
+            _logo(
+                painter,
+                self.rect().adjusted(16, 16, -16, -16),
+                self._picture,
+                palette,
+                palette.color(QPalette.ColorRole.Text),
+            )
+        else:
+            painter.drawPixmap(
+                self.rect(), cover(self._picture, self.size(), self.devicePixelRatioF())
+            )
         painter.end()
 
 
 class LogoView(QWidget):
-    """A logo at a fixed size, on a light chip in a dark theme."""
+    """A logo at a fixed height, on a light chip in a dark theme."""
 
-    def __init__(self, size: QSize, parent: QWidget | None = None) -> None:
+    def __init__(self, height: int, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._picture: Picture | None = None
-        self.setFixedSize(size)
+        self._side = height
+        self.setFixedSize(height, height)
 
     def set_picture(self, picture: Picture) -> None:
-        """Show ``picture``."""
+        """Show ``picture``. A wide logo takes up to twice the height."""
         self._picture = picture
+        image = picture.image
+        wide = image.width() / max(1, image.height())
+        self.setFixedWidth(int(self._side * min(2.0, max(1.0, wide))))
         self.update()
 
     def paintEvent(self, _event: object) -> None:
@@ -638,65 +478,74 @@ class LogoView(QWidget):
             return
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        palette = self.palette()
-        area = self.rect().adjusted(4, 3, -4, -3)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        palette = style.theme()
+        area = self.rect().adjusted(2, 2, -2, -2) if is_dark(palette) else self.rect()
         _logo(painter, area, self._picture, palette, palette.color(QPalette.ColorRole.Text))
         painter.end()
 
 
-class CatalogHeader(QWidget):
-    """The open publisher: its extent, title, facts, and logo. A click shows its details."""
+class CatalogHeader(Pane):
+    """The open publisher: its logo or its extent, its title, and its facts.
+
+    A click shows the page of the publisher.
+    """
 
     clicked = pyqtSignal()
 
     def __init__(self, world: WorldMap, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
+        super().__init__("side", parent)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.setToolTip(_("Show the publisher's details"))
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(_PAD, _PAD, _PAD, _PAD)
-        layout.setSpacing(_PAD + 4)
-        self.extent = ExtentTile(world, QSize(78, 52))
+        layout.setContentsMargins(14, 14, 12, 12)
+        layout.setSpacing(10)
+        self.extent = ExtentTile(world, QSize(44, 32))
+        self.logo = LogoView(34)
+        self.logo.hide()
         layout.addWidget(self.extent)
+        layout.addWidget(self.logo)
         words = QVBoxLayout()
-        words.setSpacing(2)
-        self.title = QLabel()
-        self.title.setWordWrap(True)
-        font = self.title.font()
-        font.setBold(True)
-        font.setPointSizeF(font.pointSizeF() * 1.2)
-        self.title.setFont(font)
-        self.summary = QLabel()
-        self.summary.setWordWrap(True)
-        words.addStretch(1)
+        words.setSpacing(1)
+        self.title = Elide(lines=2)
+        self.title.setFont(scaled(self.font(), strong=True))
+        self.summary = Elide(dim=True)
         words.addWidget(self.title)
         words.addWidget(self.summary)
-        words.addStretch(1)
         layout.addLayout(words, 1)
-        self.logo = LogoView(QSize(84, 40))
-        self.logo.hide()
-        layout.addWidget(self.logo)
+        self.info = quiet("\u24d8")
+        self.info.setFont(scaled(self.font(), 1.2))
+        self.info.hide()
+        layout.addWidget(self.info)
 
     def show_entry(self, entry: CatalogEntry) -> None:
         """Show the registry's facts about ``entry``."""
         self.extent.set_bbox(entry.bbox)
         self.title.setText(entry.title)
-        summary = catalog_summary(entry.collection_count, entry.total_size_bytes, entry.licenses)
-        self.summary.setText(summary)
-        self.summary.setVisible(bool(summary))
-        palette = self.palette()
-        color = muted(palette)
-        self.summary.setStyleSheet(f"color: {color.name()};")
+        summary = catalog_summary(entry.collection_count, entry.total_size_bytes, ())
+        label = catalog_label(entry)
+        self.summary.setText(", ".join(part for part in (label, summary) if part))
+        self.summary.setVisible(bool(self.summary.text()))
         self.logo.hide()
+        self.extent.show()
 
     def set_logo(self, picture: Picture | None) -> None:
-        """Show ``picture`` as the catalog's logo."""
+        """Show ``picture`` as the catalog's logo, in place of the extent."""
         if picture is not None:
             self.logo.set_picture(picture)
             self.logo.show()
+            self.extent.hide()
 
     def mouseReleaseEvent(self, event: Any) -> None:
         """Emit ``clicked`` for a left click inside the header."""
         if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.pos()):
             self.clicked.emit()
         super().mouseReleaseEvent(event)
+
+    def keyPressEvent(self, event: Any) -> None:
+        """Emit ``clicked`` for Enter and the space bar."""
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+            self.clicked.emit()
+            return
+        super().keyPressEvent(event)

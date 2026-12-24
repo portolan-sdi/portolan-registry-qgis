@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-from html import escape
+from html import escape, unescape
 
 from portolan_registry_qgis.core.facts import (
-    BROWSER_LINK,
     document_extent,
     document_size,
-    facts_html,
+    fact_rows,
     license_cell,
 )
 from portolan_registry_qgis.core.registry import CatalogEntry
@@ -21,10 +20,6 @@ def _document(links=(), **extra):
     raw = {"type": "Collection", "id": "points", "title": "Points", "links": list(links)}
     raw.update(extra)
     return read_document(raw, f"{BASE}/collection.json")
-
-
-def _keys(table):
-    return [cell.split("</td>")[0].rsplit(">", 1)[-1] for cell in table.split("<tr>")[1:]]
 
 
 def test_license_cell():
@@ -59,23 +54,27 @@ def test_facts_are_one_row_each_in_order():
         {"rel": "describedby", "href": "./README.md", "title": "Human-readable documentation"},
         {"rel": "via", "href": "https://opendataphilly.org/datasets/land-use/"},
     ]
-    browser = "https://browser.test/#/external/points"
-    table = facts_html(_document(links, license="other"), "Philadelphia", 2048, "#777", browser)
-    assert _keys(table) == ["Publisher", "License", "Size", "Documentation", "Source", "More"]
-    assert '<td style="color: #777; padding-right: 10px;">Publisher</td>' in table
-    assert "<td>2.0 KB</td>" in table
-    assert ">Human-readable documentation<" in table
-    assert 'opendataphilly.org/datasets/land-use/">opendataphilly.org<' in table
-    assert f'<a href="{browser}">{BROWSER_LINK}</a>' in table
-    assert table.startswith("<table>")
-    assert table.endswith("</table>")
+    rows = fact_rows(_document(links, license="other"), 2048)
+    assert [label for label, _value in rows] == ["License", "Size", "Source", "Guide"]
+    facts = dict(rows)
+    assert facts["Size"] == "2.0 KB"
+    assert ">Human-readable documentation<" in facts["Guide"]
+    assert 'opendataphilly.org/datasets/land-use/">opendataphilly.org<' in facts["Source"]
+
+
+def test_map_styles_show_for_vector_tiles_only():
+    style = {"href": "./a.json", "type": "application/vnd.mapbox.style+json", "roles": ["style"]}
+    tiles = {"href": "./a.pmtiles", "type": "application/vnd.pmtiles", "roles": ["visual"]}
+    styled = _document(assets={"style": style, "tiles": tiles})
+    assert len(styled.styles) == 1
+    styles = dict(fact_rows(styled, None))["Map styles"]
+    assert unescape(styles) == "1, in the layer's Styles menu"
+    assert fact_rows(_document(assets={"style": style}), None) == []
 
 
 def test_facts_leave_out_what_is_not_known():
-    assert facts_html(_document(), None, None, "#777") == "<table></table>"
-    assert facts_html(_document(), "", 0, "#777") == "<table></table>"
-    escaped = facts_html(_document(), "<b>Us</b>", None, "#777")
-    assert "&lt;b&gt;Us&lt;/b&gt;" in escaped
+    assert fact_rows(_document(), None) == []
+    assert fact_rows(_document(), 0) == []
 
 
 def _entry(url, bbox=None, size=None):

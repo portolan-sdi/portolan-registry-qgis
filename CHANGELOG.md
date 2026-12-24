@@ -2,25 +2,32 @@
 
 ## Unreleased
 
+- The registry opens as a panel that docks beside the map. Float it, and it becomes a window. A wide panel shows the collections and the open dataset side by side, and a narrow one shows one of them at a time.
+- One button adds a dataset to the map. Its menu lists the other actions, such as **Load full data** and **Download…**, and says what each one does. When you choose an area, the button reads **Load data in area**.
+- A dataset opens on an **Overview** page. **Columns** and **Files** are pages of their own, and the area and the dates sit next to the button. The line under the title names the organizations that made the data and the day of the last update.
+- **Choose rows and columns…** opens the filter, the columns, and the SQL in a window of their own. **All** and **None** set every column at once.
+- **Publishers**, **Favorites**, and **Recent** are three lists that you switch between. When a search of the map view finds nothing, **Search everywhere** drops that filter.
+- **Zoom to this dataset**, **Copy citation**, **Open in Portolan browser**, and the reports of a problem or a bug moved to the **⋯** menu.
+- **Map extent** is now **Map view**, **All files** is **Files**, **Add selected** is **Add to map**, and **Item dates** is **Dates**.
 - The QGIS **Browser** panel has a **Portolan** entry with the publishers and their catalogs. Double-click a dataset, or drag it onto the map, to add it as **View on map** does.
 - The Processing toolbox has a **Portolan** group. **Load collection** returns a collection as a layer, limited to an area of interest, for models and scripts. **Download collection** saves a collection to a folder. Both work without the Portolan Registry window.
 - Each layer that the plugin adds has its title, description, license, publisher, and collection URL in **Layer Properties > Metadata**. The copyright decoration and print layouts show the publisher and the license. The publisher is the organization that made the data, not the host of the mirror.
-- **Copy citation** under **Details** copies the publisher, year, title, and URL of a dataset, or the citation that the publisher wrote.
+- **Copy citation** copies the publisher, year, title, and URL of a dataset, or the citation that the publisher wrote.
 - Each layer records the files it reads, with the item ID, checksum, size, and update time of each file, in the custom properties `portolan/collection_url` and `portolan/source_files`.
-- The publisher list shows the licenses of each catalog again, and the search box finds catalogs by license. The registry export changed the form of its license list, and the plugin read no license from it.
-- **All files** lists the items of a collection in an area. Choose an area of interest, and **Only items in the area of interest** turns on. The line above the rows names the area and keeps the count of all items, such as **37 items in the map extent, of 19,336**. **Show all** lists every item again.
+- The search box finds catalogs by license again. The registry export changed the form of its license list, and the plugin read no license from it.
+- **Files** lists the items of a collection in an area. Choose an area, and a checkbox such as **Only files in the map view** turns on. The line next to it counts the files in the area and all files, such as **37 of 19,336**.
 - Each item row shows the item's date, title, and ground sample distance, newest first. DuckDB reads them from the stac-geoparquet mirror in one query, so OpenAerialMap lists the items of all its year catalogs. Without a mirror, the plugin reads up to 5,000 item documents.
 - **Add as one layer** follows a stac-geoparquet index of items that an item holds. The Sentinel-2 quarterly cloudless mosaics now add their imagery, not the footprints of the tiles. One DuckDB query reads the rows of all the indexes.
 - **Add as one layer** reads the `visual` COG of an item first. Else it stacks the red, green, and blue COGs from `eo:common_name` into one true-color layer. **Copy as GDAL command** builds one VRT for each band and stacks them with `-separate`.
 - A mosaic warps the files in a less common CRS to the most common CRS, so tiles across two UTM zones join one layer. The VRT keeps overviews, so a wide view reads small tiles.
 - **View on map** and **Load full data** leave out a stac-geoparquet index of items. Before, NAIP loaded its index of overview files as the data.
-- In a collection of items, a row in **All files** adds the item's `overview` COG when the item's data is an index of items. Each Sentinel-2 quarter now adds its browse mosaic, not the GeoParquet index of its tiles.
+- In a collection of items, a row in **Files** adds the item's `overview` COG when the item's data is an index of items. Each Sentinel-2 quarter now adds its browse mosaic, not the GeoParquet index of its tiles.
 - The plugin marks an item's GeoParquet file as an index when the collection's `partition:glob` names the file and the collection's `table:columns` describe an index. **Add as one layer** then reads no file to learn its kind.
 - An `s3://` href or `partition:glob` takes its HTTPS address from the catalog's `storage:schemes`. Before, the Source Cooperative glob of the Sentinel-2 mosaics resolved to an Amazon S3 host that answers 404.
 - PMTiles layers read their tiles from the Portolan tile service at `https://tiles.portolan-sdi.org` when it serves the archive. QGIS then reads no archive header or directory. Other archives read through the loopback server, as before. Set `PortolanRegistry/tile_service_url` to another service, or to an empty value to turn the service off.
 - **Add as one layer** uses less memory for a large stac-geoparquet mirror. For the 623,475 items of the Fields of the World `fr_2017` benchmark, the peak fell from 4.7 GB to 1.8 GB.
 - A background read no longer waits forever when QGIS drops its task from the queue. Before, on rare occasions, the window kept loading and showed no error.
-- **Load full data** for the map extent works when the map shows the whole world, as in an empty project. Before, it could stop with "Could not transform bounding box to target CRS", or leave out features near 180 degrees.
+- **Load full data** for the map view works when the map shows the whole world, as in an empty project. Before, it could stop with "Could not transform bounding box to target CRS", or leave out features near 180 degrees.
 - A search for the files of a collection says that no file lies in the chosen area. Before, it said "Could not list the files" and gave no reason.
 - The map moves to a new layer that is only a speck on it, such as the data of one town on a map of the world. Before, the map moved only to a layer outside it.
 

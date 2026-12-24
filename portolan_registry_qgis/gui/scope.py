@@ -473,7 +473,10 @@ class ScopePicker(QWidget):
         if self._current == DRAW:
             self._set_current(EVERYTHING)
             self.changed.emit()
-        elif had_area:
+            return
+        # A drawing that stopped leaves its own choice marked.
+        self._set_current(self._current)
+        if had_area:
             self.changed.emit()
 
     def release(self) -> None:
@@ -550,7 +553,10 @@ class ScopePicker(QWidget):
             tool = self._tool
             self._end_tool()
             tool.cancel()
-        self._update_rows()
+            self._update_rows()
+            self.drawing_changed.emit()
+        else:
+            self._update_rows()
 
     def _drawn(self, polygon: QgsGeometry) -> None:
         crs = self._canvas.mapSettings().destinationCrs()

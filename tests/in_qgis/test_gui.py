@@ -385,6 +385,80 @@ def test_pictures_and_navigation(iface, server, catalog):
     window.disconnect_canvas()
 
 
+def test_the_progress_stays_in_sight_when_a_dataset_cannot_be_read(iface, server, catalog):
+    window = open_window(iface, server, catalog)
+    float_window(window)
+    open_collection(window)
+    bar = window.details.bar
+    assert bar.isAncestorOf(window.tasks)
+    tree = window.catalog_tree.tree
+    tree.setCurrentItem(tree.topLevelItem(1))
+    assert not bar.isAncestorOf(window.tasks)
+    wait_for(lambda: "Could not read" in window.details.description.text())
+    assert bar.isHidden()
+    assert not bar.isAncestorOf(window.tasks)
+    window.disconnect_canvas()
+
+
+def test_a_read_that_ends_leaves_the_focus(iface, server, catalog):
+    window = open_window(iface, server, catalog)
+    float_window(window)
+    window.activateWindow()
+    open_catalog(window)
+    tree = window.catalog_tree.tree
+    tree.setCurrentItem(tree.topLevelItem(0))
+    window.search.setFocus()
+    wait_for(lambda: window.details.assets.topLevelItemCount() > 0)
+    assert not tree.hasFocus()
+    window.disconnect_canvas()
+
+
+def test_saved_collections_open_without_the_registry(iface, server, catalog):
+    window = open_window(iface, server, catalog)
+    open_collection(window)
+    window.details.favorite.click()
+    listed = window.registry_list
+    listed.reload(f"{catalog['base']}/no-registry.json")
+    wait_for(lambda: listed.message.title.text() == "Can't reach the registry")
+    listed.tabs.choose("favorites")
+    assert rows(listed.catalogs) == ["Test points"]
+    assert listed.message.isHidden()
+    listed.tabs.choose("publishers")
+    assert listed.message.title.text() == "Can't reach the registry"
+    assert listed.message.button.text() == "Try again"
+    listed.toggle_favorite(listed.favorites[0])
+    window.disconnect_canvas()
+
+
+def test_the_header_keeps_its_mark_when_the_panel_widens(iface, server, catalog):
+    window = open_window(iface, server, catalog)
+    float_window(window, width=400)
+    open_catalog(window)
+    header = window.catalog_tree.header
+    window.catalog_tree.mark_header(chosen=True)
+    # The sidebar marks the open page. A screen of its own has nothing to mark.
+    assert header._shade != "wash"  # noqa: SLF001 - the shade shows only in the paint
+    window.resize(1000, 700)
+    wait_for(lambda: header._shade == "wash")  # noqa: SLF001 - the shade shows only in the paint
+    window.disconnect_canvas()
+
+
+def test_the_byline_keeps_the_spelling_of_a_maker(iface, server, catalog):
+    window = open_window(iface, server, catalog)
+    open_collection(window)
+    byline = window.details._byline  # noqa: SLF001 - the text needs no whole catalog
+    assert byline(window.document, None, ("geoBoundaries",)).startswith("geoBoundaries")
+    assert not byline(window.document, None, ()).startswith("updated")
+    window.disconnect_canvas()
+
+
+def test_a_fact_keeps_the_text_of_its_link(iface, server, catalog):
+    window = open_window(iface, server, catalog)
+    window.details.facts.show_facts([("Source", '<a href="https://x.test/@link-ed">x</a>')])
+    assert "https://x.test/@link-ed" in window.details.facts.text()
+    window.disconnect_canvas()
+
+
 def test_a_narrow_panel_shows_one_screen_at_a_time(iface, server, catalog):
     window = open_window(iface, server, catalog)
     float_window(window, 360)
@@ -2293,6 +2367,14 @@ def test_the_item_filter_keeps_the_items_in_the_area(iface, server, catalog):
     # With "Everything", the filter is off and offers the map view.
     assert not details.items_filter.isChecked()
     assert details.items_filter.text() == "Only files in the map view"
+    # An area without a layer cannot filter the files.
+    details.scope_picker.choose(FROM_LAYER)
+    assert not details.items_filter.isEnabled()
+    assert not details.items_filter.isChecked()
+    assert details.items_filter.toolTip() == details.scope_picker.problem()
+    details.scope_picker.choose(MAP_VIEW)
+    assert details.items_filter.isEnabled()
+    assert details.items_filter.isChecked()
     # A chosen area turns the filter on. The line names the area and the total.
     iface.canvas.setExtent(QgsRectangle(10.9, 43.9, 11.5, 44.7))
     details.scope_picker.choose(MAP_VIEW)

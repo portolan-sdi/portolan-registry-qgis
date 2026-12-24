@@ -301,7 +301,9 @@ class RegistryWindow(QDockWidget):
 
     def _show_screen(self, screen: str) -> None:
         """Show ``screen``. A wide panel shows the publisher and the dataset together."""
-        self._screen = screen
+        moved, self._screen = screen != self._screen, screen
+        focused = QApplication.focusWidget()
+        ours = focused is not None and self.body.isAncestorOf(focused)
         home, narrow = screen == HOME, bool(self._narrow)
         self.pages.setCurrentIndex(_REGISTRY_PAGE if home else _CATALOG_PAGE)
         self.catalog_tree.setVisible(not narrow or screen == PUBLISHER)
@@ -315,14 +317,18 @@ class RegistryWindow(QDockWidget):
         self._top.setStretch(2, 0 if home else 1)
         self._top.setStretch(3, 1 if home else 0)
         self._name_back()
-        if not home:
+        if not home and (moved or (ours and not focused.isVisible())):
             # Else the focus goes to the next button, which draws a ring.
             shown = self.details if narrow and screen == DATASET else self.catalog_tree.tree
             shown.setFocus()
-        # The progress of a task stays in reach on every screen.
-        below = not home and (not narrow or screen == DATASET) and self._document is not None
-        (self.details.bar.slot if below else self._column).addWidget(self.tasks)
+        self._place_tasks()
         self._sync_menu()
+
+    def _place_tasks(self) -> None:
+        """Put the progress of a task in the bar of the open dataset, else below the pages."""
+        shows = self._screen != HOME and (not self._narrow or self._screen == DATASET)
+        below = shows and self._document is not None
+        (self.details.bar.slot if below else self._column).addWidget(self.tasks)
 
     def _name_back(self) -> None:
         entry = self._catalog
@@ -572,6 +578,7 @@ class RegistryWindow(QDockWidget):
         self._document = None
         self._collection = None
         self.details.show_reading(title)
+        self._place_tasks()
         self.catalog_tree.mark_header(chosen=item is None)
         self._sync_buttons()
         tree = self.catalog_tree.tree

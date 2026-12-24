@@ -242,7 +242,7 @@ class ActionBar(Pane):
             _("Every row, with no geometry") if table else _("Every feature, for analysis"),
             size,
         )
-        describe(self.mosaic, _("Joins the images in the area into one raster"))
+        describe(self.mosaic, _("Joins the files in the area into one layer"))
         describe(self.download, _("Save the files to a folder"))
         self._describe_commands()
 

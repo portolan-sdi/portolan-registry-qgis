@@ -142,9 +142,7 @@ class RuledTable(QLabel):
         self.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
 
     def _show(self, rows: list[str]) -> None:
-        line = style.hairline(style.theme()).name()
-        link = style.link(style.theme()).name()
-        body = "".join(rows).replace("@line", line).replace("@link", link)
+        body = "".join(rows)
         self.setText(
             f'<table width="100%" cellspacing="0" cellpadding="0">{body}</table>'  # i18n: skip - HTML
             if rows
@@ -154,10 +152,11 @@ class RuledTable(QLabel):
     def show_facts(self, facts: list[tuple[str, str]]) -> None:
         """Show each fact as a label and an HTML value."""
         dim = muted(style.theme()).name()
-        cell = "border-top: 1px solid @line; padding-top: 7px; padding-bottom: 7px;"  # i18n: skip - CSS
+        line, link = style.hairline(style.theme()).name(), style.link(style.theme()).name()
+        cell = f"border-top: 1px solid {line}; padding-top: 7px; padding-bottom: 7px;"  # i18n: skip - CSS
         rows = []
         for label, value in facts:
-            look = '<a style="color: @link; text-decoration: none;" '  # i18n: skip - HTML
+            look = f'<a style="color: {link}; text-decoration: none;" '  # i18n: skip - HTML
             linked = value.replace("<a ", look)
             rows.append(
                 f'<tr><td width="114" style="{cell} color: {dim};">{html.escape(label)}</td>'  # i18n: skip - HTML
@@ -168,7 +167,8 @@ class RuledTable(QLabel):
     def show_columns(self, columns: tuple[Column, ...]) -> None:
         """Show the name, the type, and the description of each column."""
         dim = muted(style.theme()).name()
-        top = "border-top: 1px solid @line; padding-top: 8px;"  # i18n: skip - CSS
+        line = style.hairline(style.theme()).name()
+        top = f"border-top: 1px solid {line}; padding-top: 8px;"  # i18n: skip - CSS
         rows = []
         for column in columns:
             about = html.escape(column.description or "")
@@ -303,7 +303,7 @@ class DetailsPanel(Pane):
         self._items_waiting = False
         # The area choice and the document of the last item list. A new
         # choice or a new document sets the item filter again.
-        self._choice = EVERYTHING
+        self._choice = (EVERYTHING, False)
         self._items_href: str | None = None
         # The mirrors of the last item list. When new GeoParquet kinds
         # change them, the panel lists the items again.
@@ -548,8 +548,10 @@ class DetailsPanel(Pane):
         elif day := _day(document.updated or document.published):
             # Translators: {date} is the day of the last change to a dataset.
             when = _("updated {date}").format(date=day)
-        text = ", ".join(part for part in (makers_label(makers), when) if part)
-        return text[:1].upper() + text[1:]
+        names = makers_label(makers)
+        if not names:
+            return when[:1].upper() + when[1:]
+        return f"{names}, {when}" if when else names
 
     def _show_about(self, document: Document, catalog: CatalogEntry | None) -> None:
         bbox = document_extent(document, catalog)
@@ -575,8 +577,7 @@ class DetailsPanel(Pane):
         if document.license is None and self._licenses:
             facts.insert(0, (_("License"), html.escape(", ".join(self._licenses))))
         if items and self._items_total:
-            label = _("Images") if self._targets.load is None else _("Files")
-            facts.insert(1, (label, number(self._items_total)))
+            facts.insert(1, (_("Files"), number(self._items_total)))
         self.facts.show_facts(facts)
 
     def show_document(
@@ -619,9 +620,9 @@ class DetailsPanel(Pane):
             # A new document starts the filter from the chosen area.
             self._items_href = document.href
             self._items_total = None
-            self._choice = self.scope_picker.choice()
+            self._choice = (self.scope_picker.choice(), self._area_ready())
             with QSignalBlocker(self.items_filter):
-                self.items_filter.setChecked(self._choice != EVERYTHING)
+                self.items_filter.setChecked(self._area_ready())
         if only_items(document):
             self._items_total = len(document.children)
         # The item rows let the user pick single files. "Add as one layer"
@@ -866,8 +867,19 @@ class DetailsPanel(Pane):
         except ScopeError:
             return Everything()
 
+    def _area_ready(self) -> bool:
+        """Return whether the user chose an area that the item list can use now."""
+        picker = self.scope_picker
+        return picker.choice() != EVERYTHING and picker.problem() is None
+
     def _name_filter(self) -> None:
         """Name the chosen area in the item filter. Without one, the filter offers the map view."""
+        problem = self.scope_picker.problem()
+        self.items_filter.setEnabled(problem is None)
+        if problem is not None:
+            self.items_filter.setText(_("Only files in the area"))
+            self.items_filter.setToolTip(problem)
+            return
         area = self.scope_picker.area_name() or _("the map view")
         # Translators: {area} is an area in a sentence, such as "the map view".
         self.items_filter.setText(_("Only files in {area}").format(area=area))
@@ -956,11 +968,11 @@ class DetailsPanel(Pane):
 
         "Everything" turns the filter off. A move of the map lists the items again.
         """
-        choice = self.scope_picker.choice()
+        choice = (self.scope_picker.choice(), self._area_ready())
         if choice != self._choice:
             self._choice = choice
             with QSignalBlocker(self.items_filter):
-                self.items_filter.setChecked(choice != EVERYTHING)
+                self.items_filter.setChecked(self._area_ready())
             self._items_timer.start()
         elif self.items_filter.isChecked():
             self._items_timer.start()

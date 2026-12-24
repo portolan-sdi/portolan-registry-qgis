@@ -956,10 +956,6 @@ msgstr "Inicio"
 msgid "How to install it"
 msgstr "Cómo instalarlo"
 
-#: portolan_registry_qgis/gui/details.py
-msgid "Images"
-msgstr "Imágenes"
-
 #. a button that keeps only the data that overlaps the map.
 #: portolan_registry_qgis/gui/registry_list.py
 msgid "In map view"
@@ -987,8 +983,8 @@ msgid "Install it from a terminal with the Python that QGIS uses:"
 msgstr "Instálelo desde una terminal con el Python que usa QGIS:"
 
 #: portolan_registry_qgis/gui/actions.py
-msgid "Joins the images in the area into one raster"
-msgstr "Une las imágenes del área en un ráster"
+msgid "Joins the files in the area into one layer"
+msgstr "Une los archivos del área en una sola capa"
 
 #. The symbol for kilobytes in a file size. French writes "ko", for kilooctet.
 #: portolan_registry_qgis/core/format.py
@@ -1315,6 +1311,10 @@ msgstr "No es un Polygon ni un MultiPolygon: {wkt}"
 #, python-brace-format
 msgid "Not a STAC catalog, collection, or item (type is {kind})"
 msgstr "No es un catálogo, una colección ni un ítem STAC (el tipo es {kind})"
+
+#: portolan_registry_qgis/gui/details.py
+msgid "Only files in the area"
+msgstr "Solo los archivos del área"
 
 #. {area} is an area in a sentence, such as "the map view".
 #: portolan_registry_qgis/gui/details.py

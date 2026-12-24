@@ -186,6 +186,7 @@ class CatalogTree(Pane):
         # Counts the catalogs shown and the reveals started. A reveal stops when
         # another catalog replaces its tree, or when a newer reveal starts.
         self._shown = 0
+        self._header_chosen = False
 
     def set_narrow(self, *, narrow: bool) -> None:
         """Draw the tree as a screen of its own, or as a sidebar."""
@@ -193,11 +194,12 @@ class CatalogTree(Pane):
         fill = "page" if narrow else "side"
         self.set_fill(fill)
         self.header.info.setVisible(narrow)
-        self.mark_header(chosen=False)
+        self.mark_header(chosen=self._header_chosen)
         self.tree.viewport().update()
 
     def mark_header(self, *, chosen: bool) -> None:
         """Mark the publisher as the open page, or remove the mark."""
+        self._header_chosen = chosen
         plain = "page" if self._delegate.narrow else "side"
         self.header.set_fill("wash" if chosen and not self._delegate.narrow else plain)
 

@@ -113,6 +113,8 @@ class RegistryList(Pane):
         self._waiting: list[tuple[str, object, str]] = []
         # True while no list of publishers is read, so a message stands in its place.
         self._failed = False
+        # The title, the text, and the button that show while there are no publishers.
+        self._notice = ("", "", "")
         self._more = QTimer(self)
         self._more.setSingleShot(True)
         self._more.setInterval(0)
@@ -254,7 +256,8 @@ class RegistryList(Pane):
         self._index_url = None
         self._index_problem = None
         self._failed = True
-        self._say(_("Reading the Portolan registry…"))
+        self._notice = (_("Reading the Portolan registry…"), "", "")
+        self.show_catalogs()
         self._show_search_hint()
 
         def read(_task: object) -> tuple[list[CatalogEntry], str | None]:
@@ -267,11 +270,12 @@ class RegistryList(Pane):
 
     def _registry_read(self, result: object, error: BaseException | None) -> None:
         if error is not None or not isinstance(result, tuple):
-            self._say(
+            self._notice = (
                 _("Can't reach the registry"),
                 _("Check your connection. The data on your map is not affected."),
                 _("Try again"),
             )
+            self.show_catalogs()
             self._messages.warn(
                 _("Could not read the Portolan registry: {error}").format(error=error)
             )
@@ -381,16 +385,20 @@ class RegistryList(Pane):
     def show_catalogs(self) -> None:
         """List what the search finds, else the publishers or the bookmarks that the user chose."""
         self._typing.stop()
-        if self._failed:
+        tab = self.tabs.current()
+        finding = bool(self.search.text().strip())
+        if self._failed and (finding or tab == PUBLISHERS):
+            self.shown.clear()
+            self._show_counts()
+            self._say(*self._notice)
             return
         self.catalogs.clear()
         self.message.hide()
         self.catalogs.show()
         bbox = canvas_bbox(self._iface.mapCanvas()) if self.in_extent.isChecked() else None
-        tab = self.tabs.current()
         if self.searching and self._index is not None:
             self._show_collections(self._index, bbox)
-        elif self.search.text().strip() or tab == PUBLISHERS:
+        elif finding or tab == PUBLISHERS:
             self._show_publishers(bbox)
         else:
             self._show_bookmarks(tab)

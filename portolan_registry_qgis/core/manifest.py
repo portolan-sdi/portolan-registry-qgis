@@ -52,6 +52,8 @@ class Request:
     queried: str | None = None
     # The URLs the user selected, or None for everything below ``start``.
     selected: tuple[str, ...] | None = None
+    # The documents that describe the selected files.
+    documents: tuple[str, ...] = field(default=(), compare=False)
     # The ``storage:schemes`` that ``start`` takes from its parents.
     schemes: Mapping[str, Any] = field(default_factory=dict, compare=False)
 
@@ -64,6 +66,7 @@ class Request:
             "dates": asdict(self.dates) if self.dates is not None else None,
             "queried": self.queried,
             "selected": sorted(self.selected) if self.selected is not None else None,
+            "documents": list(self.documents),
             "schemes": dict(self.schemes),
         }
 
@@ -71,7 +74,7 @@ class Request:
     def id(self) -> str:
         """Return a short ID that equal requests share."""
         values = self.to_json()
-        del values["schemes"]
+        del values["schemes"], values["documents"]
         return digest(values)[:16]
 
 
@@ -147,6 +150,7 @@ def _request_from(value: Mapping[str, Any]) -> Request:
         DateRange(**value["dates"]) if value["dates"] is not None else None,
         value["queried"],
         tuple(selected) if selected is not None else None,
+        tuple(value["documents"]),
         dict(value["schemes"]),
     )
 
@@ -163,13 +167,14 @@ def read(folder: Path) -> Manifest | None:
         return None
     except (OSError, ValueError) as error:
         raise ManifestError(str(error)) from error
+    version = value.get("version") if isinstance(value, dict) else None
+    if version != _VERSION:
+        msg = f"version {version}"  # i18n: skip
+        raise ManifestError(msg)
     try:
-        if value["version"] != _VERSION:
-            msg = f"version {value['version']}"  # i18n: skip
-            raise ManifestError(msg)
         requests = [_request_from(entry) for entry in value["requests"]]
         files = {str(path): Record(**entry) for path, entry in value["files"].items()}
-    except (KeyError, TypeError, AttributeError) as error:
+    except (KeyError, TypeError, AttributeError, ValueError) as error:
         raise ManifestError(repr(error)) from error
     return Manifest({request.id: request for request in requests}, files)
 

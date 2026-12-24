@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -25,6 +26,25 @@ from portolan_registry_qgis.core.manifest import (
 from portolan_registry_qgis.core.scope import Area, Everything, MapView
 
 START = "https://data.test/catalog.json"
+# A record whose area has three numbers.
+BAD_BOX = json.dumps(
+    {
+        "version": 1,
+        "requests": [
+            {
+                "start": START,
+                "root": START,
+                "scope": {"bbox": [1, 2, 3]},
+                "dates": None,
+                "queried": None,
+                "selected": None,
+                "documents": [],
+                "schemes": {},
+            }
+        ],
+        "files": {},
+    }
+)
 SHA256 = "1220" + "ab" * 32
 OTHER_SHA256 = "1220" + "cd" * 32
 SHA1 = "1114" + "ab" * 20
@@ -74,18 +94,22 @@ def test_status(old, new, status):
         Request(START, START),
         Request(START, START, MapView((1, 2, 3, 4)), DateRange(2020, None)),
         Request(START, START, Area("POLYGON((0 0,1 0,1 1,0 0))", (0, 0, 1, 1)), queried="q"),
-        Request(START, START, selected=("b", "a"), schemes={"s": {"type": "aws-s3"}}),
+        Request(
+            START, START, selected=("b", "a"), documents=("d",), schemes={"s": {"type": "aws-s3"}}
+        ),
     ],
 )
 def test_round_trip(tmp_path, request_):
     record = Record(request_.id, "u", clip={"url": "u", "sql": ""})
     write(tmp_path, Manifest({request_.id: request_}, {"a": record}))
     back = read(tmp_path)
+    assert back is not None
     (request,) = back.requests.values()
     assert request.id == request_.id
     assert request.scope == request_.scope
     assert request.dates == request_.dates
     assert request.schemes == request_.schemes
+    assert request.documents == request_.documents
     assert back.files == {"a": record}
     # No temporary file stays.
     assert [path.name for path in tmp_path.iterdir()] == [MANIFEST_NAME]
@@ -96,7 +120,15 @@ def test_no_record(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "text", ["{", "[]", "{}", '{"version": 2}', '{"version": 1, "requests": [{}], "files": {}}']
+    "text",
+    [
+        "{",
+        "[]",
+        "{}",
+        '{"version": 2}',
+        '{"version": 1, "requests": [{}], "files": {}}',
+        BAD_BOX,
+    ],
 )
 def test_damaged_record(tmp_path, text):
     (tmp_path / MANIFEST_NAME).write_text(text)
@@ -157,7 +189,7 @@ def test_unverified_file_makes_no_claim(tmp_path):
 
 
 def test_plan_describes_documents_and_assets():
-    document = {
+    document: dict[str, Any] = {
         "type": "Feature",
         "stac_version": "1.0.0",
         "id": "i",

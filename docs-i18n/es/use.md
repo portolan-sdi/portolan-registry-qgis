@@ -1,5 +1,5 @@
 ---
-source_sha256: 741327e580886db62455321a24e2005eea2fe53c9b6b78393f2caa840e0450c4
+source_sha256: 2c1e7bb78f7ba3bb43f7ac5dec60f40ebf242c5ba4c9fa7be64a8b292feaabb8
 ---
 
 <!-- vale off -->
@@ -124,7 +124,11 @@ Las cargas no tienen límite de objetos espaciales. Para una estimación de más
 
 Una capa almacena un solo tipo de geometría. Cuando un objeto espacial tiene otro tipo, conserva sus atributos y no tiene geometría, y el complemento informa de cuántos objetos espaciales afecta. Un archivo Parquet sin columna de geometría se carga como una tabla con todas las filas, sea cual sea el área.
 
-El complemento elimina un GeoPackage cuando usted quita la última capa que lo lee. Un proyecto guardado conserva cada capa GeoParquet como un enlace a su archivo de origen y a su área. Al abrir el proyecto, el complemento vuelve a copiar los objetos espaciales. La copia nueva descarta sus ediciones, así que exporte la capa para conservarlas.
+El complemento elimina un GeoPackage cuando usted quita la última capa que lo lee, salvo que haya editado sus objetos espaciales. Un proyecto guardado conserva cada capa GeoParquet como un enlace a su archivo de origen y a su área. Al abrir el proyecto, el complemento vuelve a copiar los objetos espaciales.
+
+Una capa que usted editó se abre con sus ediciones. Las ediciones quedan en la carpeta del perfil de QGIS de su equipo, y el complemento lo indica al guardar el proyecto. En otro equipo, la capa muestra su archivo de origen, y el complemento se lo advierte. Para compartir las ediciones, exporte la capa.
+
+Cuando cambie el archivo de origen, haga clic derecho en la capa y seleccione **Actualizar desde el origen**. El complemento vuelve a copiar los objetos espaciales, y la capa conserva su estilo y su lugar en el proyecto. Si la capa tiene ediciones, el complemento pregunta antes de descartarlas.
 
 ## Elegir filas y columnas
 
@@ -198,6 +202,24 @@ Un recurso GeoParquet particionado se descarga como cada archivo que coincide co
 La barra cuenta los bytes descargados cuando el catálogo da el tamaño de cada archivo, y si no, los archivos. Muestra el tiempo restante.
 
 El complemento guarda cada archivo en la carpeta que usted elige, en la misma ruta relativa que en el catálogo, así que la copia se abre como un catálogo STAC local. Después de cada descarga, el complemento verifica el archivo con su `file:checksum` cuando el catálogo lo da. Una segunda ejecución omite los archivos que ya están completos, así que reanuda una descarga interrumpida.
+
+### Actualizar una descarga
+
+Para ver qué cambió desde una descarga, seleccione **Web > Portolan Registry > Buscar actualizaciones de una descarga…** y elija la carpeta. El complemento compara su registro de la descarga con el catálogo. Vuelve a leer el catálogo, pero no lee el contenido de sus archivos.
+
+La ventana muestra cada archivo que difiere, con el motivo:
+
+| Motivo | Qué significa | Qué hace **Actualizar** |
+|---|---|---|
+| Cambió en el catálogo | La suma de comprobación, el tamaño o la fecha de actualización es distinta | Descarga el archivo de nuevo |
+| Nuevo en el catálogo | El catálogo añadió el archivo después de su descarga | Descarga el archivo |
+| Falta en la carpeta | Usted movió o eliminó el archivo | Descarga el archivo de nuevo |
+| Sin comprobar | El catálogo no da suma de comprobación ni fecha de actualización, y el tamaño es el mismo | Nada |
+| Ya no está en el catálogo | El catálogo quitó el archivo | Nada. Su copia se conserva. |
+
+**Actualizar** descarga solo esos archivos. Reemplaza un archivo cuando el nuevo está completo, así que una descarga fallida deja su copia como estaba. Si usted cambió un archivo en su equipo, el complemento pregunta antes de reemplazarlo.
+
+El registro es el archivo `.portolan-download.json` de la carpeta. Una carpeta de una versión anterior del complemento no lo tiene. Vuelva a descargar en ella para crearlo.
 
 ## Usar el panel Navegador
 

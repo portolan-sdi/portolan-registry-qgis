@@ -1,5 +1,5 @@
 ---
-source_sha256: 741327e580886db62455321a24e2005eea2fe53c9b6b78393f2caa840e0450c4
+source_sha256: 2c1e7bb78f7ba3bb43f7ac5dec60f40ebf242c5ba4c9fa7be64a8b292feaabb8
 ---
 
 <!-- vale off -->
@@ -124,7 +124,11 @@ Les chargements n'ont pas de limite d'entités. Pour une estimation de plus de 1
 
 Une couche stocke un seul type de géométrie. Quand une entité a un autre type, elle conserve ses attributs mais n'a pas de géométrie, et l'extension indique combien d'entités sont concernées. Un fichier Parquet sans colonne de géométrie se charge comme une table avec toutes ses lignes, quelle que soit la zone.
 
-L'extension supprime un GeoPackage quand vous retirez la dernière couche qui le lit. Un projet enregistré conserve chaque couche GeoParquet comme un lien vers son fichier source et sa zone. À l'ouverture du projet, l'extension copie à nouveau les entités. La nouvelle copie perd vos modifications, donc exportez la couche pour les conserver.
+L'extension supprime un GeoPackage quand vous retirez la dernière couche qui le lit, sauf si vous avez modifié ses entités. Un projet enregistré conserve chaque couche GeoParquet comme un lien vers son fichier source et sa zone. À l'ouverture du projet, l'extension copie à nouveau les entités.
+
+Une couche que vous avez modifiée s'ouvre avec vos modifications. Elles restent dans le dossier de profil QGIS de votre ordinateur, et l'extension le signale quand vous enregistrez le projet. Sur un autre ordinateur, la couche affiche son fichier source, et l'extension vous avertit. Pour partager les modifications, exportez la couche.
+
+Quand le fichier source change, faites un clic droit sur la couche et sélectionnez **Actualiser depuis la source**. L'extension copie à nouveau les entités, et la couche garde son style et sa place dans le projet. Si la couche a des modifications, l'extension demande avant de les abandonner.
 
 ## Choisir les lignes et les colonnes
 
@@ -198,6 +202,24 @@ Une ressource GeoParquet partitionnée se télécharge sous la forme de chaque f
 La barre compte les octets téléchargés quand le catalogue donne la taille de chaque fichier, et sinon les fichiers. Elle montre le temps restant.
 
 L'extension enregistre chaque fichier dans le dossier que vous choisissez, au même chemin relatif que dans le catalogue, donc la copie s'ouvre comme un catalogue STAC local. Après chaque téléchargement, l'extension vérifie le fichier avec sa `file:checksum` quand le catalogue en donne une. Une seconde exécution ignore les fichiers déjà complets, donc elle reprend un téléchargement interrompu.
+
+### Mettre à jour un téléchargement
+
+Pour voir ce qui a changé depuis un téléchargement, sélectionnez **Internet > Portolan Registry > Rechercher les mises à jour d'un téléchargement…** et choisissez le dossier. L'extension compare son relevé du téléchargement avec le catalogue. Elle relit le catalogue, mais elle ne lit pas le contenu de vos fichiers.
+
+La fenêtre liste chaque fichier qui diffère, avec la raison :
+
+| Raison | Ce que cela signifie | Ce que fait **Mettre à jour** |
+|---|---|---|
+| Modifié dans le catalogue | La somme de contrôle, la taille ou la date de mise à jour est différente | Télécharge à nouveau le fichier |
+| Nouveau dans le catalogue | Le catalogue a ajouté le fichier après votre téléchargement | Télécharge le fichier |
+| Absent du dossier | Vous avez déplacé ou supprimé le fichier | Télécharge à nouveau le fichier |
+| Non vérifié | Le catalogue ne donne ni somme de contrôle ni date de mise à jour, et la taille est la même | Rien |
+| N'est plus dans le catalogue | Le catalogue a retiré le fichier | Rien. Votre copie est conservée. |
+
+**Mettre à jour** ne télécharge que ces fichiers. Un fichier n'est remplacé que lorsque le nouveau est complet, donc un téléchargement en échec laisse votre copie telle quelle. Si vous avez modifié un fichier sur votre ordinateur, l'extension demande avant de le remplacer.
+
+Le relevé est le fichier `.portolan-download.json` du dossier. Un dossier créé par une version antérieure de l'extension n'en a pas. Téléchargez-y à nouveau les données pour en créer un.
 
 ## Utiliser le panneau Explorateur
 

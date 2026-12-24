@@ -236,6 +236,8 @@ class FakeIface:
         self.menu = []
         self.toolbar = []
         self.drop_handlers = []
+        self.layer_actions = {}
+        self.active_layer = None
 
     def mainWindow(self):
         return self.window
@@ -264,6 +266,18 @@ class FakeIface:
 
     def removePluginWebMenu(self, _menu, action):
         self.menu.remove(action)
+
+    def activeLayer(self):
+        return self.active_layer
+
+    def addCustomActionForLayerType(self, action, _menu, _type, _all_layers):
+        self.layer_actions[action] = []
+
+    def addCustomActionForLayer(self, action, layer):
+        self.layer_actions[action].append(layer.id())
+
+    def removeCustomActionForLayerType(self, action):
+        return self.layer_actions.pop(action, None) is not None
 
     def addWebToolBarIcon(self, action):
         self.toolbar.append(action)

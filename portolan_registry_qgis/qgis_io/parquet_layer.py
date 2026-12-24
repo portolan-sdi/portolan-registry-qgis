@@ -19,7 +19,7 @@ import uuid
 from collections import Counter
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeGuard
 
 from qgis.core import (
     Qgis,
@@ -36,6 +36,7 @@ from qgis.core import (
     QgsVectorFileWriter,
     QgsVectorLayer,
 )
+from qgis.PyQt import sip
 from qgis.PyQt.QtCore import Qt
 
 from portolan_registry_qgis.core import parquet_query
@@ -103,6 +104,8 @@ _SIDECARS = ("", "-wal", "-shm", "-journal", ".aux.xml")  # i18n: skip - file su
 # Reentrant, because a layer that the garbage collector deletes calls _let_go.
 _lock = threading.RLock()
 _session: Path | None = None
+# True when a saved project had edits in the copy, which stay on that computer.
+EDITED_PROPERTY = "portolan/parquet_edited"
 # The modification time of each new copy, in 2000. An edit changes it, so any other time marks a
 # copy with edits. Opening and reading a GeoPackage keeps it.
 _UNEDITED = 946_684_800
@@ -115,6 +118,8 @@ _WIDE_SPAN = 90.0
 _pending: set[Path] = set()
 # How many open layers read each file. A layer outside the project counts too.
 _held: Counter[Path] = Counter()
+# The file that each open layer reads, by the address of the layer.
+_read_by: dict[int, Path] = {}
 
 
 @dataclass(frozen=True)
@@ -498,14 +503,13 @@ def build(prepared: Prepared, name: str) -> tuple[QgsVectorLayer, int]:
             )
         )
     hold_path(prepared.path, layer)
-    layer.setCustomProperty(SOURCE_PROPERTY, parquet_query.source_text(prepared.url))
-    bbox, area = prepared.clip.to_text()
-    layer.setCustomProperty(BBOX_PROPERTY, bbox)
-    layer.setCustomProperty(AREA_PROPERTY, area)
-    query = prepared.query
-    layer.setCustomProperty(FILTER_PROPERTY, query.filter_text if query.filter else "")
-    layer.setCustomProperty(COLUMNS_PROPERTY, columns_text(query.columns))
-    layer.setCustomProperty(SQL_PROPERTY, query.sql or "")
+    saved = copy_of(prepared)
+    layer.setCustomProperty(SOURCE_PROPERTY, saved.url)
+    layer.setCustomProperty(BBOX_PROPERTY, saved.bbox)
+    layer.setCustomProperty(AREA_PROPERTY, saved.area)
+    layer.setCustomProperty(FILTER_PROPERTY, saved.filter_text)
+    layer.setCustomProperty(COLUMNS_PROPERTY, saved.columns)
+    layer.setCustomProperty(SQL_PROPERTY, saved.sql)
     return layer, prepared.written.refused
 
 
@@ -587,26 +591,41 @@ def restore_path(path: str) -> str:
     return f"{stand_in}{suffix}"
 
 
-def _source_path(layer: QgsVectorLayer) -> Path | None:
+def source_path(layer: QgsVectorLayer) -> Path | None:
+    """Return the file that an OGR layer reads."""
     decoded = QgsProviderRegistry.instance().decodeUri("ogr", layer.source()).get("path")
     return Path(decoded) if decoded else None
 
 
-def needs_restore(layer: object) -> bool:
+def is_copy(layer: object) -> TypeGuard[QgsVectorLayer]:
+    """Return whether ``layer`` reads a copy of a GeoParquet file."""
+    return (
+        isinstance(layer, QgsVectorLayer)
+        and bool(layer.customProperty(SOURCE_PROPERTY))
+        and layer.providerType() == "ogr"
+    )
+
+
+def needs_restore(layer: object) -> TypeGuard[QgsVectorLayer]:
     """Return whether ``layer`` is a copy whose file is gone.
 
     With ``restore_path`` in place, such a layer reads the placeholder. On
     QGIS 3.34, the plugin cannot register ``restore_path``, so the layer
     keeps the path of the missing copy and opens as unavailable.
     """
-    if not (
-        isinstance(layer, QgsVectorLayer)
-        and bool(layer.customProperty(SOURCE_PROPERTY))
-        and layer.providerType() == "ogr"
-    ):
+    if not is_copy(layer):
         return False
-    path = _source_path(layer)
+    path = source_path(layer)
     return path is not None and is_lost_copy(path)
+
+
+def stamp(layer: QgsVectorLayer) -> tuple[Path | None, int | None]:
+    """Return the file of ``layer`` and its modification time, which an edit changes."""
+    path = source_path(layer)
+    try:
+        return path, path.stat().st_mtime_ns if path is not None else None
+    except OSError:
+        return path, None
 
 
 @dataclass(frozen=True)
@@ -648,6 +667,20 @@ def restore(
     return prepare(planned, extension_dir, parquet_query.Watch(cancelled))
 
 
+def copy_of(prepared: Prepared) -> SavedCopy:
+    """Return what ``restore`` needs to write ``prepared`` again."""
+    bbox, area = prepared.clip.to_text()
+    query = prepared.query
+    return SavedCopy(
+        parquet_query.source_text(prepared.url),
+        bbox,
+        area,
+        query.filter_text if query.filter else "",
+        columns_text(query.columns),
+        query.sql or "",
+    )
+
+
 def saved_copy(layer: QgsVectorLayer) -> SavedCopy:
     """Return what ``restore`` needs from a saved layer."""
 
@@ -665,16 +698,25 @@ def saved_copy(layer: QgsVectorLayer) -> SavedCopy:
 
 
 def reopen(layer: QgsVectorLayer, prepared: Prepared) -> None:
-    """Point a restored layer at its new copy. Call on the main thread.
+    """Point ``layer`` at a new copy, and delete the old copy. Call on the main thread.
 
     Raises:
-        OSError: QGIS cannot open the copy.
+        OSError: QGIS cannot open the new copy. The layer keeps the old one.
     """
-    layer.setDataSource(f"{prepared.path}|layername={LAYER}", layer.name(), "ogr")
-    if not layer.isValid():
+    source = f"{prepared.path}|layername={LAYER}"
+    old_source, old = layer.source(), source_path(layer)
+    opens = QgsVectorLayer(source, layer.name(), "ogr").isValid()
+    if opens:
+        layer.setDataSource(source, layer.name(), "ogr")
+    if not opens or not layer.isValid():
+        if opens:
+            layer.setDataSource(old_source, layer.name(), "ogr")
         discard_path(prepared.path)
         raise OSError(_("QGIS could not open {path}").format(path=prepared.path))
     hold_path(prepared.path, layer)
+    layer.removeCustomProperty(EDITED_PROPERTY)
+    if old is not None and _is_unused(old):
+        _remove(old)
     layer.triggerRepaint()
 
 
@@ -714,11 +756,24 @@ def hold_path(path: Path, layer: QgsMapLayer) -> None:
     The layer keeps the file in a project and outside one, such as the
     result of a Processing tool in a script.
     """
+    address = sip.unwrapinstance(layer)
     with _lock:
         _pending.discard(path)
         _held[path] += 1
+        old = _read_by.get(address)
+        _read_by[address] = path
+    if old is not None:
+        _let_go(old)
+        return
     # A direct connection runs in the thread that deletes the layer, before the next sweep.
-    layer.willBeDeleted.connect(lambda: _let_go(path), Qt.ConnectionType.DirectConnection)
+    layer.willBeDeleted.connect(lambda: _forget(address), Qt.ConnectionType.DirectConnection)
+
+
+def _forget(address: int) -> None:
+    with _lock:
+        path = _read_by.pop(address, None)
+    if path is not None:
+        _let_go(path)
 
 
 def mark_unedited(path: Path) -> None:
@@ -765,7 +820,7 @@ def _in_use(project: QgsProject) -> set[Path]:
     paths = set()
     for layer in project.mapLayers().values():
         if isinstance(layer, QgsVectorLayer) and layer.providerType() == "ogr":
-            path = _source_path(layer)
+            path = source_path(layer)
         elif isinstance(layer, QgsRasterLayer) and layer.providerType() == "gdal":
             decoded = QgsProviderRegistry.instance().decodeUri("gdal", layer.source()).get("path")
             path = Path(decoded) if decoded else None
@@ -774,6 +829,14 @@ def _in_use(project: QgsProject) -> set[Path]:
         if path is not None:
             paths.add(path)
     return paths
+
+
+def _is_unused(path: Path) -> bool:
+    """Return whether ``path`` is a scratch copy that no layer reads any more."""
+    with _lock:
+        held = path in _held or path in _pending
+    scratch = _SCRATCH_FILE.search(path.as_posix()) is not None
+    return scratch and not held and path not in _in_use(QgsProject.instance())
 
 
 def sweep(project: QgsProject | None = None) -> None:

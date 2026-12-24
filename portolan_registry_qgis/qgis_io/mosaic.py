@@ -91,7 +91,7 @@ def item_files_in(
             con = parquet_query.connection(parquet_layer.extension_directory())
             found: list[mirrors.ItemFile] = []
             rows = mirrors.index_context(start, context.names)
-            rows = replace(rows, copies=local_copies(start, list(indexes)))
+            rows = replace(rows, copies=local_copies(start, list(indexes), cancelled))
             for url in indexes:
                 found += mirrors.listed_files(con, [url], wanted, cancelled, rows)
             return _once(found)

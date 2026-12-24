@@ -30,11 +30,15 @@ if TYPE_CHECKING:
 
 # The largest mirror, in bytes, that the plugin copies.
 MAX_COPY = 16_000_000
+# The bytes at the start and at the end of each Parquet file.
+_MAGIC = b"PAR1"
 
 _lock = threading.Lock()
 # One lock for each URL, so two searches share one download.
 _downloads: dict[str, threading.Lock] = {}
 _copies: dict[str, tuple[Version, Path]] = {}
+# Every copy of the session, with those that a new version replaced.
+_paths: list[Path] = []
 # The item links below each sub-catalog, with the versions of the mirrors that list them.
 _links: dict[str, tuple[tuple[Version, ...], Mapping[str, str]]] = {}
 
@@ -48,7 +52,9 @@ def _versions(document: Document | None) -> dict[str, Version]:
     }
 
 
-def local_copies(document: Document | None, urls: list[str]) -> dict[str, str]:
+def local_copies(
+    document: Document | None, urls: list[str], cancelled: Callable[[], bool] | None = None
+) -> dict[str, str]:
     """Map each of ``urls`` that ``document`` declares as a small asset to the path of its copy.
 
     A file that cannot be copied stays out, so DuckDB reads it over HTTP.
@@ -56,6 +62,8 @@ def local_copies(document: Document | None, urls: list[str]) -> dict[str, str]:
     versions = _versions(document)
     found = {}
     for url in urls:
+        if cancelled is not None and cancelled():
+            break
         if url in versions:
             try:
                 found[url] = _copy(url, versions[url]).as_posix()
@@ -72,7 +80,10 @@ def _copy(url: str, version: Version) -> Path:
         kept = _copies.get(url)
         if kept is not None and kept[0] == version and kept[1].is_file():
             return kept[1]
-        body = fetch_bytes(url)
+        # The HTTP cache of QGIS can hold an older version.
+        body = fetch_bytes(url, refresh=True)
+        if not (body.startswith(_MAGIC) and body.endswith(_MAGIC)):
+            raise OSError(_("The file is not a Parquet file"))
         path = parquet_layer.new_path(".parquet")
         try:
             path.write_bytes(body)
@@ -80,7 +91,9 @@ def _copy(url: str, version: Version) -> Path:
             parquet_layer.discard_path(path)
             raise
         # A search can still read an older copy, so the older copy stays until ``clear``.
-        _copies[url] = (version, path)
+        with _lock:
+            _paths.append(path)
+            _copies[url] = (version, path)
         return path
 
 
@@ -100,11 +113,18 @@ def part_rows(
     if not urls:
         return None
     # The mirror downloads while the catalogs give their item links.
-    download = executor.submit(local_copies, collection, urls) if executor is not None else None
+    download = (
+        executor.submit(local_copies, collection, urls, cancelled) if executor is not None else None
+    )
     items = _item_links(document, urls, fetch_json, executor, cancelled)
-    copies = download.result() if download is not None else local_copies(collection, urls)
-    context = part_context(document, items, copies) if items else None
-    if context is None or not mirrors.lists_once(con, urls, context, cancelled):
+    if not items:
+        return None
+    if download is not None:
+        copies = download.result()
+    else:
+        copies = local_copies(collection, urls, cancelled)
+    context = part_context(document, items, copies)
+    if not mirrors.lists_once(con, urls, context, cancelled):
         return None
     return urls, context
 
@@ -131,7 +151,8 @@ def _item_links(
 def clear() -> None:
     """Forget the copies and delete their files. The plugin calls this on unload."""
     with _lock:
-        paths = [path for _version, path in _copies.values()]
+        paths = list(_paths)
+        _paths.clear()
         _copies.clear()
         _links.clear()
     for path in paths:

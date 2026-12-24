@@ -54,7 +54,7 @@ def find_items(
             if part:
                 found = part_rows(con, document, fetch_json, executor, cancelled)
             else:
-                found = urls, replace(context, copies=local_copies(document, urls))
+                found = urls, replace(context, copies=local_copies(document, urls, cancelled))
             if found is not None:
                 return _indexed(con, found[0], wanted, cancelled, found[1])
         except (duckdb.Error, OSError, ValueError) as error:

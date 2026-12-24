@@ -1934,6 +1934,10 @@ msgstr "El archivo no tiene columnas"
 msgid "The file has no geometry column that its metadata names"
 msgstr "El archivo no tiene la columna de geometría que nombran sus metadatos"
 
+#: portolan_registry_qgis/qgis_io/mirror_copy.py
+msgid "The file is not a Parquet file"
+msgstr "El archivo no es un archivo Parquet"
+
 #: portolan_registry_qgis/gui/actions.py
 msgid ""
 "The file list, Add as one layer, and downloads keep only the files from "

@@ -48,13 +48,13 @@ class NetworkError(OSError):
     """A request failed or returned an HTTP error."""
 
 
-def fetch_bytes(url: str, accept: bytes = _ACCEPT) -> bytes:
-    """Return the body at ``url``. ``accept`` is the ``Accept`` header.
+def fetch_bytes(url: str, accept: bytes = _ACCEPT, *, refresh: bool = False) -> bytes:
+    """Return the body at ``url``. ``refresh`` skips the HTTP cache of QGIS.
 
     Raises:
         NetworkError: The request failed or the server answered with an error.
     """
-    return _fetch(url, accept)[0]
+    return _fetch(url, accept, refresh=refresh)[0]
 
 
 # No request here uses a QObject that Python creates. QGIS calls the
@@ -64,11 +64,11 @@ def fetch_bytes(url: str, accept: bytes = _ACCEPT) -> bytes:
 # makes its blocking request in C++, and a raw reply is a C++ object.
 
 
-def _fetch(url: str, accept: bytes = _ACCEPT) -> tuple[bytes, str]:
+def _fetch(url: str, accept: bytes = _ACCEPT, *, refresh: bool = False) -> tuple[bytes, str]:
     """Return the body at ``url`` and the URL it came from after any redirect."""
     request = QNetworkRequest(QUrl(url))
     request.setRawHeader(b"Accept", accept)
-    reply = QgsNetworkAccessManager.blockingGet(request, forceRefresh=False)
+    reply = QgsNetworkAccessManager.blockingGet(request, forceRefresh=refresh)
     _raise_for(reply, url)
     final = reply.request().url().toString()
     return bytes(reply.content()), final or url

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import threading
 from dataclasses import replace
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -247,9 +249,9 @@ def test_a_group_of_collections_does_not_merge(iface, server, catalog):
 def test_searches_share_one_download_of_the_mirror(catalog, year, monkeypatch):
     reads = []
 
-    def counted(url):
+    def counted(url, **options):
         reads.append(url)
-        return network.fetch_bytes(url)
+        return network.fetch_bytes(url, **options)
 
     monkeypatch.setattr(mirror_copy, "fetch_bytes", counted)
     executor = network.QtExecutor(4)
@@ -275,7 +277,54 @@ def test_a_new_version_of_the_mirror_downloads_again(year):
     second = mirror_copy.local_copies(changed, [url])
     assert second != first
     mirror_copy.clear()
+    assert not Path(first[url]).exists()
     assert not Path(second[url]).exists()
+
+
+def test_a_copy_skips_the_http_cache_and_rejects_a_body_that_is_not_parquet(year, monkeypatch):
+    collection = year.document.part_of
+    (url,) = mirror_hrefs(collection)
+    asked = []
+
+    def login_page(_url, **options):
+        asked.append(options)
+        return b"<html>Sign in</html>"
+
+    monkeypatch.setattr(mirror_copy, "fetch_bytes", login_page)
+    assert mirror_copy.local_copies(collection, [url]) == {}
+    assert asked == [{"refresh": True}]
+
+
+def test_a_refreshed_read_gives_the_new_bytes_of_a_cached_url():
+    class Handler(BaseHTTPRequestHandler):
+        body = b"old"
+
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Cache-Control", "max-age=3600")
+            self.send_header("Content-Length", str(len(self.body)))
+            self.end_headers()
+            self.wfile.write(self.body)
+
+        def log_message(self, *_args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_port}/items.parquet"
+    try:
+        assert network.fetch_bytes(url) == b"old"
+        Handler.body = b"new"
+        assert network.fetch_bytes(url, refresh=True) == b"new"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_a_cancelled_search_downloads_no_mirror(year, monkeypatch):
+    collection = year.document.part_of
+    monkeypatch.setattr(mirror_copy, "fetch_bytes", lambda *_args, **_options: pytest.fail("read"))
+    assert mirror_copy.local_copies(collection, list(mirror_hrefs(collection)), lambda: True) == {}
 
 
 @pytest.mark.parametrize("size", [None, mirror_copy.MAX_COPY + 1])

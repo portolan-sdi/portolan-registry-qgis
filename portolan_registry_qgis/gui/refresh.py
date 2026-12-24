@@ -85,6 +85,16 @@ def refresh_layer(iface: Any, layer: QgsVectorLayer) -> None:
     run_task(_("Refresh {name}").format(name=name), copy, done)
 
 
+def reopen(messages: Messages, layer: QgsVectorLayer, prepared: parquet_layer.Prepared) -> None:
+    """Point ``layer`` at a new copy, and say when its filter does not work there."""
+    if not parquet_layer.reopen(layer, prepared):
+        messages.warn(
+            _(
+                "The filter of {name} does not work with the new features. The layer shows them all."
+            ).format(name=layer.name())
+        )
+
+
 def _swap(
     messages: Messages,
     layer: QgsVectorLayer,
@@ -93,17 +103,11 @@ def _swap(
 ) -> None:
     """Let ``layer`` read the new copy, and record the ``files`` it comes from."""
     try:
-        filtered = parquet_layer.reopen(layer, prepared)
+        reopen(messages, layer, prepared)
     except OSError as error:
         messages.warn(str(error))
         return
     credit.set_files(layer, files)
-    if not filtered:
-        messages.warn(
-            _(
-                "The filter of {name} does not work with the new features. The layer shows them all."
-            ).format(name=layer.name())
-        )
     features = prepared.written.features
     messages.info(
         ngettext(

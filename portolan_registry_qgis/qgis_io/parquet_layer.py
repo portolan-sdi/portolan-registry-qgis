@@ -112,6 +112,9 @@ EDITED_PROPERTY = "portolan/parquet_edited"
 # The modification time of each new copy, in 2000. An edit changes it, and so does a layer filter.
 # Opening and reading a GeoPackage keeps it.
 _UNEDITED = 946_684_800
+# A text in single quotes, or a name in double quotes, in SQL.
+_QUOTED = re.compile(r"'(?:[^']|'')*'|\"((?:[^\"]|\"\")*)\"")
+_SELECT = re.compile(r"\s*(?:SELECT|WITH)\b", re.IGNORECASE)
 # A copy has this suffix until it is complete.
 _PART = ".part.gpkg"  # i18n: skip - a file suffix
 # A map that crosses this many degrees of longitude shows the world.
@@ -707,8 +710,7 @@ def reopen(layer: QgsVectorLayer, prepared: Prepared) -> bool:
         OSError: QGIS cannot open the new copy. The layer keeps the old one.
     """
     source = f"{prepared.path}|layername={LAYER}"
-    old_source, old, subset = layer.source(), source_path(layer), layer.subsetString()
-    names = [field.name() for field in layer.dataProvider().fields()]
+    old_source, old, subset = layer.source(), source_path(layer), _subset(layer)
     opens = QgsVectorLayer(source, layer.name(), "ogr").isValid()
     if opens:
         layer.setDataSource(source, layer.name(), "ogr")
@@ -720,18 +722,35 @@ def reopen(layer: QgsVectorLayer, prepared: Prepared) -> bool:
     hold_path(prepared.path, layer)
     layer.removeCustomProperty(EDITED_PROPERTY)
     # GDAL accepts a filter on a column that is gone, and the layer then shows the wrong features.
-    kept = {field.name() for field in layer.dataProvider().fields()}
-    gone = any(name not in kept and _mentions(subset, name) for name in names)
-    filtered = not subset or (not gone and layer.setSubsetString(subset))
+    accepted = not subset or _accepts(prepared.path, subset)
+    filtered = layer.setSubsetString(subset if accepted else "") and accepted
     if old is not None and _is_unused(old):
         _remove(old)
     layer.triggerRepaint()
     return filtered
 
 
-def _mentions(subset: str, name: str) -> bool:
-    """Return whether the filter ``subset`` holds the column ``name``."""
-    return re.search(rf"(?<!\w){re.escape(name)}(?!\w)", subset, re.IGNORECASE) is not None
+def _subset(layer: QgsVectorLayer) -> str:
+    """Return the filter of ``layer``. A layer that QGIS cannot open keeps it in its source."""
+    decoded = QgsProviderRegistry.instance().decodeUri("ogr", layer.source())
+    return str(layer.subsetString() or decoded.get("subset") or "")
+
+
+def _accepts(path: Path, subset: str) -> bool:
+    """Return whether SQLite can run the filter ``subset`` on the copy at ``path``."""
+    if _SELECT.match(subset):
+        # QGIS runs a whole statement itself, and reports its errors.
+        return True
+
+    # SQLite reads an unknown name in double quotes as a text. In brackets, it is an error.
+    def bracket(match: re.Match[str]) -> str:
+        name = match[1]
+        return match[0] if name is None or "]" in name else f"[{name}]".replace('""', '"')
+
+    where = _QUOTED.sub(bracket, subset)
+    # The line end closes a comment at the end of the filter.
+    sql = f"SELECT 1 FROM {LAYER} WHERE ({where}\n) LIMIT 0"  # noqa: S608 # i18n: skip
+    return _ask(path, sql) is not None
 
 
 def _own_prefix() -> str:
@@ -815,21 +834,30 @@ def _contents(path: Path) -> str | None:
 
     The time of the file does not show each edit. SQLite writes some of them to a second file.
     """
-    sql = (
+    rows = _ask(
+        path,
         "SELECT (SELECT group_concat(last_change) FROM gpkg_contents)"  # i18n: skip
-        " || (SELECT group_concat(sql) FROM sqlite_master)"  # i18n: skip
+        " || (SELECT group_concat(sql) FROM sqlite_master)",  # i18n: skip
     )
+    return rows[0] if rows else None
+
+
+def _ask(path: Path, sql: str) -> list[str] | None:
+    """Return the first column of ``sql`` on the GeoPackage at ``path``, or None when it fails."""
+    gdal.PushErrorHandler("CPLQuietErrorHandler")
     try:
         # QGIS and GDAL share one SQLite library, so this does not release the locks of a layer.
         source = gdal.OpenEx(str(path), gdal.OF_VECTOR | gdal.OF_READONLY, ["GPKG"])
         rows = source.ExecuteSQL(sql) if source is not None else None
+        if rows is None:
+            return None
+        found = [str(row.GetField(0)) for row in rows]
+        source.ReleaseResultSet(rows)
     except RuntimeError:
         return None
-    if rows is None:
-        return None
-    text = str(rows.GetNextFeature().GetField(0))
-    source.ReleaseResultSet(rows)
-    return text
+    finally:
+        gdal.PopErrorHandler()
+    return found
 
 
 def _let_go(path: Path) -> None:
@@ -846,6 +874,9 @@ def _remove(path: Path) -> None:
     ``remove_stale`` in a later session, deletes it then.
     """
     for suffix in _SIDECARS:
+        if suffix == _NEW and path.exists():
+            # The next sweep needs it to see that the copy has no edits.
+            continue
         with contextlib.suppress(OSError):
             Path(f"{path}{suffix}").unlink(missing_ok=True)
 

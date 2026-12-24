@@ -595,6 +595,41 @@ def test_refresh_keeps_the_filter(plugin, layer, iface, catalog):
     assert not old.exists()
 
 
+@pytest.mark.parametrize("gone", [True, False])
+def test_a_project_checks_its_filter_when_it_opens(plugin, layer, catalog, tmp_path, gone):
+    column = _first_field(layer)
+    # The text in the filter names a column too. It is no use of that column.
+    subset = f"\"{column.upper()}\" IS NOT NULL AND 'x' <> '{column}'"
+    assert layer.setSubsetString(subset)
+    copy = _source(layer)
+    project = _reopen_project(tmp_path / "saved.qgs")
+    assert not copy.exists()
+    source = SimpleNamespace(customProperty=lambda _name: f"{tmp_path.name}.parquet")
+    _shrink(catalog, source, f"* EXCLUDE ({column})" if gone else "*")
+    assert project.read(str(tmp_path / "saved.qgs"))
+    (restored,) = project.mapLayers().values()
+    wait_for(lambda: not parquet_layer.needs_restore(restored), timeout=60)
+    assert restored.featureCount() == 7
+    assert restored.subsetString() == ("" if gone else subset)
+    assert ("The filter of points does not work" in _texts(plugin.iface)) is gone
+
+
+def test_a_copy_that_stays_open_is_still_unedited(layer, monkeypatch):
+    assert layer.setSubsetString('"fid" > 3')
+    path = _source(layer)
+    unlink = pathlib.Path.unlink
+
+    def refuse(self, *, missing_ok=False):
+        if self == path:
+            raise PermissionError
+        unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(pathlib.Path, "unlink", refuse)
+    parquet_layer.discard_path(path)
+    assert path.exists()
+    assert not parquet_layer.is_edited(path)
+
+
 def test_a_filter_or_a_cancelled_edit_is_no_edit(plugin, layer):
     path = _source(layer)
     assert layer.setSubsetString('"fid" > 3')

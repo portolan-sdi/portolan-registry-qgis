@@ -32,7 +32,7 @@ from portolan_registry_qgis.qgis_io.layers import (
     tile_source,
     vector_tile_layer,
 )
-from portolan_registry_qgis.qgis_io.log import LOG_TAG, log
+from portolan_registry_qgis.qgis_io.log import LOG_TAG, Messages, log
 from portolan_registry_qgis.qgis_io.network import fetch_bytes, run_task
 from portolan_registry_qgis.qgis_io.provider import PortolanProvider
 from portolan_registry_qgis.qgis_io.settings import browser_base, registry_url, tile_service
@@ -317,6 +317,7 @@ class PortolanRegistryPlugin:
         )
 
     def _restore(self, layer: QgsVectorLayer) -> None:
+        from portolan_registry_qgis.gui.refresh import reopen
         from portolan_registry_qgis.gui.sql_prompt import confirm_sql
 
         if layer.customProperty(parquet_layer.EDITED_PROPERTY):
@@ -353,7 +354,7 @@ class PortolanRegistryPlugin:
                 parquet_layer.discard_path(result.path)
                 return
             try:
-                parquet_layer.reopen(layer, result)
+                reopen(Messages(self.iface), layer, result)
             except OSError as failure:
                 log(str(failure))
 
